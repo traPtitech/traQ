@@ -6,6 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.uber.org/zap"
+	"gorm.io/gorm/logger"
 
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/repository/gorm"
@@ -16,6 +17,57 @@ import (
 )
 
 const imageIndexBatchSize = 100
+
+// setupImageIndexDependencies image-index系コマンド共通の依存初期化を行う
+func setupImageIndexDependencies(cliLogger *zap.Logger, gormLogger logger.Interface) (repository.Repository, search.Engine, func()) {
+	// Database
+	engine, err := c.getDatabase()
+	if err != nil {
+		cliLogger.Fatal("failed to connect database", zap.Error(err))
+	}
+	engine.Logger = gormLogger
+	db, err := engine.DB()
+	if err != nil {
+		cliLogger.Fatal("failed to get *sql.DB", zap.Error(err))
+	}
+
+	// FileStorage
+	fs, err := c.getFileStorage()
+	if err != nil {
+		cliLogger.Fatal("failed to setup file storage", zap.Error(err))
+	}
+
+	// Repository
+	repo, _, err := gorm.NewGormRepository(engine, nil, cliLogger, false)
+	if err != nil {
+		cliLogger.Fatal("failed to initialize repository", zap.Error(err))
+	}
+
+	// Channel Manager
+	cm, err := channel.InitChannelManager(repo, cliLogger)
+	if err != nil {
+		cliLogger.Fatal("failed to initialize channel manager", zap.Error(err))
+	}
+
+	// Message Manager
+	mm, err := message.NewMessageManager(repo, cm, cliLogger)
+	if err != nil {
+		cliLogger.Fatal("failed to initialize message manager", zap.Error(err))
+	}
+
+	// Search Engine
+	esConfig := provideESEngineConfig(&c)
+	searchEngine, err := search.NewESEngine(mm, cm, repo, fs, cliLogger, esConfig)
+	if err != nil {
+		cliLogger.Fatal("failed to initialize search engine", zap.Error(err))
+	}
+
+	cleanup := func() {
+		_ = searchEngine.Close()
+		_ = db.Close()
+	}
+	return repo, searchEngine, cleanup
+}
 
 // imageIndexCommand 画像インデックス再作成コマンド
 func imageIndexCommand() *cobra.Command {
@@ -38,52 +90,11 @@ Use --retry-failed to retry images whose previous jobs failed.`,
 
 			logger.Info("starting image index batch")
 
-			// Database
-			engine, err := c.getDatabase()
-			if err != nil {
-				logger.Fatal("failed to connect database", zap.Error(err))
-			}
-			engine.Logger = gormLogger
-			db, err := engine.DB()
-			if err != nil {
-				logger.Fatal("failed to get *sql.DB", zap.Error(err))
-			}
-			defer db.Close()
-
-			// FileStorage
-			fs, err := c.getFileStorage()
-			if err != nil {
-				logger.Fatal("failed to setup file storage", zap.Error(err))
-			}
-
-			// Repository
-			repo, _, err := gorm.NewGormRepository(engine, nil, logger, false)
-			if err != nil {
-				logger.Fatal("failed to initialize repository", zap.Error(err))
-			}
-
-			// Channel Manager
-			cm, err := channel.InitChannelManager(repo, logger)
-			if err != nil {
-				logger.Fatal("failed to initialize channel manager", zap.Error(err))
-			}
-
-			// Message Manager
-			mm, err := message.NewMessageManager(repo, cm, logger)
-			if err != nil {
-				logger.Fatal("failed to initialize message manager", zap.Error(err))
-			}
-
-			// Search Engine
-			esConfig := provideESEngineConfig(&c)
-			if esConfig.ImageSearch.URL == "" {
+			repo, searchEngine, cleanup := setupImageIndexDependencies(logger, gormLogger)
+			defer cleanup()
+			if provideESEngineConfig(&c).ImageSearch.URL == "" {
 				logger.Fatal("image search is not configured: imageSearch.url is empty")
 			}
-			searchEngine, err := search.NewESEngine(mm, cm, repo, fs, logger, esConfig)
-			if err != nil {
-				logger.Fatal("failed to initialize search engine", zap.Error(err))
-			}
-			defer searchEngine.Close()
 
 			ctx := context.Background()
 
@@ -127,7 +138,8 @@ Use --retry-failed to retry images whose previous jobs failed.`,
 					break
 				}
 
-				totalProcessed += len(messages)
+				// DBから削除済みなどで取得できなかった分も進捗として数える
+				totalProcessed += len(batch)
 				logger.Info(fmt.Sprintf("processed %d/%d messages", totalProcessed, len(unprocessedIDs)))
 			}
 
@@ -151,49 +163,8 @@ func imageIndexClearCommand() *cobra.Command {
 			logger, gormLogger := getCLILoggers()
 			defer logger.Sync()
 
-			// Database
-			engine, err := c.getDatabase()
-			if err != nil {
-				logger.Fatal("failed to connect database", zap.Error(err))
-			}
-			engine.Logger = gormLogger
-			db, err := engine.DB()
-			if err != nil {
-				logger.Fatal("failed to get *sql.DB", zap.Error(err))
-			}
-			defer db.Close()
-
-			// FileStorage
-			fs, err := c.getFileStorage()
-			if err != nil {
-				logger.Fatal("failed to setup file storage", zap.Error(err))
-			}
-
-			// Repository
-			repo, _, err := gorm.NewGormRepository(engine, nil, logger, false)
-			if err != nil {
-				logger.Fatal("failed to initialize repository", zap.Error(err))
-			}
-
-			// Channel Manager
-			cm, err := channel.InitChannelManager(repo, logger)
-			if err != nil {
-				logger.Fatal("failed to initialize channel manager", zap.Error(err))
-			}
-
-			// Message Manager
-			mm, err := message.NewMessageManager(repo, cm, logger)
-			if err != nil {
-				logger.Fatal("failed to initialize message manager", zap.Error(err))
-			}
-
-			// Search Engine
-			esConfig := provideESEngineConfig(&c)
-			searchEngine, err := search.NewESEngine(mm, cm, repo, fs, logger, esConfig)
-			if err != nil {
-				logger.Fatal("failed to initialize search engine", zap.Error(err))
-			}
-			defer searchEngine.Close()
+			_, searchEngine, cleanup := setupImageIndexDependencies(logger, gormLogger)
+			defer cleanup()
 
 			ctx := context.Background()
 			if err := searchEngine.ClearImageIndex(ctx); err != nil {
