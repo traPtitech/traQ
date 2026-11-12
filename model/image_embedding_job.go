@@ -35,7 +35,7 @@ type ImageEmbeddingJob struct {
 	UpdatedAt time.Time               `gorm:"precision:6"`
 }
 
-// TableName テーブル名
+// TableName 画像埋め込みジョブテーブル名を取得します
 func (*ImageEmbeddingJob) TableName() string {
 	return "image_embedding_jobs"
 }

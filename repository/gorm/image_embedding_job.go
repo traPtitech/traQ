@@ -35,11 +35,17 @@ func (repo *Repository) UpdateImageEmbeddingJobStatus(ctx context.Context, jobID
 	if jobID == uuid.Nil {
 		return repository.ErrNilID
 	}
-	return repo.db.WithContext(ctx).
+	result := repo.db.WithContext(ctx).
 		Model(&model.ImageEmbeddingJob{}).
 		Where("job_id = ?", jobID).
-		Update("status", status).
-		Error
+		Update("status", status)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return repository.ErrNotFound
+	}
+	return nil
 }
 
 // GetUnfinishedImageEmbeddingJobs implements ImageEmbeddingJobRepository interface.

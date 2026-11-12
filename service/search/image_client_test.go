@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/gofrs/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 )
 
@@ -40,31 +42,20 @@ func TestImageSearchClient_EmbedText(t *testing.T) {
 	t.Parallel()
 
 	client, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/embeddings/text" {
-			t.Errorf("unexpected path: %s", r.URL.Path)
-		}
-		if got := r.Header.Get("Authorization"); got != "Bearer test-key" {
-			t.Errorf("unexpected authorization: %s", got)
-		}
+		assert.Equal(t, "/v1/embeddings/text", r.URL.Path)
+		assert.Equal(t, "Bearer test-key", r.Header.Get("Authorization"))
 		var req struct {
 			Text string `json:"text"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			t.Errorf("failed to decode request: %v", err)
-		}
-		if req.Text != "猫" {
-			t.Errorf("unexpected text: %s", req.Text)
+		if assert.NoError(t, json.NewDecoder(r.Body).Decode(&req)) {
+			assert.Equal(t, "猫", req.Text)
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"vector": testVector()})
 	})
 
 	vector, err := client.EmbedText(context.Background(), "  猫  ")
-	if err != nil {
-		t.Fatalf("EmbedText returned error: %v", err)
-	}
-	if len(vector) != EmbeddingDimension {
-		t.Fatalf("unexpected vector length: %d", len(vector))
-	}
+	require.NoError(t, err)
+	assert.Len(t, vector, EmbeddingDimension)
 }
 
 func TestImageSearchClient_EmbedTextRetriesOn503(t *testing.T) {
@@ -80,12 +71,9 @@ func TestImageSearchClient_EmbedTextRetriesOn503(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"vector": testVector()})
 	})
 
-	if _, err := client.EmbedText(context.Background(), "cat"); err != nil {
-		t.Fatalf("EmbedText returned error: %v", err)
-	}
-	if got := atomic.LoadInt32(&calls); got != 2 {
-		t.Fatalf("unexpected call count: %d", got)
-	}
+	_, err := client.EmbedText(context.Background(), "cat")
+	require.NoError(t, err)
+	assert.Equal(t, int32(2), atomic.LoadInt32(&calls))
 }
 
 func TestImageSearchClient_EmbedTextReturnsErrorOn504(t *testing.T) {
@@ -95,9 +83,8 @@ func TestImageSearchClient_EmbedTextReturnsErrorOn504(t *testing.T) {
 		w.WriteHeader(http.StatusGatewayTimeout)
 	})
 
-	if _, err := client.EmbedText(context.Background(), "cat"); err == nil {
-		t.Fatal("expected an error")
-	}
+	_, err := client.EmbedText(context.Background(), "cat")
+	require.Error(t, err)
 }
 
 func TestImageSearchClient_SubmitImageJob(t *testing.T) {
@@ -105,36 +92,23 @@ func TestImageSearchClient_SubmitImageJob(t *testing.T) {
 
 	jobID := uuid.Must(uuid.NewV4())
 	client, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/embeddings/images" {
-			t.Errorf("unexpected path: %s", r.URL.Path)
-		}
-		if err := r.ParseMultipartForm(1 << 20); err != nil {
-			t.Errorf("failed to parse multipart form: %v", err)
-		}
-		file, _, err := r.FormFile("images")
-		if err != nil {
-			t.Errorf("missing images field: %v", err)
-		} else {
-			defer file.Close()
-			body, _ := io.ReadAll(file)
-			if string(body) != "image-bytes" {
-				t.Errorf("unexpected image body: %s", body)
+		assert.Equal(t, "/v1/embeddings/images", r.URL.Path)
+		if assert.NoError(t, r.ParseMultipartForm(1<<20)) {
+			file, _, err := r.FormFile("images")
+			if assert.NoError(t, err, "missing images field") {
+				defer file.Close()
+				body, _ := io.ReadAll(file)
+				assert.Equal(t, "image-bytes", string(body))
 			}
-		}
-		if got := r.FormValue("webhook_url"); got != "https://example.com/webhook" {
-			t.Errorf("unexpected webhook_url: %s", got)
+			assert.Equal(t, "https://example.com/webhook", r.FormValue("webhook_url"))
 		}
 		w.WriteHeader(http.StatusAccepted)
 		_ = json.NewEncoder(w).Encode(map[string]string{"id": jobID.String()})
 	})
 
 	got, err := client.SubmitImageJob(context.Background(), "image.png", "image/png", strings.NewReader("image-bytes"), "https://example.com/webhook")
-	if err != nil {
-		t.Fatalf("SubmitImageJob returned error: %v", err)
-	}
-	if got != jobID {
-		t.Fatalf("unexpected job id: %s", got)
-	}
+	require.NoError(t, err)
+	assert.Equal(t, jobID, got)
 }
 
 func TestImageSearchClient_GetJob(t *testing.T) {
@@ -142,9 +116,7 @@ func TestImageSearchClient_GetJob(t *testing.T) {
 
 	jobID := uuid.Must(uuid.NewV4())
 	client, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/embeddings/jobs/"+jobID.String() {
-			t.Errorf("unexpected path: %s", r.URL.Path)
-		}
+		assert.Equal(t, "/v1/embeddings/jobs/"+jobID.String(), r.URL.Path)
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"id":     jobID.String(),
 			"status": "completed",
@@ -153,24 +125,14 @@ func TestImageSearchClient_GetJob(t *testing.T) {
 	})
 
 	status, vector, err := client.GetJob(context.Background(), jobID)
-	if err != nil {
-		t.Fatalf("GetJob returned error: %v", err)
-	}
-	if status != ImageJobCompleted {
-		t.Fatalf("unexpected status: %s", status)
-	}
-	if len(vector) != EmbeddingDimension {
-		t.Fatalf("unexpected vector length: %d", len(vector))
-	}
+	require.NoError(t, err)
+	assert.Equal(t, ImageJobCompleted, status)
+	assert.Len(t, vector, EmbeddingDimension)
 }
 
 func TestImageSearchClient_Available(t *testing.T) {
 	t.Parallel()
 
-	if NewImageSearchClient(ImageSearchConfig{}, zap.NewNop()).Available() {
-		t.Fatal("client without URL must be unavailable")
-	}
-	if !NewImageSearchClient(ImageSearchConfig{URL: "http://localhost"}, zap.NewNop()).Available() {
-		t.Fatal("client with URL must be available")
-	}
+	assert.False(t, NewImageSearchClient(ImageSearchConfig{}, zap.NewNop()).Available(), "client without URL must be unavailable")
+	assert.True(t, NewImageSearchClient(ImageSearchConfig{URL: "http://localhost"}, zap.NewNop()).Available(), "client with URL must be available")
 }

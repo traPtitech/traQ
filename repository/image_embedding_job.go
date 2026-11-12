@@ -27,6 +27,7 @@ type ImageEmbeddingJobRepository interface {
 	// UpdateImageEmbeddingJobStatus 指定した画像埋め込みジョブの状態を更新します
 	//
 	// jobIDにuuid.Nilを指定した場合、ErrNilIDを返します。
+	// 存在しなかった場合、ErrNotFoundを返します。
 	// DBによるエラーを返すことがあります。
 	UpdateImageEmbeddingJobStatus(ctx context.Context, jobID uuid.UUID, status model.ImageEmbeddingJobStatus) error
 

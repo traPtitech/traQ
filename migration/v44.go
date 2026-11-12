@@ -8,6 +8,7 @@ import (
 )
 
 // v44 画像埋め込みジョブテーブルを追加
+// 新規テーブルのためAutoMigrateで安全に追加できる
 func v44() *gormigrate.Migration {
 	return &gormigrate.Migration{
 		ID: "44",

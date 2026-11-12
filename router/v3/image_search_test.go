@@ -1,5 +1,8 @@
 package v3
 
+// ImageSearchWebhookはDB不要のためハンドラ単体テストとする
+// (既存のE2E形式ではなくfakeImageWebhookEngineでEngineを差し替える)
+
 import (
 	"context"
 	"errors"

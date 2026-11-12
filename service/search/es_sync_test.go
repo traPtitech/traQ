@@ -19,33 +19,21 @@ func TestEsMessageMapping_ImageVector(t *testing.T) {
 
 	properties := esMessageMapping()["properties"].(m)
 
-	if _, ok := properties["imageText"]; ok {
-		t.Fatal("imageText must not be mapped")
-	}
+	// テキストベクトルは _source・マッピングに含めず、画像ベクトルのみnestedで持つ
+	_, imageTextMapped := properties["imageText"]
+	assert.False(t, imageTextMapped, "imageText must not be mapped")
 
 	imageVector, ok := properties["imageVector"].(m)
-	if !ok {
-		t.Fatal("imageVector must be mapped")
-	}
-	if imageVector["type"] != "nested" {
-		t.Fatalf("unexpected imageVector type: %v", imageVector["type"])
-	}
+	require.True(t, ok, "imageVector must be mapped")
+	assert.Equal(t, "nested", imageVector["type"])
 
 	nested := imageVector["properties"].(m)
 	vector := nested["vector"].(m)
-	if vector["type"] != "dense_vector" {
-		t.Fatalf("unexpected vector type: %v", vector["type"])
-	}
-	if vector["dims"] != EmbeddingDimension {
-		t.Fatalf("unexpected vector dims: %v", vector["dims"])
-	}
-	if vector["similarity"] != "cosine" {
-		t.Fatalf("unexpected vector similarity: %v", vector["similarity"])
-	}
+	assert.Equal(t, "dense_vector", vector["type"])
+	assert.Equal(t, EmbeddingDimension, vector["dims"])
+	assert.Equal(t, "cosine", vector["similarity"])
 	for _, field := range []string{"jobId", "fileId"} {
-		if nested[field].(m)["type"] != "keyword" {
-			t.Fatalf("%s must be keyword", field)
-		}
+		assert.Equal(t, "keyword", nested[field].(m)["type"], "%s must be keyword", field)
 	}
 }
 
@@ -67,9 +55,9 @@ func TestIsEmbeddableImage(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := isEmbeddableImage(tt.meta); got != tt.want {
-				t.Fatalf("isEmbeddableImage() = %v, want %v", got, tt.want)
-			}
+			t.Parallel()
+
+			assert.Equal(t, tt.want, isEmbeddableImage(tt.meta))
 		})
 	}
 }
