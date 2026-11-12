@@ -754,15 +754,17 @@ func (e *esEngine) getImageMessageHits(ctx context.Context) ([]esSearchHit, erro
 			return nil, fmt.Errorf("failed to search image messages: %w", err)
 		}
 
-		var res esSearchResponse
-		err = json.NewDecoder(sr.Body).Decode(&res)
-		sr.Body.Close()
-		if err != nil {
-			return nil, fmt.Errorf("failed to decode search response: %w", err)
-		}
 		if sr.IsError() {
+			sr.Body.Close()
 			return nil, fmt.Errorf("failed to search image messages: %s", sr.String())
 		}
+
+		var res esSearchResponse
+		if err := json.NewDecoder(sr.Body).Decode(&res); err != nil {
+			sr.Body.Close()
+			return nil, fmt.Errorf("failed to decode search response: %w", err)
+		}
+		sr.Body.Close()
 
 		hits := res.Hits.Hits
 		if len(hits) == 0 {

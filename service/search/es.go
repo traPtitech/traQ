@@ -572,6 +572,7 @@ func (e *esEngine) doHybridSearch(ctx context.Context, musts []searchQuery, quer
 		"knn":     knnQuery,
 		"size":    limit,
 		"from":    offset,
+		"sort":    []string{sort},
 		"_source": esSearchSourceExcludes,
 	}
 
@@ -581,6 +582,7 @@ func (e *esEngine) doHybridSearch(ctx context.Context, musts []searchQuery, quer
 	}
 
 	sr, err := e.client.Search(
+		e.client.Search.WithContext(ctx),
 		e.client.Search.WithIndex(getIndexName(esMessageIndex)),
 		e.client.Search.WithBody(bytes.NewBuffer(b)),
 	)

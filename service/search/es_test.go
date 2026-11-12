@@ -262,6 +262,7 @@ func TestESEngine_Do_HybridSearch(t *testing.T) {
 		},
 		"size": 10,
 		"from": 20,
+		"sort": ["createdAt:desc"],
 		"_source": {"excludes": ["imageVector"]}
 	}`, requestBody)
 }
