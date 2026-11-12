@@ -28,7 +28,6 @@ const (
 	imageJobReconcileLimit  = 500
 	imageJobRetention       = 7 * 24 * time.Hour
 	imageJobCleanupInterval = 24 * time.Hour
-	imageIndexJobTimeout    = 30 * time.Minute
 	imageJobSubmitTimeout   = 1 * time.Minute
 )
 
@@ -342,6 +341,7 @@ func syncNewMessages(e *esEngine, messages []*model.Message, lastInsert time.Tim
 }
 
 // submitImageTasks 画像ジョブを順次登録する
+// sync終了後も継続するためBackgroundで実行する。失敗時は次回のsync/reconcileで再試行される
 func (e *esEngine) submitImageTasks(tasks []imageProcessTask) {
 	for _, task := range tasks {
 		if _, err := e.submitImageTask(context.Background(), task); err != nil {
@@ -381,13 +381,15 @@ func (e *esEngine) submitImageTask(ctx context.Context, task imageProcessTask) (
 		Status:    model.ImageEmbeddingJobPending,
 	}
 	if err := e.repo.CreateImageEmbeddingJob(ctx, job); err != nil {
-		return uuid.Nil, fmt.Errorf("failed to save image job: %w", err)
+		// Submit済みのため外部サーバー側に孤児ジョブが残る。webhook到達時はErrNotFoundで無視され、次回バッチで再投入される
+		return uuid.Nil, fmt.Errorf("failed to save image job %s: %w", jobID, err)
 	}
 
 	return jobID, nil
 }
 
-// ProcessImagesForMessages バッチ用: 指定メッセージの画像を処理してインデックスを更新する
+// ProcessImagesForMessages バッチ用: 指定メッセージの画像ジョブを投入する
+// 完了待ちはせず、結果の反映はwebhook/reconcileに任せる
 func (e *esEngine) ProcessImagesForMessages(ctx context.Context, messages []*model.Message) error {
 	if len(messages) == 0 {
 		return nil
@@ -415,21 +417,12 @@ func (e *esEngine) ProcessImagesForMessages(ctx context.Context, messages []*mod
 				MessageID: msg.ID,
 				FileID:    fileID,
 			}
-			jobID, err := e.submitImageTask(ctx, task)
-			if err != nil {
+			if _, err := e.submitImageTask(ctx, task); err != nil {
 				e.l.Warn("batch: failed to submit image task",
 					zap.Stringer("messageID", msg.ID),
 					zap.Stringer("fileID", fileID),
 					zap.Error(err))
 				continue
-			}
-
-			if err := e.waitForImageJob(ctx, jobID, imageIndexJobTimeout); err != nil {
-				e.l.Warn("batch: failed to process image job",
-					zap.Stringer("messageID", msg.ID),
-					zap.Stringer("fileID", fileID),
-					zap.Stringer("jobID", jobID),
-					zap.Error(err))
 			}
 
 			select {
@@ -440,42 +433,6 @@ func (e *esEngine) ProcessImagesForMessages(ctx context.Context, messages []*mod
 		}
 	}
 	return nil
-}
-
-// waitForImageJob ジョブが完了するまでポーリングする
-func (e *esEngine) waitForImageJob(ctx context.Context, jobID uuid.UUID, timeout time.Duration) error {
-	interval := e.imageConfig.JobPollInterval
-	if interval <= 0 {
-		interval = 10 * time.Second
-	}
-
-	deadline := time.Now().Add(timeout)
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-
-	for {
-		status, vector, err := e.imageClient.GetJob(ctx, jobID)
-		if err == nil {
-			switch status {
-			case ImageJobCompleted:
-				return e.completeImageJob(ctx, jobID, vector)
-			case ImageJobFailed:
-				return e.failImageJob(ctx, jobID)
-			}
-		} else {
-			e.l.Debug("failed to get image job status", zap.Stringer("jobID", jobID), zap.Error(err))
-		}
-
-		if time.Now().After(deadline) {
-			return fmt.Errorf("image job timed out: %s", jobID)
-		}
-
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-ticker.C:
-		}
-	}
 }
 
 // reconcileImageJobs 未完了の画像ジョブを確認し、結果を反映する
