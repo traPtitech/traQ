@@ -104,6 +104,12 @@ type esCreateIndexBody struct {
 
 type m map[string]any
 
+// imageSearchAvailable 画像検索が利用可能かどうかを返す
+// テストなどでimageClient未設定のまま構築されることがあるためnilチェックする
+func (e *esEngine) imageSearchAvailable() bool {
+	return e.imageClient != nil && e.imageClient.Available()
+}
+
 // esMessageMapping Elasticsearchに入るメッセージのマッピングを生成する
 func esMessageMapping() m {
 	properties := m{
@@ -478,7 +484,7 @@ func (e *esEngine) Do(ctx context.Context, q *Query) (Result, error) {
 	sort := q.GetSortKey()
 
 	// ベクトル検索が可能かチェックし、ハイブリッド検索を試みる
-	if q.Word.Valid && e.imageClient.Available() {
+	if q.Word.Valid && e.imageSearchAvailable() {
 		queryVector, err := e.imageClient.EmbedText(ctx, q.Word.V)
 		if err == nil && queryVector != nil {
 			return e.doHybridSearch(ctx, musts, queryVector, sort, limit, offset)

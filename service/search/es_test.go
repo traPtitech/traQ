@@ -274,6 +274,46 @@ type searchTestRepository struct {
 	requestedIDs []uuid.UUID
 	ctx          context.Context
 	err          error
+	jobs         map[uuid.UUID]*model.ImageEmbeddingJob
+}
+
+// newSearchTestRepositoryWithJobs 画像埋め込みジョブを持つテスト用リポジトリを生成する
+func newSearchTestRepositoryWithJobs(jobs ...*model.ImageEmbeddingJob) *searchTestRepository {
+	repo := &searchTestRepository{jobs: make(map[uuid.UUID]*model.ImageEmbeddingJob, len(jobs))}
+	for _, job := range jobs {
+		repo.jobs[job.JobID] = job
+	}
+	return repo
+}
+
+func (r *searchTestRepository) GetImageEmbeddingJob(_ context.Context, jobID uuid.UUID) (*model.ImageEmbeddingJob, error) {
+	job, ok := r.jobs[jobID]
+	if !ok {
+		return nil, repository.ErrNotFound
+	}
+	return job, nil
+}
+
+func (r *searchTestRepository) UpdateImageEmbeddingJobStatus(_ context.Context, jobID uuid.UUID, status model.ImageEmbeddingJobStatus) error {
+	job, ok := r.jobs[jobID]
+	if !ok {
+		return repository.ErrNotFound
+	}
+	job.Status = status
+	return nil
+}
+
+func (r *searchTestRepository) GetUnfinishedImageEmbeddingJobs(_ context.Context, limit int) ([]*model.ImageEmbeddingJob, error) {
+	jobs := make([]*model.ImageEmbeddingJob, 0, len(r.jobs))
+	for _, job := range r.jobs {
+		if !job.Status.IsFinished() {
+			jobs = append(jobs, job)
+		}
+	}
+	if limit > 0 && len(jobs) > limit {
+		jobs = jobs[:limit]
+	}
+	return jobs, nil
 }
 
 func (r *searchTestRepository) GetUserGroupMemberIDs(ctx context.Context, groupIDs []uuid.UUID) (map[uuid.UUID][]uuid.UUID, error) {
@@ -315,6 +355,7 @@ func (m *searchTestMessageManager) GetIn(ctx context.Context, _ []uuid.UUID) ([]
 type searchTestImageClient struct {
 	available bool
 	vector    []float64
+	status    ImageJobStatus
 }
 
 func (c *searchTestImageClient) EmbedText(context.Context, string) ([]float64, error) {
@@ -326,6 +367,9 @@ func (c *searchTestImageClient) SubmitImageJob(context.Context, string, string, 
 }
 
 func (c *searchTestImageClient) GetJob(context.Context, uuid.UUID) (ImageJobStatus, []float64, error) {
+	if c.status != "" {
+		return c.status, c.vector, nil
+	}
 	return "", nil, ErrImageSearchUnavailable
 }
 
@@ -337,4 +381,20 @@ type searchTestTransport func(*http.Request) (*http.Response, error)
 
 func (f searchTestTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return f(req)
+}
+
+func newSearchTestESClient(t *testing.T, handler searchTestTransport) *elasticsearch.Client {
+	t.Helper()
+
+	client, err := elasticsearch.NewClient(elasticsearch.Config{Transport: handler})
+	require.NoError(t, err)
+	return client
+}
+
+func searchTestResponse(statusCode int, body string) *http.Response {
+	return &http.Response{
+		StatusCode: statusCode,
+		Header:     http.Header{"X-Elastic-Product": []string{"Elasticsearch"}},
+		Body:       io.NopCloser(strings.NewReader(body)),
+	}
 }

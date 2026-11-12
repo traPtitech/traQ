@@ -2,20 +2,16 @@ package search
 
 import (
 	"context"
-	"io"
 	"net/http"
-	"strings"
 	"testing"
 	"time"
 
-	"github.com/elastic/go-elasticsearch/v8"
 	"github.com/gofrs/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 
 	"github.com/traPtitech/traQ/model"
-	"github.com/traPtitech/traQ/repository"
 )
 
 func TestEsMessageMapping_ImageVector(t *testing.T) {
@@ -78,29 +74,7 @@ func TestIsEmbeddableImage(t *testing.T) {
 	}
 }
 
-func newTestImageJobRepo(jobs ...*model.ImageEmbeddingJob) *testImageJobRepository {
-	repo := &testImageJobRepository{jobs: make(map[uuid.UUID]*model.ImageEmbeddingJob, len(jobs))}
-	for _, job := range jobs {
-		repo.jobs[job.JobID] = job
-	}
-	return repo
-}
 
-func newTestESClient(t *testing.T, handler searchTestTransport) *elasticsearch.Client {
-	t.Helper()
-
-	client, err := elasticsearch.NewClient(elasticsearch.Config{Transport: handler})
-	require.NoError(t, err)
-	return client
-}
-
-func esTestResponse(statusCode int, body string) *http.Response {
-	return &http.Response{
-		StatusCode: statusCode,
-		Header:     http.Header{"X-Elastic-Product": []string{"Elasticsearch"}},
-		Body:       io.NopCloser(strings.NewReader(body)),
-	}
-}
 
 func TestESEngine_CompleteImageJob_DocumentMissing(t *testing.T) {
 	t.Parallel()
@@ -108,16 +82,16 @@ func TestESEngine_CompleteImageJob_DocumentMissing(t *testing.T) {
 	jobID := uuid.Must(uuid.NewV4())
 	messageID := uuid.Must(uuid.NewV4())
 	fileID := uuid.Must(uuid.NewV4())
-	repo := newTestImageJobRepo(&model.ImageEmbeddingJob{
+	repo := newSearchTestRepositoryWithJobs(&model.ImageEmbeddingJob{
 		JobID:     jobID,
 		MessageID: messageID,
 		FileID:    fileID,
 		Status:    model.ImageEmbeddingJobProcessing,
 	})
-	client := newTestESClient(t, func(req *http.Request) (*http.Response, error) {
+	client := newSearchTestESClient(t, func(req *http.Request) (*http.Response, error) {
 		assert.Equal(t, http.MethodPost, req.Method)
 		assert.Equal(t, "/traq_message/_update/"+messageID.String(), req.URL.Path)
-		return esTestResponse(http.StatusNotFound, `{"error":{"type":"document_missing_exception","reason":"[traq_message][id]: document missing"},"status":404}`), nil
+		return searchTestResponse(http.StatusNotFound, `{"error":{"type":"document_missing_exception","reason":"[traq_message][id]: document missing"},"status":404}`), nil
 	})
 	engine := &esEngine{client: client, repo: repo, l: zap.NewNop()}
 
@@ -141,14 +115,14 @@ func TestESEngine_CompleteImageJob_ESUpdateError(t *testing.T) {
 			t.Parallel()
 
 			jobID := uuid.Must(uuid.NewV4())
-			repo := newTestImageJobRepo(&model.ImageEmbeddingJob{
+			repo := newSearchTestRepositoryWithJobs(&model.ImageEmbeddingJob{
 				JobID:     jobID,
 				MessageID: uuid.Must(uuid.NewV4()),
 				FileID:    uuid.Must(uuid.NewV4()),
 				Status:    model.ImageEmbeddingJobProcessing,
 			})
-			client := newTestESClient(t, func(*http.Request) (*http.Response, error) {
-				return esTestResponse(tc.statusCode, tc.body), nil
+			client := newSearchTestESClient(t, func(*http.Request) (*http.Response, error) {
+				return searchTestResponse(tc.statusCode, tc.body), nil
 			})
 			engine := &esEngine{client: client, repo: repo, l: zap.NewNop()}
 
@@ -174,23 +148,24 @@ func TestESEngine_ReconcileImageJobs_FailsAfterTimeout(t *testing.T) {
 			t.Parallel()
 
 			jobID := uuid.Must(uuid.NewV4())
-			repo := newTestImageJobRepo(&model.ImageEmbeddingJob{
+			repo := newSearchTestRepositoryWithJobs(&model.ImageEmbeddingJob{
 				JobID:     jobID,
 				MessageID: uuid.Must(uuid.NewV4()),
 				FileID:    uuid.Must(uuid.NewV4()),
 				Status:    model.ImageEmbeddingJobPending,
 				CreatedAt: tc.createdAt,
 			})
-			client := newTestESClient(t, func(*http.Request) (*http.Response, error) {
-				return esTestResponse(http.StatusInternalServerError, `{"error":{"type":"internal_server_error"},"status":500}`), nil
+			client := newSearchTestESClient(t, func(*http.Request) (*http.Response, error) {
+				return searchTestResponse(http.StatusInternalServerError, `{"error":{"type":"internal_server_error"},"status":500}`), nil
 			})
 			engine := &esEngine{
 				client: client,
 				repo:   repo,
 				l:      zap.NewNop(),
-				imageClient: &testImageJobClient{
-					status: ImageJobCompleted,
-					vector: []float64{0.1, 0.2},
+				imageClient: &searchTestImageClient{
+					available: true,
+					status:    ImageJobCompleted,
+					vector:    []float64{0.1, 0.2},
 				},
 				imageConfig: ImageSearchConfig{JobTimeout: 6 * time.Hour},
 			}
@@ -201,58 +176,4 @@ func TestESEngine_ReconcileImageJobs_FailsAfterTimeout(t *testing.T) {
 	}
 }
 
-type testImageJobRepository struct {
-	repository.Repository
-	jobs map[uuid.UUID]*model.ImageEmbeddingJob
-}
 
-func (r *testImageJobRepository) GetImageEmbeddingJob(_ context.Context, jobID uuid.UUID) (*model.ImageEmbeddingJob, error) {
-	job, ok := r.jobs[jobID]
-	if !ok {
-		return nil, repository.ErrNotFound
-	}
-	return job, nil
-}
-
-func (r *testImageJobRepository) UpdateImageEmbeddingJobStatus(_ context.Context, jobID uuid.UUID, status model.ImageEmbeddingJobStatus) error {
-	job, ok := r.jobs[jobID]
-	if !ok {
-		return repository.ErrNotFound
-	}
-	job.Status = status
-	return nil
-}
-
-func (r *testImageJobRepository) GetUnfinishedImageEmbeddingJobs(_ context.Context, limit int) ([]*model.ImageEmbeddingJob, error) {
-	jobs := make([]*model.ImageEmbeddingJob, 0, len(r.jobs))
-	for _, job := range r.jobs {
-		if !job.Status.IsFinished() {
-			jobs = append(jobs, job)
-		}
-	}
-	if limit > 0 && len(jobs) > limit {
-		jobs = jobs[:limit]
-	}
-	return jobs, nil
-}
-
-type testImageJobClient struct {
-	status ImageJobStatus
-	vector []float64
-}
-
-func (c *testImageJobClient) EmbedText(context.Context, string) ([]float64, error) {
-	return c.vector, nil
-}
-
-func (c *testImageJobClient) SubmitImageJob(context.Context, string, string, io.Reader, string) (uuid.UUID, error) {
-	return uuid.Nil, nil
-}
-
-func (c *testImageJobClient) GetJob(context.Context, uuid.UUID) (ImageJobStatus, []float64, error) {
-	return c.status, c.vector, nil
-}
-
-func (c *testImageJobClient) Available() bool {
-	return true
-}

@@ -244,7 +244,7 @@ func (e *esEngine) sync() error {
 
 	e.cleanupImageJobs(context.Background())
 
-	if e.imageClient.Available() {
+	if e.imageSearchAvailable() {
 		if err := e.reconcileImageJobs(context.Background()); err != nil {
 			e.l.Warn("failed to reconcile image embedding jobs", zap.Error(err))
 		}
@@ -285,7 +285,7 @@ func syncNewMessages(e *esEngine, messages []*model.Message, lastInsert time.Tim
 			bulkIndexer.Stats().NumIndexed, bulkIndexer.Stats().NumUpdated, bulkIndexer.Stats().NumFailed, lastInsert))
 
 		// 非同期で画像ジョブを登録する
-		if len(imageTasks) > 0 && e.imageClient.Available() {
+		if len(imageTasks) > 0 && e.imageSearchAvailable() {
 			go e.submitImageTasks(imageTasks)
 		}
 	}()
@@ -551,7 +551,7 @@ func (e *esEngine) HandleImageWebhook(ctx context.Context, jobID uuid.UUID) erro
 	if job.Status.IsFinished() {
 		return nil
 	}
-	if !e.imageClient.Available() {
+	if !e.imageSearchAvailable() {
 		return ErrImageSearchUnavailable
 	}
 
