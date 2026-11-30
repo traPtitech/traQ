@@ -166,6 +166,7 @@ func (r *Repository) UpdateRoomMetadata(roomID string, metadata Metadata) {
 	}
 	status := metadata.Status
 	r.RoomState[i].Metadata = &status
+	r.RoomState[i].Publishers = slices.Clone(metadata.Publishers)
 	r.publishLocked()
 }
 
@@ -285,6 +286,7 @@ func RoomStateFromLiveKit(roomID uuid.UUID, rawMetadata string) RoomWithParticip
 		Metadata:     &metadata.Status,
 		RoomID:       roomID,
 		Participants: []Participant{},
+		Publishers:   metadata.Publishers,
 	}
 }
 
@@ -321,6 +323,7 @@ func cloneRoomState(room RoomWithParticipants) RoomWithParticipants {
 		participants[i] = p
 	}
 	room.Participants = participants
+	room.Publishers = slices.Clone(room.Publishers)
 	return room
 }
 
