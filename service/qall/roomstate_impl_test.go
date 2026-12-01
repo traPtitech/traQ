@@ -1,6 +1,8 @@
 package qall
 
 import (
+	"context"
+	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
@@ -265,4 +267,49 @@ func TestRepository_PublishesOutsideTheLock(t *testing.T) {
 	msg := <-sub.Receiver
 	assert.Len(t, msg.Fields["roomStates"], 1)
 	<-added
+}
+
+func TestRepository_InitializeRoomStateKeepsKnownRooms(t *testing.T) {
+	t.Parallel()
+
+	known := uuid.Must(uuid.NewV4())
+	unknown := uuid.Must(uuid.NewV4())
+	fake := &fakeRoomService{rooms: map[string][]*livekit.ParticipantInfo{
+		known.String():   {{Identity: "stale", Name: "stale"}},
+		unknown.String(): {{Identity: "new", Name: "new"}},
+	}}
+	server := httptest.NewServer(livekit.NewRoomServiceServer(fake))
+	t.Cleanup(server.Close)
+
+	r := NewRoomStateManager(server.URL, "key", "secret-secret-secret-secret-secret", nil).(*Repository)
+	r.AddParticipantToRoomState(&livekit.Room{Name: known.String()}, &livekit.ParticipantInfo{Identity: "current", Name: "current"})
+
+	require.NoError(t, r.InitializeRoomState(context.Background()))
+
+	knownRoom := r.GetRoomState(known.String())
+	require.NotNil(t, knownRoom)
+	require.Len(t, knownRoom.Participants, 1)
+	assert.Equal(t, "current", knownRoom.Participants[0].Identity)
+
+	unknownRoom := r.GetRoomState(unknown.String())
+	require.NotNil(t, unknownRoom)
+	require.Len(t, unknownRoom.Participants, 1)
+	assert.Equal(t, "new", unknownRoom.Participants[0].Identity)
+}
+
+type fakeRoomService struct {
+	livekit.RoomService
+	rooms map[string][]*livekit.ParticipantInfo
+}
+
+func (f *fakeRoomService) ListRooms(context.Context, *livekit.ListRoomsRequest) (*livekit.ListRoomsResponse, error) {
+	res := &livekit.ListRoomsResponse{}
+	for name := range f.rooms {
+		res.Rooms = append(res.Rooms, &livekit.Room{Name: name})
+	}
+	return res, nil
+}
+
+func (f *fakeRoomService) ListParticipants(_ context.Context, req *livekit.ListParticipantsRequest) (*livekit.ListParticipantsResponse, error) {
+	return &livekit.ListParticipantsResponse{Participants: f.rooms[req.Room]}, nil
 }
