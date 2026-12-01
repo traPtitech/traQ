@@ -3,14 +3,21 @@ package v3
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/binary"
+	"encoding/json/v2"
 	"net/http"
 	"testing"
 
 	"github.com/gavv/httpexpect/v2"
 	"github.com/gofrs/uuid"
+	"github.com/livekit/protocol/auth"
 	"github.com/livekit/protocol/livekit"
+	"github.com/livekit/protocol/webhook"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
@@ -376,4 +383,181 @@ func TestHandlers_PlaySoundboardItem_Webinar(t *testing.T) {
 		WithJSON(map[string]string{"soundId": soundID.String(), "roomName": roomID.String()}).
 		Expect().
 		Status(http.StatusForbidden)
+}
+
+func tokenCanPublish(t *testing.T, token string) bool {
+	t.Helper()
+	v, err := auth.ParseAPIToken(token)
+	require.NoError(t, err)
+	_, grants, err := v.Verify("secret-secret-secret-secret-secret")
+	require.NoError(t, err)
+	require.NotNil(t, grants.Video)
+	return grants.Video.GetCanPublish()
+}
+
+func webinarMetadata(t *testing.T, publishers ...uuid.UUID) string {
+	t.Helper()
+	b, err := json.Marshal(qall.Metadata{IsWebinar: true, Publishers: publishers})
+	require.NoError(t, err)
+	return string(b)
+}
+
+func participantInfo(userID uuid.UUID, canPublish bool) *livekit.ParticipantInfo {
+	return &livekit.ParticipantInfo{
+		Identity:   userID.String() + "_" + uuid.Must(uuid.NewV7()).String(),
+		Name:       userID.String(),
+		Permission: &livekit.ParticipantPermission{CanSubscribe: true, CanPublish: canPublish, CanPublishData: true},
+	}
+}
+
+func TestHandlers_GetLiveKitToken_Webinar(t *testing.T) {
+	t.Parallel()
+
+	env := Setup(t, common1)
+	owner := env.CreateUser(t, rand)
+	listener := env.CreateUser(t, rand)
+	path := "/api/v3/qall/token"
+
+	getToken := func(t *testing.T, userID uuid.UUID, roomID uuid.UUID, isWebinar bool) string {
+		t.Helper()
+		return env.R(t).GET(path).
+			WithCookie(session.CookieName, env.S(t, userID)).
+			WithQuery("roomId", roomID.String()).
+			WithQuery("isWebinar", isWebinar).
+			Expect().
+			Status(http.StatusOK).
+			JSON().Object().Value("token").String().Raw()
+	}
+
+	t.Run("only the starter can speak in a new webinar", func(t *testing.T) {
+		t.Parallel()
+		ch := env.CreateChannel(t, rand)
+		assert.True(t, tokenCanPublish(t, getToken(t, owner.GetID(), ch.ID, true)))
+		assert.False(t, tokenCanPublish(t, getToken(t, listener.GetID(), ch.ID, true)))
+
+		metadata := qall.ParseMetadata(env.LiveKit.room(ch.ID.String()).Metadata)
+		assert.True(t, metadata.IsWebinar)
+		assert.Equal(t, []uuid.UUID{owner.GetID()}, metadata.Publishers)
+	})
+
+	t.Run("a webinar traQ does not know about is not overwritten", func(t *testing.T) {
+		t.Parallel()
+		ch := env.CreateChannel(t, rand)
+		env.LiveKit.addRoom(ch.ID.String(), webinarMetadata(t, owner.GetID()), participantInfo(owner.GetID(), true))
+
+		assert.False(t, tokenCanPublish(t, getToken(t, listener.GetID(), ch.ID, false)))
+		assert.True(t, tokenCanPublish(t, getToken(t, owner.GetID(), ch.ID, false)))
+
+		metadata := qall.ParseMetadata(env.LiveKit.room(ch.ID.String()).Metadata)
+		assert.True(t, metadata.IsWebinar)
+		assert.Equal(t, []uuid.UUID{owner.GetID()}, metadata.Publishers)
+		require.NotNil(t, env.QallRepo.GetRoomState(ch.ID.String()))
+		assert.Len(t, env.QallRepo.GetRoomState(ch.ID.String()).Participants, 1)
+	})
+}
+
+func TestHandlers_PatchRoomParticipants_Success(t *testing.T) {
+	t.Parallel()
+
+	env := Setup(t, common1)
+	owner := env.CreateUser(t, rand)
+	listener := env.CreateUser(t, rand)
+	roomID := uuid.Must(uuid.NewV4())
+	listenerInfo := participantInfo(listener.GetID(), false)
+	env.LiveKit.addRoom(roomID.String(), webinarMetadata(t, owner.GetID()), participantInfo(owner.GetID(), true), listenerInfo)
+	path := "/api/v3/qall/rooms/" + roomID.String() + "/participants"
+
+	obj := env.R(t).PATCH(path).
+		WithCookie(session.CookieName, env.S(t, owner.GetID())).
+		WithBytes([]byte(`{"users":[{"UserID":"`+listener.GetID().String()+`","CanPublish":true}]}`)).
+		WithHeader("Content-Type", "application/json").
+		Expect().
+		Status(http.StatusOK).
+		JSON().Object()
+	obj.Value("results").Array().Value(0).Object().Value("status").IsEqual("success")
+
+	updates := env.LiveKit.updatesFor(roomID.String())
+	require.Len(t, updates, 1)
+	assert.Equal(t, listenerInfo.Identity, updates[0].Identity)
+	assert.True(t, updates[0].Permission.CanPublish)
+	assert.True(t, updates[0].Permission.CanSubscribe)
+	assert.True(t, updates[0].Permission.CanPublishData)
+
+	metadata := qall.ParseMetadata(env.LiveKit.room(roomID.String()).Metadata)
+	assert.ElementsMatch(t, []uuid.UUID{owner.GetID(), listener.GetID()}, metadata.Publishers)
+	assert.True(t, metadata.IsWebinar)
+}
+
+func TestHandlers_PatchRoomMetadata_Webinar(t *testing.T) {
+	t.Parallel()
+
+	env := Setup(t, common1)
+	owner := env.CreateUser(t, rand)
+	listener := env.CreateUser(t, rand)
+	roomID := uuid.Must(uuid.NewV4())
+	env.LiveKit.addRoom(roomID.String(), webinarMetadata(t, owner.GetID()), participantInfo(owner.GetID(), true), participantInfo(listener.GetID(), false))
+	path := "/api/v3/qall/rooms/" + roomID.String() + "/metadata"
+
+	env.R(t).PATCH(path).
+		WithCookie(session.CookieName, env.S(t, listener.GetID())).
+		WithJSON(map[string]string{"metadata": "hi"}).
+		Expect().
+		Status(http.StatusForbidden)
+
+	env.R(t).PATCH(path).
+		WithCookie(session.CookieName, env.S(t, owner.GetID())).
+		WithJSON(map[string]string{"metadata": "hi"}).
+		Expect().
+		Status(http.StatusOK)
+
+	metadata := qall.ParseMetadata(env.LiveKit.room(roomID.String()).Metadata)
+	assert.Equal(t, "hi", metadata.Status)
+	assert.True(t, metadata.IsWebinar)
+	assert.Equal(t, []uuid.UUID{owner.GetID()}, metadata.Publishers)
+}
+
+func TestHandlers_LiveKitWebhook_EnforcesSpeakingPermission(t *testing.T) {
+	t.Parallel()
+
+	env := Setup(t, common1)
+	owner := env.CreateUser(t, rand)
+	removed := env.CreateUser(t, rand)
+	roomID := uuid.Must(uuid.NewV4())
+	metadata := webinarMetadata(t, owner.GetID())
+	stale := participantInfo(removed.GetID(), true)
+	env.LiveKit.addRoom(roomID.String(), metadata, participantInfo(owner.GetID(), true), stale)
+	env.QallRepo.AddRoomState(qall.RoomStateFromLiveKit(roomID, metadata))
+
+	body, err := protojson.Marshal(&livekit.WebhookEvent{
+		Event:       webhook.EventParticipantJoined,
+		Room:        &livekit.Room{Name: roomID.String(), Metadata: metadata},
+		Participant: stale,
+	})
+	require.NoError(t, err)
+	sum := sha256.Sum256(body)
+	token, err := auth.NewAccessToken("key", "secret-secret-secret-secret-secret").
+		SetSha256(base64.StdEncoding.EncodeToString(sum[:])).
+		ToJWT()
+	require.NoError(t, err)
+
+	env.R(t).POST("/api/v3/qall/webhook").
+		WithHeader("Authorization", token).
+		WithHeader("Content-Type", "application/webhook+json").
+		WithBytes(body).
+		Expect().
+		Status(http.StatusOK)
+
+	updates := env.LiveKit.updatesFor(roomID.String())
+	require.Len(t, updates, 1)
+	assert.Equal(t, stale.Identity, updates[0].Identity)
+	assert.False(t, updates[0].Permission.CanPublish)
+	assert.True(t, updates[0].Permission.CanSubscribe)
+
+	room := env.QallRepo.GetRoomState(roomID.String())
+	require.NotNil(t, room)
+	for _, p := range room.Participants {
+		if p.Identity == stale.Identity {
+			assert.False(t, p.CanPublish)
+		}
+	}
 }
