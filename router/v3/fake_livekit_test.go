@@ -17,6 +17,8 @@ type fakeLiveKit struct {
 	rooms        map[string]*livekit.Room
 	participants map[string][]*livekit.ParticipantInfo
 	updates      []*livekit.UpdateParticipantRequest
+
+	beforeUpdateRoomMetadata map[string]func()
 }
 
 func newFakeLiveKit() (*fakeLiveKit, *httptest.Server) {
@@ -32,6 +34,15 @@ func (f *fakeLiveKit) addRoom(name, metadata string, participants ...*livekit.Pa
 	defer f.mu.Unlock()
 	f.rooms[name] = &livekit.Room{Name: name, Metadata: metadata}
 	f.participants[name] = participants
+}
+
+func (f *fakeLiveKit) onUpdateRoomMetadata(room string, hook func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.beforeUpdateRoomMetadata == nil {
+		f.beforeUpdateRoomMetadata = map[string]func(){}
+	}
+	f.beforeUpdateRoomMetadata[room] = hook
 }
 
 func (f *fakeLiveKit) room(name string) *livekit.Room {
@@ -95,6 +106,12 @@ func (f *fakeLiveKit) ListParticipants(_ context.Context, req *livekit.ListParti
 }
 
 func (f *fakeLiveKit) UpdateRoomMetadata(_ context.Context, req *livekit.UpdateRoomMetadataRequest) (*livekit.Room, error) {
+	f.mu.Lock()
+	hook := f.beforeUpdateRoomMetadata[req.Room]
+	f.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	r, ok := f.rooms[req.Room]

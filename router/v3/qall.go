@@ -380,6 +380,9 @@ func (h *Handlers) loadRoomState(ctx context.Context, roomID uuid.UUID) (*qall.R
 		h.QallRepo.AddParticipantToRoomState(rooms.Rooms[0], p)
 	}
 	h.QallRepo.AddRoomState(qall.RoomStateFromLiveKit(roomID, rooms.Rooms[0].Metadata))
+	for _, p := range participants.Participants {
+		h.enforceSpeakingPermission(ctx, roomID.String(), p)
+	}
 	return h.QallRepo.GetRoomState(roomID.String()), nil
 }
 
@@ -711,7 +714,9 @@ func (h *Handlers) LiveKitWebhook(c *echo.Context) error {
 			zap.String("name", event.Participant.Name))
 		// 参加者を追加
 		h.QallRepo.AddParticipantToRoomState(event.Room, event.Participant)
+		unlock := qallRoomLocks.lock(event.Room.GetName())
 		h.enforceSpeakingPermission(c.Request().Context(), event.Room.GetName(), event.Participant)
+		unlock()
 
 	case webhook.EventParticipantLeft:
 		h.Logger.Info("Participant left",

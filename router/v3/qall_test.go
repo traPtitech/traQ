@@ -8,7 +8,9 @@ import (
 	"encoding/binary"
 	"encoding/json/v2"
 	"net/http"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/gavv/httpexpect/v2"
 	"github.com/gofrs/uuid"
@@ -560,4 +562,73 @@ func TestHandlers_LiveKitWebhook_EnforcesSpeakingPermission(t *testing.T) {
 			assert.False(t, p.CanPublish)
 		}
 	}
+}
+
+func postParticipantJoined(t *testing.T, env *Env, roomID uuid.UUID, metadata string, participant *livekit.ParticipantInfo) {
+	t.Helper()
+	body, err := protojson.Marshal(&livekit.WebhookEvent{
+		Event:       webhook.EventParticipantJoined,
+		Room:        &livekit.Room{Name: roomID.String(), Metadata: metadata},
+		Participant: participant,
+	})
+	require.NoError(t, err)
+	sum := sha256.Sum256(body)
+	token, err := auth.NewAccessToken("key", "secret-secret-secret-secret-secret").
+		SetSha256(base64.StdEncoding.EncodeToString(sum[:])).
+		ToJWT()
+	require.NoError(t, err)
+
+	env.R(t).POST("/api/v3/qall/webhook").
+		WithHeader("Authorization", token).
+		WithHeader("Content-Type", "application/webhook+json").
+		WithBytes(body).
+		Expect().
+		Status(http.StatusOK)
+}
+
+func TestHandlers_LiveKitWebhook_RejoinWhileBeingRemoved(t *testing.T) {
+	t.Parallel()
+
+	env := Setup(t, common1)
+	owner := env.CreateUser(t, rand)
+	speaker := env.CreateUser(t, rand)
+	roomID := uuid.Must(uuid.NewV4())
+	metadata := webinarMetadata(t, owner.GetID(), speaker.GetID())
+	env.LiveKit.addRoom(roomID.String(), metadata, participantInfo(owner.GetID(), true), participantInfo(speaker.GetID(), true))
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	env.LiveKit.onUpdateRoomMetadata(roomID.String(), func() {
+		close(entered)
+		<-release
+	})
+
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		env.R(t).PATCH("/api/v3/qall/rooms/"+roomID.String()+"/participants").
+			WithCookie(session.CookieName, env.S(t, owner.GetID())).
+			WithJSON(map[string]any{"users": []map[string]any{{"userId": speaker.GetID().String(), "canPublish": false}}}).
+			Expect().
+			Status(http.StatusOK)
+	})
+	<-entered
+
+	rejoined := participantInfo(speaker.GetID(), true)
+	env.LiveKit.mu.Lock()
+	env.LiveKit.participants[roomID.String()] = append(env.LiveKit.participants[roomID.String()], rejoined)
+	env.LiveKit.mu.Unlock()
+	wg.Go(func() {
+		postParticipantJoined(t, env, roomID, metadata, rejoined)
+	})
+	time.Sleep(200 * time.Millisecond)
+	close(release)
+	wg.Wait()
+
+	var corrected bool
+	for _, u := range env.LiveKit.updatesFor(roomID.String()) {
+		if u.Identity == rejoined.Identity {
+			corrected = !u.Permission.CanPublish
+		}
+	}
+	assert.True(t, corrected, "the connection made with an old token must lose the speaking permission")
 }
