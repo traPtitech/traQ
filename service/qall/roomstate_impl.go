@@ -3,6 +3,7 @@ package qall
 import (
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"maps"
 	"slices"
 	"sync"
@@ -13,6 +14,7 @@ import (
 	"github.com/livekit/protocol/livekit"
 	lksdk "github.com/livekit/server-sdk-go/v2"
 	"github.com/traPtitech/traQ/event"
+	"github.com/twitchtv/twirp"
 )
 
 var jst = time.FixedZone("Asia/Tokyo", 9*60*60)
@@ -25,7 +27,11 @@ type Repository struct {
 	RoomState   []RoomWithParticipants
 	Hub         *hub.Hub
 
-	mu sync.RWMutex
+	mu      sync.RWMutex
+	version uint64
+
+	publishMu        sync.Mutex
+	publishedVersion uint64
 }
 
 // GetState 現在のルーム状態を取得
@@ -47,44 +53,42 @@ func (r *Repository) AddParticipantToRoomState(room *livekit.Room, participant *
 	}
 	p := participantFromLiveKit(participant)
 
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	i := r.indexOfRoom(room.Name)
-	if i < 0 {
-		roomID, err := uuid.FromString(room.Name)
-		if err != nil {
-			return
+	r.update(func() bool {
+		i := r.indexOfRoom(room.Name)
+		if i < 0 {
+			roomID, err := uuid.FromString(room.Name)
+			if err != nil {
+				return false
+			}
+			r.RoomState = append(r.RoomState, RoomStateFromLiveKit(roomID, room.Metadata))
+			i = len(r.RoomState) - 1
 		}
-		r.RoomState = append(r.RoomState, RoomStateFromLiveKit(roomID, room.Metadata))
-		i = len(r.RoomState) - 1
-	}
 
-	participants := r.RoomState[i].Participants
-	if j := slices.IndexFunc(participants, func(q Participant) bool { return q.Identity == p.Identity }); j >= 0 {
-		participants[j] = p
-	} else {
-		r.RoomState[i].Participants = append(participants, p)
-	}
-	r.publishLocked()
+		participants := r.RoomState[i].Participants
+		if j := slices.IndexFunc(participants, func(q Participant) bool { return q.Identity == p.Identity }); j >= 0 {
+			participants[j] = p
+		} else {
+			r.RoomState[i].Participants = append(participants, p)
+		}
+		return true
+	})
 }
 
 // UpdateParticipantCanPublish 参加者の発言権限を更新
 func (r *Repository) UpdateParticipantCanPublish(roomID string, participantID string, canPublish bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	i := r.indexOfRoom(roomID)
-	if i < 0 {
-		return
-	}
-	for j, participant := range r.RoomState[i].Participants {
-		if participant.Identity == participantID {
-			r.RoomState[i].Participants[j].CanPublish = canPublish
-			r.publishLocked()
-			return
+	r.update(func() bool {
+		i := r.indexOfRoom(roomID)
+		if i < 0 {
+			return false
 		}
-	}
+		for j, participant := range r.RoomState[i].Participants {
+			if participant.Identity == participantID {
+				r.RoomState[i].Participants[j].CanPublish = canPublish
+				return true
+			}
+		}
+		return false
+	})
 }
 
 // UpdateParticipant 参加者情報を更新
@@ -92,38 +96,36 @@ func (r *Repository) UpdateParticipant(roomID string, participant *livekit.Parti
 	if participant == nil {
 		return
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	i := r.indexOfRoom(roomID)
-	if i < 0 {
-		return
-	}
-	for j, p := range r.RoomState[i].Participants {
-		if p.Identity == participant.Identity {
-			r.RoomState[i].Participants[j] = participantFromLiveKit(participant)
-			r.publishLocked()
-			return
+	r.update(func() bool {
+		i := r.indexOfRoom(roomID)
+		if i < 0 {
+			return false
 		}
-	}
+		for j, p := range r.RoomState[i].Participants {
+			if p.Identity == participant.Identity {
+				r.RoomState[i].Participants[j] = participantFromLiveKit(participant)
+				return true
+			}
+		}
+		return false
+	})
 }
 
 // RemoveParticipant ルームから参加者を削除
 func (r *Repository) RemoveParticipant(roomID string, participantID string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	i := r.indexOfRoom(roomID)
-	if i < 0 {
-		return
-	}
-	for j, participant := range r.RoomState[i].Participants {
-		if participant.Identity == participantID {
-			r.RoomState[i].Participants = slices.Delete(r.RoomState[i].Participants, j, j+1)
-			r.publishLocked()
-			return
+	r.update(func() bool {
+		i := r.indexOfRoom(roomID)
+		if i < 0 {
+			return false
 		}
-	}
+		for j, participant := range r.RoomState[i].Participants {
+			if participant.Identity == participantID {
+				r.RoomState[i].Participants = slices.Delete(r.RoomState[i].Participants, j, j+1)
+				return true
+			}
+		}
+		return false
+	})
 }
 
 // GetRoomsWithParticipantsByLiveKitServerAndSave LiveKitサーバーからルーム状態を取得して保存
@@ -133,54 +135,51 @@ func (r *Repository) GetRoomsWithParticipantsByLiveKitServerAndSave(ctx context.
 		return err
 	}
 
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.RoomState = roomWithParticipants
-	r.publishLocked()
+	r.update(func() bool {
+		r.RoomState = roomWithParticipants
+		return true
+	})
 	return nil
 }
 
 // AddRoomState ルーム状態を追加
 func (r *Repository) AddRoomState(room RoomWithParticipants) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	if r.indexOfRoom(room.RoomID.String()) >= 0 {
-		return
-	}
-	if room.Participants == nil {
-		room.Participants = []Participant{}
-	}
-	r.RoomState = append(r.RoomState, room)
-	r.publishLocked()
+	r.update(func() bool {
+		if r.indexOfRoom(room.RoomID.String()) >= 0 {
+			return false
+		}
+		if room.Participants == nil {
+			room.Participants = []Participant{}
+		}
+		r.RoomState = append(r.RoomState, room)
+		return true
+	})
 }
 
 // UpdateRoomMetadata ルームのメタデータを更新
 func (r *Repository) UpdateRoomMetadata(roomID string, metadata Metadata) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	i := r.indexOfRoom(roomID)
-	if i < 0 {
-		return
-	}
-	status := metadata.Status
-	r.RoomState[i].Metadata = &status
-	r.RoomState[i].Publishers = slices.Clone(metadata.Publishers)
-	r.publishLocked()
+	r.update(func() bool {
+		i := r.indexOfRoom(roomID)
+		if i < 0 {
+			return false
+		}
+		status := metadata.Status
+		r.RoomState[i].Metadata = &status
+		r.RoomState[i].Publishers = slices.Clone(metadata.Publishers)
+		return true
+	})
 }
 
 // RemoveRoomState ルーム状態を削除
 func (r *Repository) RemoveRoomState(roomID string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	i := r.indexOfRoom(roomID)
-	if i < 0 {
-		return
-	}
-	r.RoomState = slices.Delete(r.RoomState, i, i+1)
-	r.publishLocked()
+	r.update(func() bool {
+		i := r.indexOfRoom(roomID)
+		if i < 0 {
+			return false
+		}
+		r.RoomState = slices.Delete(r.RoomState, i, i+1)
+		return true
+	})
 }
 
 // NewLiveKitRoomServiceClient LiveKitルームサービスクライアントを作成
@@ -218,6 +217,10 @@ func (r *Repository) GetRoomsWithParticipantsByLiveKitServer(ctx context.Context
 
 		partResp, err := r.GetParticipantsByLiveKitServer(ctx, rm.Name)
 		if err != nil {
+			var twErr twirp.Error
+			if errors.As(err, &twErr) && twErr.Code() == twirp.NotFound {
+				continue
+			}
 			return nil, err
 		}
 
@@ -252,17 +255,31 @@ func (r *Repository) indexOfRoom(roomID string) int {
 		return room.RoomID.String() == roomID
 	})
 }
-
-func (r *Repository) publishLocked() {
-	if r.Hub == nil {
+func (r *Repository) update(fn func() bool) {
+	r.mu.Lock()
+	if !fn() {
+		r.mu.Unlock()
 		return
 	}
-	r.Hub.Publish(hub.Message{
-		Name: event.QallRoomStateChanged,
-		Fields: hub.Fields{
-			"roomStates": cloneRoomStates(r.RoomState),
-		},
-	})
+	r.version++
+	version := r.version
+	snapshot := cloneRoomStates(r.RoomState)
+	r.mu.Unlock()
+
+	r.publishMu.Lock()
+	defer r.publishMu.Unlock()
+	if version <= r.publishedVersion {
+		return
+	}
+	r.publishedVersion = version
+	if r.Hub != nil {
+		r.Hub.Publish(hub.Message{
+			Name: event.QallRoomStateChanged,
+			Fields: hub.Fields{
+				"roomStates": snapshot,
+			},
+		})
+	}
 }
 
 func participantFromLiveKit(p *livekit.ParticipantInfo) Participant {
@@ -291,12 +308,12 @@ func RoomStateFromLiveKit(roomID uuid.UUID, rawMetadata string) RoomWithParticip
 }
 
 func ParseMetadata(raw string) Metadata {
-	var metadata Metadata
 	if raw == "" {
-		return metadata
-	}
-	if err := json.Unmarshal([]byte(raw), &metadata); err != nil {
 		return Metadata{}
+	}
+	var metadata Metadata
+	if err := json.Unmarshal([]byte(raw), &metadata); err != nil {
+		return Metadata{Status: raw}
 	}
 	return metadata
 }
