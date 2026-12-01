@@ -725,15 +725,34 @@ paths:
           description: |-
             No Content
             スタンプを消すことができました。
+        "400":
+          description: Bad Request
+        "403":
+          description: |-
+            Forbidden
+            スタンプを削除する権限がありません。
         "404":
           description: |-
             Not Found
             メッセージ、またはスタンプが見つかりません。
       operationId: removeMessageStamp
+      parameters:
+        - schema:
+            type: array
+            items:
+              type: string
+              format: uuid
+          in: query
+          name: userIds
+          description: |-
+            スタンプを削除する対象のユーザーIDです。
+            未指定の場合は、自分が押したスタンプを削除します。
+            自分のユーザーIDのみを指定する場合は、通常ユーザーもBotも利用できます。
+            他のユーザーIDを指定できるのはBotのみで、自分のメッセージに対してのみ利用できます。
       tags:
         - message
         - stamp
-      description: 指定したメッセージから指定した自身が押したスタンプを削除します。
+      description: 指定したメッセージから指定したユーザーの指定したスタンプを削除します。
   "/stamps/{stampId}":
     parameters:
       - $ref: "#/components/parameters/stampIdInPath"
@@ -2890,8 +2909,7 @@ paths:
 
         対象: 全員
 
-        + `room_id`: 変更されたルームのId
-        + `state`: 変更後のルーム状態
+        + `roomStates`: 全ルームの変更後の状態(配列)
           + `roomId`: ルームのID
           + `participants`: ルーム内の参加者(配列)
             + `identity`: ユーザーID_RandomUUID
@@ -4523,7 +4541,8 @@ paths:
       - $ref: "#/components/parameters/channelIdInPath"
     get:
       summary: 指定したチャンネルパスを取得
-      description: 指定されたチャンネルのパスを取得します。
+      description: 指定されたチャンネルのパスを取得します。このapiの利用は現在非推奨です。
+      deprecated: true
       tags:
         - channel
       responses:
@@ -6742,8 +6761,8 @@ components:
           description: |-
             BOTユーザーID
             自動的に接頭辞"BOT_"が付与されます
-          maxLength: 16
-          pattern: "^[a-zA-Z0-9_-]{1,16}$"
+          maxLength: 20
+          pattern: "^[a-zA-Z0-9_-]{1,20}$"
         displayName:
           type: string
           maxLength: 32
