@@ -43,7 +43,23 @@ func (r *Repository) GetState() []RoomWithParticipants {
 
 // InitializeRoomState LiveKit APIから現在のルーム状態を取得 (初期化時に利用)
 func (r *Repository) InitializeRoomState(ctx context.Context) error {
-	return r.GetRoomsWithParticipantsByLiveKitServerAndSave(ctx)
+	rooms, err := r.GetRoomsWithParticipantsByLiveKitServer(ctx)
+	if err != nil {
+		return err
+	}
+
+	r.update(func() bool {
+		added := false
+		for _, room := range rooms {
+			if r.indexOfRoom(room.RoomID.String()) >= 0 {
+				continue
+			}
+			r.RoomState = append(r.RoomState, room)
+			added = true
+		}
+		return added
+	})
+	return nil
 }
 
 // AddParticipantToRoomState ルーム状態に参加者を追加
