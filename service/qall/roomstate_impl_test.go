@@ -3,11 +3,15 @@ package qall
 import (
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gofrs/uuid"
+	"github.com/leandro-lugaresi/hub"
 	"github.com/livekit/protocol/livekit"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/traPtitech/traQ/event"
 )
 
 func newTestRepository() *Repository {
@@ -18,7 +22,7 @@ func TestParseMetadata(t *testing.T) {
 	t.Parallel()
 
 	assert.Equal(t, Metadata{}, ParseMetadata(""))
-	assert.Equal(t, Metadata{}, ParseMetadata("not json"))
+	assert.Equal(t, Metadata{Status: "not json"}, ParseMetadata("not json"))
 	assert.Equal(t, Metadata{Status: "hello", IsWebinar: true}, ParseMetadata(`{"status":"hello","isWebinar":true}`))
 }
 
@@ -154,4 +158,40 @@ func TestRepository_ConcurrentAccess(t *testing.T) {
 	state := r.GetRoomState(roomID.String())
 	require.NotNil(t, state)
 	assert.Len(t, state.Participants, 50)
+}
+
+func TestRepository_PublishesOutsideTheLock(t *testing.T) {
+	t.Parallel()
+
+	h := hub.New()
+	sub := h.Subscribe(0, event.QallRoomStateChanged)
+	r := NewRoomStateManager("", "", "", h).(*Repository)
+
+	added := make(chan struct{})
+	go func() {
+		r.AddRoomState(RoomWithParticipants{RoomID: uuid.Must(uuid.NewV4())})
+		close(added)
+	}()
+
+	read := make(chan struct{})
+	go func() {
+		for len(r.GetState()) == 0 {
+			time.Sleep(time.Millisecond)
+		}
+		close(read)
+	}()
+	select {
+	case <-read:
+	case <-time.After(time.Second):
+		t.Fatal("reading the state was blocked by a slow subscriber")
+	}
+	select {
+	case <-added:
+		t.Fatal("the subscriber has not received the change yet")
+	default:
+	}
+
+	msg := <-sub.Receiver
+	assert.Len(t, msg.Fields["roomStates"], 1)
+	<-added
 }
