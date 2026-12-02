@@ -771,6 +771,15 @@ func TestHandlers_EditChannel(t *testing.T) {
 
 	t.Run("success (archive)", func(t *testing.T) {
 		t.Parallel()
+		ctx := context.Background()
+		child := env.CreateSubchannel(t, unarchived, rand)
+		directMessage := env.CreateMessage(t, user.GetID(), unarchived.ID, "direct")
+		directThread, err := env.CM.CreateThreadChannel(ctx, "direct-thread", directMessage.GetID(), user.GetID())
+		require.NoError(t, err)
+		nestedMessage := env.CreateMessage(t, user.GetID(), child.ID, "nested")
+		nestedThread, err := env.CM.CreateThreadChannel(ctx, "nested-thread", nestedMessage.GetID(), user.GetID())
+		require.NoError(t, err)
+
 		e := env.R(t)
 		e.PATCH(path, unarchived.ID).
 			WithCookie(session.CookieName, adminSession).
@@ -778,9 +787,11 @@ func TestHandlers_EditChannel(t *testing.T) {
 			Expect().
 			Status(http.StatusNoContent)
 
-		ch, err := env.CM.GetChannel(context.TODO(), unarchived.ID)
-		require.NoError(t, err)
-		assert.True(t, ch.IsArchived())
+		for _, id := range []uuid.UUID{unarchived.ID, child.ID, directThread.ChannelID, nestedThread.ChannelID} {
+			ch, err := env.CM.GetChannel(ctx, id)
+			require.NoError(t, err)
+			assert.True(t, ch.IsArchived(), "channel %s", id)
+		}
 	})
 
 	t.Run("success (unarchive)", func(t *testing.T) {

@@ -332,9 +332,6 @@ func (m *managerImpl) ArchiveChannel(ctx context.Context, id uuid.UUID, updaterI
 		return ErrChannelNotFound
 	}
 
-	if ch.IsArchived() {
-		return nil // 既にアーカイブされている
-	}
 	if ch.IsDMChannel() {
 		return ErrInvalidChannel // DMチャンネルはアーカイブ不可
 	}
@@ -345,28 +342,20 @@ func (m *managerImpl) ArchiveChannel(ctx context.Context, id uuid.UUID, updaterI
 	m.T.Lock()
 	defer m.T.Unlock()
 
-	var (
-		targets = []uuid.UUID{id}
-		queue   = m.T.getChildrenIDs(id)
-	)
-	for len(queue) > 0 {
-		id := queue[0]
-		queue = queue[1:]
-
-		if m.T.isArchivedChannel(id) {
-			continue
-		}
-
-		targets = append(targets, id)
-		queue = append(queue, m.T.getChildrenIDs(id)...)
-	}
+	targets := append([]uuid.UUID{id}, m.T.getDescendantIDs(id)...)
 
 	chs, err := m.R.ArchiveChannels(ctx, targets)
 	if err != nil {
 		return fmt.Errorf("failed to ArchiveChannels: %w", err)
 	}
 
-	m.T.updateMultiple(chs)
+	publicChannels := make([]*model.Channel, 0, len(targets))
+	for _, ch := range chs {
+		if ch.IsPublic() {
+			publicChannels = append(publicChannels, ch)
+		}
+	}
+	m.T.updateMultiple(publicChannels)
 
 	updated := time.Now()
 	for _, ch := range chs {

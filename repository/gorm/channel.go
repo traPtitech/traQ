@@ -3,6 +3,7 @@ package gorm
 import (
 	"bytes"
 	"context"
+	"slices"
 	"time"
 
 	"github.com/gofrs/uuid"
@@ -303,6 +304,14 @@ func (repo *Repository) UpdateThread(ctx context.Context, channelID uuid.UUID, a
 func (repo *Repository) ArchiveChannels(ctx context.Context, ids []uuid.UUID) ([]*model.Channel, error) {
 	var changed []*model.Channel
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var threadIDs []uuid.UUID
+		if err := tx.Model(&model.Channel{}).
+			Where("type = ? AND is_visible = ? AND parent_id IN ?", model.ChannelTypeThread, true, ids).
+			Pluck("id", &threadIDs).Error; err != nil {
+			return err
+		}
+		ids = append(slices.Clone(ids), threadIDs...)
+		
 		for _, id := range ids {
 			if id != uuid.Nil {
 				var ch model.Channel
