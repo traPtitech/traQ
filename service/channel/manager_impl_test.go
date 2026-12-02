@@ -1966,11 +1966,15 @@ func TestManagerImpl_ArchiveChannel(t *testing.T) {
 		assert.EqualError(t, err, ErrInvalidChannel.Error())
 	})
 
-	t.Run("noop (already archived)", func(t *testing.T) {
+	t.Run("already archived", func(t *testing.T) {
 		t.Parallel()
 		ctrl := gomock.NewController(t)
 		repo := mock_repository.NewMockChannelRepository(ctrl)
 		cm := initCM(t, repo)
+
+		repo.EXPECT().
+			ArchiveChannels(gomock.Any(), gomock.InAnyOrder([]uuid.UUID{cABBC})).
+			Return(nil, nil)
 
 		err := cm.ArchiveChannel(context.TODO(), cABBC, uuid.Nil)
 		assert.NoError(t, err)
@@ -1993,7 +1997,7 @@ func TestManagerImpl_ArchiveChannel(t *testing.T) {
 			{ID: cAD, Name: "d", ParentID: cA, Topic: "", IsForced: false, Type: model.ChannelTypePublic, IsVisible: false},
 		}
 		repo.EXPECT().
-			ArchiveChannels(gomock.Any(), gomock.Len(len(expects))).
+			ArchiveChannels(gomock.Any(), gomock.InAnyOrder([]uuid.UUID{cA, cAB, cABB, cABBC, cABC, cABCD, cABCE, cABF, cABFA, cAD})).
 			Return(expects, nil).
 			Times(1)
 		repo.EXPECT().
