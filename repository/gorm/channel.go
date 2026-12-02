@@ -311,7 +311,7 @@ func (repo *Repository) ArchiveChannels(ctx context.Context, ids []uuid.UUID) ([
 			return err
 		}
 		ids = append(slices.Clone(ids), threadIDs...)
-		
+
 		for _, id := range ids {
 			if id != uuid.Nil {
 				var ch model.Channel
@@ -336,6 +336,13 @@ func (repo *Repository) ArchiveChannels(ctx context.Context, ids []uuid.UUID) ([
 		return nil, err
 	}
 	for _, ch := range changed {
+		if ch.IsThread() {
+			repo.hub.Publish(hub.Message{
+				Name:   event.ThreadUpdated,
+				Fields: hub.Fields{"channel_id": ch.ID},
+			})
+			continue
+		}
 		repo.hub.Publish(hub.Message{
 			Name: event.ChannelUpdated,
 			Fields: hub.Fields{
