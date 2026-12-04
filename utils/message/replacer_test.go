@@ -9,8 +9,13 @@ import (
 
 type TestReplaceMapper struct {
 	ChannelMap map[string]uuid.UUID
+	Threads    map[uuid.UUID]map[string]uuid.UUID
 	UserMap    map[string]uuid.UUID
 	GroupMap   map[string]uuid.UUID
+}
+
+func (t *TestReplaceMapper) ThreadNames(parentID uuid.UUID) map[string]uuid.UUID {
+	return t.Threads[parentID]
 }
 
 func (t *TestReplaceMapper) Channel(path string) (uuid.UUID, bool) {
@@ -119,5 +124,47 @@ func TestReplacer_Replace(t *testing.T) {
 	}
 	for _, v := range tt {
 		assert.Equal(t, v[1], re.Replace(v[0]))
+	}
+}
+
+func TestReplacer_ThreadLinks(t *testing.T) {
+	root := uuid.NewV5(uuid.Nil, "root")
+	child := uuid.NewV5(uuid.Nil, "child")
+	public := uuid.NewV5(uuid.Nil, "public")
+	short := uuid.NewV5(uuid.Nil, "short")
+	long := uuid.NewV5(uuid.Nil, "long")
+	user := uuid.NewV5(uuid.Nil, "user")
+	special := " ＃／@u\t\"} \\😃`コード` $x$\x00"
+	re := NewReplacer(&TestReplaceMapper{
+		ChannelMap: map[string]uuid.UUID{"a": root, "a/b": child, "a/b/c": public},
+		Threads: map[uuid.UUID]map[string]uuid.UUID{
+			root:  {"legacy/name": short, "legacy#name": short, "legacy\rname": short, "legacy\nname": short, "legacy\u2028name": short},
+			child: {"Wi-Fi": short, "Wi-Fiについて": long, "c 続き": long, special: long},
+		},
+		UserMap: map[string]uuid.UUID{"u": user},
+	})
+	for _, tc := range []struct {
+		name     string
+		text     string
+		channels []uuid.UUID
+		mentions []uuid.UUID
+	}{
+		{"最長の名前と直後の本文", "＃A/B/Wi-Fiについて相談", []uuid.UUID{long}, nil},
+		{"名前自体の大小文字は区別する", "#a/b/wi-fi", nil, nil},
+		{"許可される記号と制御文字", "#a/b/" + special + "@u", []uuid.UUID{long}, []uuid.UUID{user}},
+		{"通常チャンネルより長いスレッド名", "#a/b/c 続きです", []uuid.UUID{long}, nil},
+		{"通常チャンネル", "#a/b/c", []uuid.UUID{public}, nil},
+		{"次のメンション", "#a/b/Wi-Fi#a", []uuid.UUID{short, root}, nil},
+		{"禁止文字を含む旧スレッド名", "#a/legacy/name #a/legacy#name #a/legacy\rname #a/legacy\nname #a/legacy\u2028name", nil, nil},
+		{"存在しない名前と後続のメンション", "#a/b/unknown @u", nil, []uuid.UUID{user}},
+		{"コードと数式内は置換しない", "`#a/b/Wi-Fi` $#a/b/Wi-Fi$\n```\n#a/b/Wi-Fi\n```\n$$\n#a/b/Wi-Fi\n$$\n#a/b/Wi-Fi", []uuid.UUID{short}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := Parse(re.Replace(tc.text))
+			assert.Equal(t, tc.text, got.PlainText)
+			assert.Equal(t, tc.channels, got.ChannelLink)
+			assert.Equal(t, tc.mentions, got.Mentions)
+			assert.Empty(t, got.Citation)
+		})
 	}
 }

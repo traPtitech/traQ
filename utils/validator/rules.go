@@ -40,9 +40,12 @@ var UserNameRuleRequired = append([]vd.Rule{
 	vd.Required,
 }, UserNameRule...)
 
+// ThreadNameDelimiters スレッド名に使用できない文字
+const ThreadNameDelimiters = "/#\r\n\v\f\u0085\u2028\u2029"
+
 var ThreadNameRuleRequired = []vd.Rule{
 	vd.Required,
-	vd.Match(regexp.MustCompile("^[^/#\r\n\v\f\u0085\u2028\u2029]+$")).Error("must not contain line breaks, / or #"),
+	vd.Match(regexp.MustCompile("^[^" + ThreadNameDelimiters + "]+$")).Error("must not contain line breaks, / or #"),
 }
 
 // BotUserNameRule BOTユーザー名バリデーションルール

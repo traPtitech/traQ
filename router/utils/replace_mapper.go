@@ -21,6 +21,14 @@ func (m *replaceMapperImpl) Channel(path string) (uuid.UUID, bool) {
 	return id, id != uuid.Nil
 }
 
+func (m *replaceMapperImpl) ThreadNames(parentID uuid.UUID) map[string]uuid.UUID {
+	names, err := m.repo.GetThreadNames(context.Background(), parentID)
+	if err != nil {
+		return nil
+	}
+	return names
+}
+
 func (m *replaceMapperImpl) Group(name string) (uuid.UUID, bool) {
 	g, err := m.repo.GetUserGroupByName(context.Background(), name)
 	if err != nil {

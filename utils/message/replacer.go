@@ -1,18 +1,22 @@
 package message
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/gofrs/uuid"
+
+	"github.com/traPtitech/traQ/utils/validator"
 )
 
 var (
 	// ユーザーとグループのnameの和集合
-	mentionRegex    = regexp.MustCompile(`:?[@＠]([^\s@＠]{0,31}[^\s@＠:])`)
-	userStartsRegex = regexp.MustCompile(`^[@＠]([a-zA-Z0-9_-]{1,32})`)
-	channelRegex    = regexp.MustCompile(`[#＃]([a-zA-Z0-9_/-]+)`)
+	mentionRegex     = regexp.MustCompile(`:?[@＠]([^\s@＠]{0,31}[^\s@＠:])`)
+	userStartsRegex  = regexp.MustCompile(`^[@＠]([a-zA-Z0-9_-]{1,32})`)
+	channelPathRegex = regexp.MustCompile(`^[a-zA-Z0-9_/-]+`)
 )
 
 const (
@@ -25,6 +29,8 @@ const (
 type ReplaceMapper interface {
 	// Channel チャンネルパス(lower-case) -> チャンネルUUID
 	Channel(path string) (uuid.UUID, bool)
+	// ThreadNames 親チャンネル直下のスレッド名 -> スレッドUUID
+	ThreadNames(parentID uuid.UUID) map[string]uuid.UUID
 	// Group グループ名 -> グループUUID
 	Group(name string) (uuid.UUID, bool)
 	// User ユーザーID(lower-case) -> ユーザーUUID
@@ -43,6 +49,7 @@ func NewReplacer(mapper ReplaceMapper) *Replacer {
 
 // Replace 埋め込みを置換します
 func (re *Replacer) Replace(m string) string {
+	threadNames := make(map[uuid.UUID]map[string]uuid.UUID)
 	inCodeBlock := false
 	inLatexBlock := false
 	codeTokenLength := defaultCodeTokenLength
@@ -67,60 +74,55 @@ func (re *Replacer) Replace(m string) string {
 		}
 		// 「```」のブロックでも「$$」ブロック内でもないときに置換
 
-		chs := []rune(line)
-		newChs := make([]rune, 0, len(chs))
-		// 「`」「$」で囲まれていないところの始めの文字のindex
-		noExpressionStartIndex := 0
-		for i := 0; i < len(chs); i++ {
-			ch := chs[i]
-			if ch != backQuoteRune && ch != dollarRune {
-				continue
-			}
-
-			// 囲まれていない場所が終了したのでその箇所は置換する
-			newChs = append(newChs, []rune(
-				re.replaceAll(
-					string(chs[noExpressionStartIndex:i]),
-				),
-			)...)
-
-			if ch == dollarRune {
-				// 「`」は「$」よりも優先されるので
-				// 「$ ` $」のように「`」がペアの「$」より前にあるときは
-				// 「$」のペアとして処理しない
-				backQuoteI := indexOf(chs[i+1:], backQuoteRune)
-				dollarI := indexOf(chs[i+1:], dollarRune)
-				if backQuoteI != -1 && dollarI != -1 && backQuoteI < dollarI {
-					newChs = append(newChs, ch)
-					noExpressionStartIndex = i + 1
-					continue
-				}
-			}
-			newI := indexOf(chs[i+1:], ch)
-			if newI == -1 {
-				// 「$」/「`」のペアがないとき
-				newChs = append(newChs, ch)
-				noExpressionStartIndex = i + 1
-				continue
-			}
-			newI += i + 1
-			newChs = append(newChs, chs[i:newI]...)
-			i = newI
-			noExpressionStartIndex = newI
-		}
-		// 最後のペア以降の置換
-		newChs = append(newChs, []rune(
-			re.replaceAll(
-				string(chs[noExpressionStartIndex:]),
-			),
-		)...)
-		lines[i] = string(newChs)
+		lines[i] = re.replaceLine(line, threadNames)
 	}
 	return strings.Join(lines, "\n")
 }
 
-func (re *Replacer) replaceAll(m string) string {
-	return re.replaceMention(re.replaceChannel(m))
+func (re *Replacer) replaceLine(line string, threadNames map[uuid.UUID]map[string]uuid.UUID) string {
+	var out strings.Builder
+	plainStart := 0
+	for pos := 0; pos < len(line); {
+		rest := line[pos:]
+		ch, size := utf8.DecodeRuneInString(rest)
+		switch ch {
+		case backQuoteRune, dollarRune:
+			delimiters := "`"
+			if ch == dollarRune {
+				delimiters += "$"
+			}
+			end := pos + 1
+			if i := strings.IndexAny(line[end:], delimiters); i >= 0 && line[end+i] == byte(ch) {
+				end += i + 1
+			}
+			// インラインコード/インライン数式の直前までreplaceMention
+			out.WriteString(re.replaceMention(line[plainStart:pos]))
+			// インラインコード/インライン数式をスキップ
+			out.WriteString(line[pos:end])
+			plainStart = end
+			pos = end
+			continue
+		case '#', '＃':
+			id, length := re.matchChannel(rest[size:], threadNames)
+			if length > 0 {
+				end := pos + size + length
+				// #の直前までreplaceMention
+				out.WriteString(re.replaceMention(line[plainStart:pos]))
+				raw, _ := json.Marshal(line[pos:end])
+				out.WriteString(`!{"type":"channel","raw":`)
+				out.Write(raw)
+				out.WriteString(`,"id":"`)
+				out.WriteString(id.String())
+				out.WriteString(`"}`)
+				plainStart, pos = end, end
+				continue
+			}
+		}
+		pos += size
+	}
+	// 残った文字列をreplaceMention
+	out.WriteString(re.replaceMention(line[plainStart:]))
+	return out.String()
 }
 
 func (re *Replacer) replaceMention(m string) string {
@@ -150,23 +152,52 @@ func (re *Replacer) replaceMention(m string) string {
 	})
 }
 
-func (re *Replacer) replaceChannel(m string) string {
-	return channelRegex.ReplaceAllStringFunc(m, func(s string) string {
-		c := strings.ToLower(strings.TrimLeft(s, "#＃"))
-		if cid, ok := re.mapper.Channel(c); ok {
-			return fmt.Sprintf(`!{"type":"channel","raw":"%s","id":"%s"}`, s, cid)
-		}
-		return s
-	})
-}
+func (re *Replacer) matchChannel(text string, threadNames map[uuid.UUID]map[string]uuid.UUID) (uuid.UUID, int) {
+	bestPossiblePath := channelPathRegex.FindString(text)
+	if bestPossiblePath == "" {
+		return uuid.Nil, 0
+	}
+	bestID, found := re.mapper.Channel(strings.ToLower(bestPossiblePath))
+	bestEnd := 0
+	if found {
+		bestEnd = len(bestPossiblePath)
+	}
 
-func indexOf(slice []rune, target rune) int {
-	for k, v := range slice {
-		if v == target {
-			return k
+	// スレッド名の開始位置は、実在する親チャンネルパスの直後。
+	var parentID uuid.UUID
+	var nameStart int
+	for slash, ch := range bestPossiblePath {
+		if ch != '/' {
+			continue
+		}
+		parent, ok := re.mapper.Channel(strings.ToLower(bestPossiblePath[:slash]))
+		if !ok {
+			break
+		}
+		parentID, nameStart = parent, slash+1
+	}
+	if parentID == uuid.Nil {
+		return bestID, bestEnd
+	}
+	candidate := text[nameStart:]
+	if i := strings.IndexAny(candidate, validator.ThreadNameDelimiters); i >= 0 {
+		candidate = candidate[:i]
+	}
+	if candidate == "" || nameStart+len(candidate) <= bestEnd {
+		return bestID, bestEnd
+	}
+	names, loaded := threadNames[parentID]
+	if !loaded {
+		names = re.mapper.ThreadNames(parentID)
+		threadNames[parentID] = names
+	}
+	for name, id := range names {
+		end := nameStart + len(name)
+		if name != "" && end > bestEnd && strings.HasPrefix(candidate, name) {
+			bestID, bestEnd = id, end
 		}
 	}
-	return -1
+	return bestID, bestEnd
 }
 
 func countPrefix(line string, letter rune) int {
