@@ -3,6 +3,7 @@ package model
 import (
 	"database/sql/driver"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/gofrs/uuid"
@@ -202,6 +203,16 @@ type Thread struct {
 // TableName Thread構造体のテーブル名
 func (*Thread) TableName() string {
 	return "threads"
+}
+
+// IsValidThreadName は作成・改名に使えるスレッド名かを返します。
+func IsValidThreadName(name string) bool {
+	return name != "" && IndexThreadNameDelimiter(name) == -1
+}
+
+// IndexThreadNameDelimiter は最初の半角スラッシュ、シャープ、改行文字のバイト位置を返します。該当しなければ -1 を返します。
+func IndexThreadNameDelimiter(s string) int {
+	return strings.IndexAny(s, "/#\r\n\v\f\u0085\u2028\u2029")
 }
 
 // ChannelEventType チャンネルイベントタイプ

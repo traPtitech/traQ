@@ -6629,7 +6629,8 @@ components:
       properties:
         name:
           type: string
-          description: スレッド名
+          pattern: "^[^/#\\r\\n\\v\\f\\x85\u2028\u2029]+$"
+          description: スレッド名。改行文字と/と#は使用できません。
         parentMessageId:
           type: string
           format: uuid
@@ -6644,7 +6645,8 @@ components:
       properties:
         name:
           type: string
-          description: スレッド名
+          pattern: "^[^/#\\r\\n\\v\\f\\x85\u2028\u2029]+$"
+          description: スレッド名。改行文字と/と#は使用できません。
         archived:
           type: boolean
           description: アーカイブされているかどうか

@@ -396,6 +396,19 @@ func TestManagerImpl_CreatePublicChannel(t *testing.T) {
 func TestManagerImpl_CreateThreadChannel(t *testing.T) {
 	t.Parallel()
 
+	t.Run("invalid name", func(t *testing.T) {
+		t.Parallel()
+		ctrl := gomock.NewController(t)
+		cm := initCM(t, channelTestRepository{
+			ChannelRepository: mock_repository.NewMockChannelRepository(ctrl),
+			MessageRepository: mock_repository.NewMockMessageRepository(ctrl),
+		})
+
+		th, err := cm.CreateThreadChannel(context.Background(), "a/b", mustGenerateUUID(), mustGenerateUUID())
+		require.ErrorIs(t, err, ErrInvalidChannelName)
+		assert.Nil(t, th)
+	})
+
 	for _, version := range []int{4, 7} {
 		t.Run(fmt.Sprintf("UUIDv%d", version), func(t *testing.T) {
 			t.Parallel()
@@ -1662,6 +1675,16 @@ func TestManagerImpl_UpdateChannel(t *testing.T) {
 
 func TestManagerImpl_UpdateThread(t *testing.T) {
 	t.Parallel()
+
+	t.Run("invalid name", func(t *testing.T) {
+		t.Parallel()
+		repo := mock_repository.NewMockChannelRepository(gomock.NewController(t))
+		cm := initCM(t, repo)
+		args := repository.UpdateThreadArgs{Name: optional.From("a/b")}
+
+		err := cm.UpdateThread(context.Background(), cEKL, args)
+		require.ErrorIs(t, err, ErrInvalidChannelName)
+	})
 
 	t.Run("duplicate name reported by repository", func(t *testing.T) {
 		t.Parallel()
