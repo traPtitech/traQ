@@ -28,9 +28,6 @@ func NewRequestValidateContext(c *echo.Context) context.Context {
 	return context.WithValue(context.WithValue(c.Request().Context(), repoctxKey, c.Get(consts.KeyRepo)), cmctxKey, c.Get(consts.KeyChannelManager))
 }
 
-// IsValidThreadName 作成・改名に使えるスレッド名である
-var IsValidThreadName = vd.NewStringRuleWithError(model.IsValidThreadName, vd.ErrMatchInvalid.SetMessage("must not contain line breaks, / or #"))
-
 // IsPublicChannelID 公開チャンネルのUUIDである
 var IsPublicChannelID = channelIDRule(func(ctx context.Context, cm channel.Manager, id uuid.UUID) (bool, error) {
 	return cm.IsPublicChannel(ctx, id), nil

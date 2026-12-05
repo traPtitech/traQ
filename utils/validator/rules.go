@@ -40,6 +40,11 @@ var UserNameRuleRequired = append([]vd.Rule{
 	vd.Required,
 }, UserNameRule...)
 
+var ThreadNameRuleRequired = []vd.Rule{
+	vd.Required,
+	vd.Match(regexp.MustCompile("^[^/#\r\n\v\f\u0085\u2028\u2029]+$")).Error("must not contain line breaks, / or #"),
+}
+
 // BotUserNameRule BOTユーザー名バリデーションルール
 var BotUserNameRule = []vd.Rule{
 	vd.Match(regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)).Error("must contain [a-zA-Z0-9_-] only"),

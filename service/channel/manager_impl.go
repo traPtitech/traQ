@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	vd "github.com/go-ozzo/ozzo-validation/v4"
 	"github.com/gofrs/uuid"
 	"go.uber.org/zap"
 
@@ -299,7 +300,7 @@ func (m *managerImpl) UpdateThread(ctx context.Context, id uuid.UUID, args repos
 	}
 
 	if args.Name.Valid {
-		if !model.IsValidThreadName(args.Name.V) {
+		if err := vd.Validate(args.Name.V, validator.ThreadNameRuleRequired...); err != nil {
 			return ErrInvalidChannelName
 		}
 		eventRecords[model.ChannelEventNameChanged] = model.ChannelEventDetail{
@@ -570,7 +571,7 @@ func (m *managerImpl) GetDMChannelMapping(ctx context.Context, userID uuid.UUID)
 }
 
 func (m *managerImpl) CreateThreadChannel(ctx context.Context, name string, parentMessageID, creatorID uuid.UUID) (*model.Thread, error) {
-	if !model.IsValidThreadName(name) {
+	if err := vd.Validate(name, validator.ThreadNameRuleRequired...); err != nil {
 		return nil, ErrInvalidChannelName
 	}
 	parentMessage, err := m.R.GetMessageByID(ctx, parentMessageID)

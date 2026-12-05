@@ -16,7 +16,6 @@ import (
 	"github.com/traPtitech/traQ/router/consts"
 	"github.com/traPtitech/traQ/router/extension"
 	"github.com/traPtitech/traQ/router/extension/herror"
-	"github.com/traPtitech/traQ/router/utils"
 	"github.com/traPtitech/traQ/service/channel"
 	"github.com/traPtitech/traQ/service/viewer"
 	"github.com/traPtitech/traQ/utils/optional"
@@ -82,7 +81,7 @@ type PostThreadRequest struct {
 
 func (r PostThreadRequest) Validate() error {
 	return vd.ValidateStruct(&r,
-		vd.Field(&r.Name, vd.Required, utils.IsValidThreadName),
+		vd.Field(&r.Name, validator.ThreadNameRuleRequired...),
 		vd.Field(&r.ParentMessageID, validator.NotNilUUID),
 	)
 }
@@ -168,7 +167,7 @@ type PatchThreadRequest struct {
 
 func (r PatchThreadRequest) Validate() error {
 	return vd.ValidateStruct(&r,
-		vd.Field(&r.Name, validator.RequiredIfValid, utils.IsValidThreadName),
+		vd.Field(&r.Name, vd.When(r.Name.Valid, validator.ThreadNameRuleRequired...)),
 	)
 }
 
