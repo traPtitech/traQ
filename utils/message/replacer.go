@@ -1,6 +1,7 @@
 package message
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -26,13 +27,13 @@ const (
 // ReplaceMapper メッセージ埋め込み置換マッピング
 type ReplaceMapper interface {
 	// Channel チャンネルパス(lower-case) -> チャンネルUUID
-	Channel(path string) (uuid.UUID, bool)
+	Channel(ctx context.Context, path string) (uuid.UUID, bool)
 	// ThreadNames 親チャンネル直下のスレッド名 -> スレッドUUID
-	ThreadNames(parentID uuid.UUID) map[string]uuid.UUID
+	ThreadNames(ctx context.Context, parentID uuid.UUID) map[string]uuid.UUID
 	// Group グループ名 -> グループUUID
-	Group(name string) (uuid.UUID, bool)
+	Group(ctx context.Context, name string) (uuid.UUID, bool)
 	// User ユーザーID(lower-case) -> ユーザーUUID
-	User(name string) (uuid.UUID, bool)
+	User(ctx context.Context, name string) (uuid.UUID, bool)
 }
 
 // Replacer メッセージ埋め込み置換機
@@ -46,7 +47,7 @@ func NewReplacer(mapper ReplaceMapper) *Replacer {
 }
 
 // Replace 埋め込みを置換します
-func (re *Replacer) Replace(m string) string {
+func (re *Replacer) Replace(ctx context.Context, m string) string {
 	threadNames := make(map[uuid.UUID]map[string]uuid.UUID)
 	inCodeBlock := false
 	inLatexBlock := false
@@ -72,12 +73,12 @@ func (re *Replacer) Replace(m string) string {
 		}
 		// 「```」のブロックでも「$$」ブロック内でもないときに置換
 
-		lines[i] = re.replaceLine(line, threadNames)
+		lines[i] = re.replaceLine(ctx, line, threadNames)
 	}
 	return strings.Join(lines, "\n")
 }
 
-func (re *Replacer) replaceLine(line string, threadNames map[uuid.UUID]map[string]uuid.UUID) string {
+func (re *Replacer) replaceLine(ctx context.Context, line string, threadNames map[uuid.UUID]map[string]uuid.UUID) string {
 	var out strings.Builder
 	plainStart := 0
 	for pos := 0; pos < len(line); {
@@ -94,18 +95,18 @@ func (re *Replacer) replaceLine(line string, threadNames map[uuid.UUID]map[strin
 				end += i + 1
 			}
 			// インラインコード/インライン数式の直前までreplaceMention
-			out.WriteString(re.replaceMention(line[plainStart:pos]))
+			out.WriteString(re.replaceMention(ctx, line[plainStart:pos]))
 			// インラインコード/インライン数式をスキップ
 			out.WriteString(line[pos:end])
 			plainStart = end
 			pos = end
 			continue
 		case '#', '＃':
-			id, length := re.matchChannel(rest[size:], threadNames)
+			id, length := re.matchChannel(ctx, rest[size:], threadNames)
 			if length > 0 {
 				end := pos + size + length
 				// #の直前までreplaceMention
-				out.WriteString(re.replaceMention(line[plainStart:pos]))
+				out.WriteString(re.replaceMention(ctx, line[plainStart:pos]))
 				raw, _ := json.Marshal(line[pos:end])
 				out.WriteString(`!{"type":"channel","raw":`)
 				out.Write(raw)
@@ -119,11 +120,11 @@ func (re *Replacer) replaceLine(line string, threadNames map[uuid.UUID]map[strin
 		pos += size
 	}
 	// 残った文字列をreplaceMention
-	out.WriteString(re.replaceMention(line[plainStart:]))
+	out.WriteString(re.replaceMention(ctx, line[plainStart:]))
 	return out.String()
 }
 
-func (re *Replacer) replaceMention(m string) string {
+func (re *Replacer) replaceMention(ctx context.Context, m string) string {
 	return mentionRegex.ReplaceAllStringFunc(m, func(s string) string {
 		// 始まりが:なものを除外
 		if strings.HasPrefix(s, ":") {
@@ -132,17 +133,17 @@ func (re *Replacer) replaceMention(m string) string {
 
 		name := strings.ToLower(strings.TrimLeft(s, "@＠"))
 
-		if uid, ok := re.mapper.User(name); ok {
+		if uid, ok := re.mapper.User(ctx, name); ok {
 			return fmt.Sprintf(`!{"type":"user","raw":"%s","id":"%s"}`, s, uid)
 		}
-		if gid, ok := re.mapper.Group(name); ok {
+		if gid, ok := re.mapper.Group(ctx, name); ok {
 			return fmt.Sprintf(`!{"type":"group","raw":"%s","id":"%s"}`, s, gid)
 		}
 
 		return userStartsRegex.ReplaceAllStringFunc(s, func(s string) string {
 			name := strings.ToLower(strings.TrimLeft(s, "@＠"))
 
-			if uid, ok := re.mapper.User(name); ok {
+			if uid, ok := re.mapper.User(ctx, name); ok {
 				return fmt.Sprintf(`!{"type":"user","raw":"%s","id":"%s"}`, s, uid)
 			}
 			return s
@@ -150,12 +151,12 @@ func (re *Replacer) replaceMention(m string) string {
 	})
 }
 
-func (re *Replacer) matchChannel(text string, threadNames map[uuid.UUID]map[string]uuid.UUID) (uuid.UUID, int) {
+func (re *Replacer) matchChannel(ctx context.Context, text string, threadNames map[uuid.UUID]map[string]uuid.UUID) (uuid.UUID, int) {
 	bestPossiblePath := channelPathRegex.FindString(text)
 	if bestPossiblePath == "" {
 		return uuid.Nil, 0
 	}
-	bestID, found := re.mapper.Channel(strings.ToLower(bestPossiblePath))
+	bestID, found := re.mapper.Channel(ctx, strings.ToLower(bestPossiblePath))
 	bestEnd := 0
 	if found {
 		bestEnd = len(bestPossiblePath)
@@ -168,7 +169,7 @@ func (re *Replacer) matchChannel(text string, threadNames map[uuid.UUID]map[stri
 		if ch != '/' {
 			continue
 		}
-		parent, ok := re.mapper.Channel(strings.ToLower(bestPossiblePath[:slash]))
+		parent, ok := re.mapper.Channel(ctx, strings.ToLower(bestPossiblePath[:slash]))
 		if !ok {
 			break
 		}
@@ -180,7 +181,7 @@ func (re *Replacer) matchChannel(text string, threadNames map[uuid.UUID]map[stri
 	candidate := text[nameStart:]
 	names, loaded := threadNames[parentID]
 	if !loaded {
-		names = re.mapper.ThreadNames(parentID)
+		names = re.mapper.ThreadNames(ctx, parentID)
 		threadNames[parentID] = names
 	}
 	for name, id := range names {

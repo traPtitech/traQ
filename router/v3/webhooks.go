@@ -219,7 +219,7 @@ func (h *Handlers) PostWebhook(c *echo.Context) error {
 
 	// 埋め込み変換
 	if isTrue(c.QueryParam("embed")) {
-		body = []byte(h.Replacer.Replace(string(body)))
+		body = []byte(h.Replacer.Replace(ctx, string(body)))
 	}
 
 	// メッセージ投稿

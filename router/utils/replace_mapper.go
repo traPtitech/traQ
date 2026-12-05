@@ -16,29 +16,29 @@ type replaceMapperImpl struct {
 	cm   channel.Manager
 }
 
-func (m *replaceMapperImpl) Channel(path string) (uuid.UUID, bool) {
-	id := m.cm.PublicChannelTree(context.Background()).GetChannelIDFromPath(path)
+func (m *replaceMapperImpl) Channel(ctx context.Context, path string) (uuid.UUID, bool) {
+	id := m.cm.PublicChannelTree(ctx).GetChannelIDFromPath(path)
 	return id, id != uuid.Nil
 }
 
-func (m *replaceMapperImpl) ThreadNames(parentID uuid.UUID) map[string]uuid.UUID {
-	names, err := m.repo.GetThreadNames(context.Background(), parentID)
+func (m *replaceMapperImpl) ThreadNames(ctx context.Context, parentID uuid.UUID) map[string]uuid.UUID {
+	names, err := m.repo.GetThreadNames(ctx, parentID)
 	if err != nil {
 		return nil
 	}
 	return names
 }
 
-func (m *replaceMapperImpl) Group(name string) (uuid.UUID, bool) {
-	g, err := m.repo.GetUserGroupByName(context.Background(), name)
+func (m *replaceMapperImpl) Group(ctx context.Context, name string) (uuid.UUID, bool) {
+	g, err := m.repo.GetUserGroupByName(ctx, name)
 	if err != nil {
 		return uuid.Nil, false
 	}
 	return g.ID, true
 }
 
-func (m *replaceMapperImpl) User(name string) (uuid.UUID, bool) {
-	u, err := m.repo.GetUserByName(context.Background(), name, false)
+func (m *replaceMapperImpl) User(ctx context.Context, name string) (uuid.UUID, bool) {
+	u, err := m.repo.GetUserByName(ctx, name, false)
 	if err != nil {
 		return uuid.Nil, false
 	}

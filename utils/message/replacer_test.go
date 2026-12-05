@@ -1,6 +1,7 @@
 package message
 
 import (
+	"context"
 	"testing"
 
 	"github.com/gofrs/uuid"
@@ -14,21 +15,21 @@ type TestReplaceMapper struct {
 	GroupMap   map[string]uuid.UUID
 }
 
-func (t *TestReplaceMapper) ThreadNames(parentID uuid.UUID) map[string]uuid.UUID {
+func (t *TestReplaceMapper) ThreadNames(_ context.Context, parentID uuid.UUID) map[string]uuid.UUID {
 	return t.Threads[parentID]
 }
 
-func (t *TestReplaceMapper) Channel(path string) (uuid.UUID, bool) {
+func (t *TestReplaceMapper) Channel(_ context.Context, path string) (uuid.UUID, bool) {
 	v, ok := t.ChannelMap[path]
 	return v, ok
 }
 
-func (t *TestReplaceMapper) Group(name string) (uuid.UUID, bool) {
+func (t *TestReplaceMapper) Group(_ context.Context, name string) (uuid.UUID, bool) {
 	v, ok := t.GroupMap[name]
 	return v, ok
 }
 
-func (t *TestReplaceMapper) User(name string) (uuid.UUID, bool) {
+func (t *TestReplaceMapper) User(_ context.Context, name string) (uuid.UUID, bool) {
 	v, ok := t.UserMap[name]
 	return v, ok
 }
@@ -123,7 +124,7 @@ func TestReplacer_Replace(t *testing.T) {
 		},
 	}
 	for _, v := range tt {
-		assert.Equal(t, v[1], re.Replace(v[0]))
+		assert.Equal(t, v[1], re.Replace(t.Context(), v[0]))
 	}
 }
 
@@ -158,7 +159,7 @@ func TestReplacer_ThreadLinks(t *testing.T) {
 		{"コードと数式内は置換しない", "`#a/b/Wi-Fi` $#a/b/Wi-Fi$\n```\n#a/b/Wi-Fi\n```\n$$\n#a/b/Wi-Fi\n$$\n#a/b/Wi-Fi", []uuid.UUID{short}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := Parse(re.Replace(tc.text))
+			got := Parse(re.Replace(t.Context(), tc.text))
 			assert.Equal(t, tc.text, got.PlainText)
 			assert.Equal(t, tc.channels, got.ChannelLink)
 			assert.Equal(t, tc.mentions, got.Mentions)

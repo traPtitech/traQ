@@ -120,7 +120,7 @@ func (h *Handlers) EditMessage(c *echo.Context) error {
 	}
 
 	if req.Embed {
-		req.Content = h.Replacer.Replace(req.Content)
+		req.Content = h.Replacer.Replace(ctx, req.Content)
 	}
 
 	if err := h.MessageManager.Edit(ctx, m.GetID(), req.Content); err != nil {
@@ -346,7 +346,7 @@ func (h *Handlers) PostMessage(c *echo.Context) error {
 	}
 
 	if req.Embed {
-		req.Content = h.Replacer.Replace(req.Content)
+		req.Content = h.Replacer.Replace(ctx, req.Content)
 	}
 
 	m, err := h.MessageManager.Create(ctx, ch.ID, userID, req.Content)
@@ -399,7 +399,7 @@ func (h *Handlers) PostDirectMessage(c *echo.Context) error {
 	}
 
 	if req.Embed {
-		req.Content = h.Replacer.Replace(req.Content)
+		req.Content = h.Replacer.Replace(ctx, req.Content)
 	}
 
 	m, err := h.MessageManager.CreateDM(ctx, myID, targetID, req.Content)
