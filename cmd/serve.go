@@ -17,6 +17,7 @@ import (
 	"github.com/traPtitech/traQ/repository/gorm"
 	"github.com/traPtitech/traQ/service"
 	"github.com/traPtitech/traQ/service/file"
+	"github.com/traPtitech/traQ/service/qall"
 	"github.com/traPtitech/traQ/service/rbac/role"
 	"github.com/traPtitech/traQ/utils/jwt"
 	"github.com/traPtitech/traQ/utils/random"
@@ -158,6 +159,10 @@ func serveCommand() *cobra.Command {
 				logger.Info("data initialization finished")
 			}
 
+			if c.LiveKit.Host != "" {
+				loadQallRoomStates(server.SS.QallRoomStateManager, logger)
+			}
+
 			serveCtx, serveCancel := context.WithCancel(context.Background())
 			server.routerCancel = serveCancel
 			server.routerStopped = make(chan struct{})
@@ -268,4 +273,29 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		return err
 	})
 	return eg.Wait()
+}
+
+func loadQallRoomStates(manager qall.RoomStateManager, logger *zap.Logger) {
+	load := func() error {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		return manager.InitializeRoomState(ctx)
+	}
+	err := load()
+	if err == nil {
+		logger.Info("qall room states were loaded from livekit")
+		return
+	}
+	logger.Warn("failed to load qall room states from livekit, retrying in the background", zap.Error(err))
+	go func() {
+		for {
+			time.Sleep(30 * time.Second)
+			if err := load(); err != nil {
+				logger.Warn("failed to load qall room states from livekit", zap.Error(err))
+				continue
+			}
+			logger.Info("qall room states were loaded from livekit")
+			return
+		}
+	}()
 }
