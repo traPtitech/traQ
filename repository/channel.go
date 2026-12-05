@@ -131,6 +131,8 @@ type ChannelRepository interface {
 	//
 	// 親メッセージとの関連が存在しない場合、ErrNotFoundを返します。
 	GetThread(ctx context.Context, channelID uuid.UUID) (*model.Thread, error)
+	// GetThreadNames 指定した親チャンネル直下のスレッド名とIDを取得します。
+	GetThreadNames(ctx context.Context, parentID uuid.UUID) (map[string]uuid.UUID, error)
 	// GetThreadChannels 指定したクエリのスレッド一覧を取得します。
 	GetThreadChannels(ctx context.Context, query GetThreadChannelQuery) ([]*model.Thread, error)
 	// GetDirectMessageChannel 指定したユーザー間のDMチャンネル取得します

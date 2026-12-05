@@ -378,6 +378,26 @@ func (repo *Repository) GetThread(ctx context.Context, channelID uuid.UUID) (*mo
 	return &thread, nil
 }
 
+// GetThreadNames implements ChannelRepository interface.
+func (repo *Repository) GetThreadNames(ctx context.Context, parentID uuid.UUID) (map[string]uuid.UUID, error) {
+	var rows []struct {
+		ID   uuid.UUID
+		Name string
+	}
+	err := repo.db.WithContext(ctx).Model(&model.Channel{}).
+		Select("id", "name").
+		Where("parent_id = ? AND type = ?", parentID, model.ChannelTypeThread).
+		Find(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	names := make(map[string]uuid.UUID, len(rows))
+	for _, row := range rows {
+		names[row.Name] = row.ID
+	}
+	return names, nil
+}
+
 // GetThreadChannels implements ChannelRepository interface.
 func (repo *Repository) GetThreadChannels(ctx context.Context, query repository.GetThreadChannelQuery) ([]*model.Thread, error) {
 	threads := make([]*model.Thread, 0)
