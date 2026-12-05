@@ -167,7 +167,7 @@ type PatchThreadRequest struct {
 
 func (r PatchThreadRequest) Validate() error {
 	return vd.ValidateStruct(&r,
-		vd.Field(&r.Name, validator.RequiredIfValid),
+		vd.Field(&r.Name, vd.When(r.Name.Valid, validator.ThreadNameRuleRequired...)),
 	)
 }
 
