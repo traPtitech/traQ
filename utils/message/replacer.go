@@ -8,8 +8,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/gofrs/uuid"
-
-	"github.com/traPtitech/traQ/utils/validator"
 )
 
 var (
@@ -176,16 +174,10 @@ func (re *Replacer) matchChannel(text string, threadNames map[uuid.UUID]map[stri
 		}
 		parentID, nameStart = parent, slash+1
 	}
-	if parentID == uuid.Nil {
+	if parentID == uuid.Nil || nameStart == len(text) || bestEnd == len(text) {
 		return bestID, bestEnd
 	}
 	candidate := text[nameStart:]
-	if i := strings.IndexAny(candidate, validator.ThreadNameDelimiters); i >= 0 {
-		candidate = candidate[:i]
-	}
-	if candidate == "" || nameStart+len(candidate) <= bestEnd {
-		return bestID, bestEnd
-	}
 	names, loaded := threadNames[parentID]
 	if !loaded {
 		names = re.mapper.ThreadNames(parentID)

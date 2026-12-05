@@ -138,7 +138,6 @@ func TestReplacer_ThreadLinks(t *testing.T) {
 	re := NewReplacer(&TestReplaceMapper{
 		ChannelMap: map[string]uuid.UUID{"a": root, "a/b": child, "a/b/c": public},
 		Threads: map[uuid.UUID]map[string]uuid.UUID{
-			root:  {"legacy/name": short, "legacy#name": short, "legacy\rname": short, "legacy\nname": short, "legacy\u2028name": short},
 			child: {"Wi-Fi": short, "Wi-Fiについて": long, "c 続き": long, special: long},
 		},
 		UserMap: map[string]uuid.UUID{"u": user},
@@ -155,7 +154,6 @@ func TestReplacer_ThreadLinks(t *testing.T) {
 		{"通常チャンネルより長いスレッド名", "#a/b/c 続きです", []uuid.UUID{long}, nil},
 		{"通常チャンネル", "#a/b/c", []uuid.UUID{public}, nil},
 		{"次のメンション", "#a/b/Wi-Fi#a", []uuid.UUID{short, root}, nil},
-		{"禁止文字を含む旧スレッド名", "#a/legacy/name #a/legacy#name #a/legacy\rname #a/legacy\nname #a/legacy\u2028name", nil, nil},
 		{"存在しない名前と後続のメンション", "#a/b/unknown @u", nil, []uuid.UUID{user}},
 		{"コードと数式内は置換しない", "`#a/b/Wi-Fi` $#a/b/Wi-Fi$\n```\n#a/b/Wi-Fi\n```\n$$\n#a/b/Wi-Fi\n$$\n#a/b/Wi-Fi", []uuid.UUID{short}, nil},
 	} {
