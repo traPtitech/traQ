@@ -380,6 +380,173 @@ func TestHandlers_CreateChannels(t *testing.T) {
 	})
 }
 
+func TestHandlers_GetGrandchildThreads(t *testing.T) {
+	t.Parallel()
+	const path = "/api/v3/channels/{channelId}/grandchild-threads"
+	ctx := context.Background()
+	env := Setup(t, common1)
+	author := env.CreateUser(t, rand)
+	reader := env.CreateUser(t, rand)
+	otherReader := env.CreateUser(t, rand)
+	parent := env.CreateChannel(t, rand)
+	child := env.CreateSubchannel(t, parent, rand)
+	archivedOnly := env.CreateSubchannel(t, parent, rand)
+	empty := env.CreateSubchannel(t, parent, rand)
+	grandchild := env.CreateSubchannel(t, child, rand)
+
+	thread := env.CreateThread(t, author.GetID(), child.ID)
+	env.CreateThread(t, author.GetID(), child.ID)
+	archived := env.CreateThread(t, author.GetID(), archivedOnly.ID)
+	direct := env.CreateThread(t, author.GetID(), parent.ID)
+	deep := env.CreateThread(t, author.GetID(), grandchild.ID)
+
+	markUnread := func(channelID, userID uuid.UUID) {
+		t.Helper()
+		msg := env.CreateMessage(t, author.GetID(), channelID, rand)
+		require.NoError(t, env.Repository.SetMessageUnreads(ctx, map[uuid.UUID]bool{userID: true}, msg.GetID()))
+	}
+	markUnread(thread.ChannelID, reader.GetID())
+	markUnread(thread.ChannelID, reader.GetID())
+	markUnread(archived.ChannelID, otherReader.GetID())
+	markUnread(direct.ChannelID, otherReader.GetID())
+	markUnread(deep.ChannelID, otherReader.GetID())
+	markUnread(empty.ID, otherReader.GetID())
+	require.NoError(t, env.CM.UpdateThread(ctx, archived.ChannelID, repository.UpdateThreadArgs{
+		UpdaterID: author.GetID(), Visibility: optional.From(false),
+	}))
+
+	readerSession := env.S(t, reader.GetID())
+	otherSession := env.S(t, otherReader.GetID())
+	rootWithoutThreads := env.CreateChannel(t, rand)
+
+	for _, tt := range []struct {
+		name     string
+		session  string
+		archived optional.Of[bool]
+		child    repository.GrandchildThreadStats
+		archive  repository.GrandchildThreadStats
+	}{
+		{
+			name:    "success (unread threads)",
+			session: readerSession,
+			child:   repository.GrandchildThreadStats{ChannelID: child.ID, ThreadCount: 2, HasUnreadThread: true},
+			archive: repository.GrandchildThreadStats{ChannelID: archivedOnly.ID},
+		},
+		{
+			name:    "success (no unread threads)",
+			session: otherSession,
+			child:   repository.GrandchildThreadStats{ChannelID: child.ID, ThreadCount: 2},
+			archive: repository.GrandchildThreadStats{ChannelID: archivedOnly.ID},
+		},
+		{
+			name:     "success (archived=true)",
+			session:  otherSession,
+			archived: optional.From(true),
+			child:    repository.GrandchildThreadStats{ChannelID: child.ID, ThreadCount: 2},
+			archive:  repository.GrandchildThreadStats{ChannelID: archivedOnly.ID, ThreadCount: 1, HasUnreadThread: true},
+		},
+		{
+			name:     "success (archived=false)",
+			session:  otherSession,
+			archived: optional.From(false),
+			child:    repository.GrandchildThreadStats{ChannelID: child.ID, ThreadCount: 2},
+			archive:  repository.GrandchildThreadStats{ChannelID: archivedOnly.ID},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			req := env.R(t).GET(path, parent.ID).
+				WithCookie(session.CookieName, tt.session)
+			if tt.archived.Valid {
+				req.WithQuery("archived", tt.archived.V)
+			}
+			req.Expect().
+				Status(http.StatusOK).
+				JSON().
+				Array().
+				ContainsOnly(tt.child, tt.archive, repository.GrandchildThreadStats{ChannelID: empty.ID})
+		})
+	}
+
+	for _, tt := range []struct {
+		name      string
+		session   string
+		hasUnread bool
+	}{
+		{name: "success (root with unread threads)", session: otherSession, hasUnread: true},
+		{name: "success (root without unread threads)", session: readerSession},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			env.R(t).GET(path, uuid.Nil).
+				WithCookie(session.CookieName, tt.session).
+				Expect().
+				Status(http.StatusOK).
+				JSON().
+				Array().
+				Contains(
+					repository.GrandchildThreadStats{ChannelID: parent.ID, ThreadCount: 1, HasUnreadThread: tt.hasUnread},
+					repository.GrandchildThreadStats{ChannelID: rootWithoutThreads.ID},
+				)
+		})
+	}
+
+	t.Run("success (no child channels)", func(t *testing.T) {
+		t.Parallel()
+		env.R(t).GET(path, empty.ID).
+			WithCookie(session.CookieName, readerSession).
+			Expect().
+			Status(http.StatusOK).
+			JSON().
+			Array().
+			IsEmpty()
+	})
+
+	t.Run("invalid archived parameter", func(t *testing.T) {
+		t.Parallel()
+		env.R(t).GET(path, parent.ID).
+			WithCookie(session.CookieName, otherSession).
+			WithQuery("archived", "invalid").
+			Expect().
+			Status(http.StatusBadRequest)
+	})
+
+	t.Run("thread as parent", func(t *testing.T) {
+		t.Parallel()
+		env.R(t).GET(path, thread.ChannelID).
+			WithCookie(session.CookieName, readerSession).
+			Expect().
+			Status(http.StatusBadRequest)
+	})
+
+	t.Run("not logged in", func(t *testing.T) {
+		t.Parallel()
+		e := env.R(t)
+		e.GET(path, parent.ID).
+			Expect().
+			Status(http.StatusUnauthorized)
+		e.GET(path, uuid.Nil).
+			Expect().
+			Status(http.StatusUnauthorized)
+	})
+
+	t.Run("invalid channel ID", func(t *testing.T) {
+		t.Parallel()
+		env.R(t).GET(path, "invalid").
+			WithCookie(session.CookieName, readerSession).
+			Expect().
+			Status(http.StatusNotFound)
+	})
+
+	t.Run("root is not a channel", func(t *testing.T) {
+		t.Parallel()
+		env.R(t).GET("/api/v3/channels/{channelId}", uuid.Nil).
+			WithCookie(session.CookieName, readerSession).
+			Expect().
+			Status(http.StatusNotFound)
+	})
+}
+
 func TestHandlers_CreateThreads(t *testing.T) {
 	t.Parallel()
 	const path = "/api/v3/threads"

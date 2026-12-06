@@ -100,6 +100,13 @@ type ChannelStats struct {
 	DateTime time.Time `json:"datetime"`
 }
 
+// GrandchildThreadStats 子チャンネル直下のスレッドの概要
+type GrandchildThreadStats struct {
+	ChannelID       uuid.UUID `json:"channelId"`
+	ThreadCount     int64     `json:"threadCount"`
+	HasUnreadThread bool      `json:"hasUnreadThread"`
+}
+
 // ChannelRepository チャンネルリポジトリ
 type ChannelRepository interface {
 	// GetPublicChannels 全ての公開チャンネルを返します
@@ -133,6 +140,8 @@ type ChannelRepository interface {
 	GetThread(ctx context.Context, channelID uuid.UUID) (*model.Thread, error)
 	// GetThreadChannels 指定したクエリのスレッド一覧を取得します。
 	GetThreadChannels(ctx context.Context, query GetThreadChannelQuery) ([]*model.Thread, error)
+	// GetGrandchildThreads 公開子チャンネルごとのスレッド数と指定ユーザーの未読の有無を取得します。
+	GetGrandchildThreads(ctx context.Context, parentID, userID uuid.UUID, includeArchived bool) ([]GrandchildThreadStats, error)
 	// GetDirectMessageChannel 指定したユーザー間のDMチャンネル取得します
 	//
 	// 存在しなかった場合、ErrNotFoundを返します。

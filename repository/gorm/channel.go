@@ -398,6 +398,37 @@ func (repo *Repository) GetThreadChannels(ctx context.Context, query repository.
 	return threads, err
 }
 
+// GetGrandchildThreads implements ChannelRepository interface.
+func (repo *Repository) GetGrandchildThreads(ctx context.Context, parentID, userID uuid.UUID, includeArchived bool) ([]repository.GrandchildThreadStats, error) {
+	stats := make([]repository.GrandchildThreadStats, 0)
+	err := repo.db.WithContext(ctx).
+		Table("channels AS child").
+		Select(`
+			child.id AS channel_id,
+			COUNT(thread.channel_id) AS thread_count,
+			MAX(CASE WHEN EXISTS (
+				SELECT 1
+				FROM unreads AS unread
+				WHERE unread.user_id = ?
+				  AND unread.channel_id = thread.channel_id
+			) THEN 1 ELSE 0 END) AS has_unread_thread
+		`, userID).
+		Joins(`
+			LEFT JOIN (
+				channels AS thread_channel
+				INNER JOIN threads AS thread ON thread.channel_id = thread_channel.id
+			) ON thread_channel.parent_id = child.id
+				AND thread_channel.type = ?
+				AND (? OR thread_channel.is_visible = TRUE)
+				AND thread_channel.deleted_at IS NULL
+		`, model.ChannelTypeThread, includeArchived).
+		Where("child.parent_id = ? AND child.type = ? AND child.deleted_at IS NULL", parentID, model.ChannelTypePublic).
+		Group("child.id").
+		Order("child.id").
+		Scan(&stats).Error
+	return stats, err
+}
+
 // GetPublicChannels implements ChannelRepository interface.
 func (repo *Repository) GetPublicChannels(ctx context.Context) (channels []*model.Channel, err error) {
 	channels = make([]*model.Channel, 0)
