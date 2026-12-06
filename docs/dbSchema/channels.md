@@ -23,7 +23,8 @@ CREATE TABLE `channels` (
   `deleted_at` datetime(6) DEFAULT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `name_parent` (`name`(191),`parent_id`),
-  KEY `idx_channel_channels_id_type_is_forced` (`id`,`type`,`is_forced`)
+  KEY `idx_channel_channels_id_type_is_forced` (`id`,`type`,`is_forced`),
+  KEY `idx_channels_parent_id_type` (`parent_id`,`type`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
 ```
 
@@ -58,6 +59,7 @@ CREATE TABLE `channels` (
 | Name | Definition |
 | ---- | ---------- |
 | idx_channel_channels_id_type_is_forced | KEY idx_channel_channels_id_type_is_forced (id, type, is_forced) USING BTREE |
+| idx_channels_parent_id_type | KEY idx_channels_parent_id_type (parent_id, type) USING BTREE |
 | PRIMARY | PRIMARY KEY (id) USING BTREE |
 | name_parent | UNIQUE KEY name_parent (name, parent_id) USING BTREE |
 
