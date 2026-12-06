@@ -157,6 +157,10 @@ func TestReplacer_ThreadLinks(t *testing.T) {
 		{"次のメンション", "#a/b/Wi-Fi#a", []uuid.UUID{short, root}, nil},
 		{"存在しない名前と後続のメンション", "#a/b/unknown @u", nil, []uuid.UUID{user}},
 		{"コードと数式内は置換しない", "`#a/b/Wi-Fi` $#a/b/Wi-Fi$\n```\n#a/b/Wi-Fi\n```\n$$\n#a/b/Wi-Fi\n$$\n#a/b/Wi-Fi", []uuid.UUID{short}, nil},
+		{"文中の4個のバッククォート", "例: ```` #a/b/c @u #a/b/Wi-Fi ```` #a", []uuid.UUID{root}, nil},
+		{"同じ長さの区切りまでコード", "例: `` ` #a ``` @u `` #a/b/Wi-Fi", []uuid.UUID{short}, nil},
+		{"閉じない区切りの後にもコードを書ける", "例: ```` #a `` @u `` #a/b/Wi-Fi", []uuid.UUID{root, short}, nil},
+		{"4個のフェンスの内外", "````\n#a/b/c @u\n```\n#a/b/Wi-Fi\n````\n#a", []uuid.UUID{root}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := Parse(re.Replace(t.Context(), tc.text))

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -80,18 +81,25 @@ func (re *Replacer) Replace(ctx context.Context, m string) string {
 
 func (re *Replacer) replaceLine(ctx context.Context, line string, threadNames map[uuid.UUID]map[string]uuid.UUID) string {
 	var out strings.Builder
+	var backtickEnds map[int][]int
 	plainStart := 0
 	for pos := 0; pos < len(line); {
 		rest := line[pos:]
 		ch, size := utf8.DecodeRuneInString(rest)
 		switch ch {
 		case backQuoteRune, dollarRune:
-			delimiters := "`"
-			if ch == dollarRune {
-				delimiters += "$"
-			}
 			end := pos + 1
-			if i := strings.IndexAny(line[end:], delimiters); i >= 0 && line[end+i] == byte(ch) {
+			if ch == backQuoteRune {
+				if backtickEnds == nil {
+					backtickEnds = backtickRunEnds(line)
+				}
+				width := countPrefix(rest, backQuoteRune)
+				end = pos + width
+				ends := backtickEnds[width]
+				if next, _ := slices.BinarySearch(ends, end+1); next < len(ends) {
+					end = ends[next]
+				}
+			} else if i := strings.IndexAny(line[end:], "`$"); i >= 0 && line[end+i] == '$' {
 				end += i + 1
 			}
 			// インラインコード/インライン数式の直前までreplaceMention
@@ -191,6 +199,22 @@ func (re *Replacer) matchChannel(ctx context.Context, text string, threadNames m
 		}
 	}
 	return bestID, bestEnd
+}
+
+// backtickRunEnds は連続するバッククォートの終端位置のマップを返す
+func backtickRunEnds(line string) map[int][]int {
+	ends := make(map[int][]int)
+	for pos := 0; pos < len(line); {
+		offset := strings.IndexByte(line[pos:], '`')
+		if offset < 0 {
+			break
+		}
+		start := pos + offset
+		width := countPrefix(line[start:], backQuoteRune)
+		pos = start + width
+		ends[width] = append(ends[width], pos)
+	}
+	return ends
 }
 
 func countPrefix(line string, letter rune) int {
