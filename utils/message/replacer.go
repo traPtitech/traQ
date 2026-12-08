@@ -1,18 +1,22 @@
 package message
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/gofrs/uuid"
 )
 
 var (
 	// ユーザーとグループのnameの和集合
-	mentionRegex    = regexp.MustCompile(`:?[@＠]([^\s@＠]{0,31}[^\s@＠:])`)
-	userStartsRegex = regexp.MustCompile(`^[@＠]([a-zA-Z0-9_-]{1,32})`)
-	channelRegex    = regexp.MustCompile(`[#＃]([a-zA-Z0-9_/-]+)`)
+	mentionRegex     = regexp.MustCompile(`:?[@＠]([^\s@＠]{0,31}[^\s@＠:])`)
+	userStartsRegex  = regexp.MustCompile(`^[@＠]([a-zA-Z0-9_-]{1,32})`)
+	channelPathRegex = regexp.MustCompile(`^[a-zA-Z0-9_/-]+`)
 )
 
 const (
@@ -24,11 +28,13 @@ const (
 // ReplaceMapper メッセージ埋め込み置換マッピング
 type ReplaceMapper interface {
 	// Channel チャンネルパス(lower-case) -> チャンネルUUID
-	Channel(path string) (uuid.UUID, bool)
+	Channel(ctx context.Context, path string) (uuid.UUID, bool)
+	// ThreadNames 親チャンネル直下のスレッド名 -> スレッドUUID
+	ThreadNames(ctx context.Context, parentID uuid.UUID) map[string]uuid.UUID
 	// Group グループ名 -> グループUUID
-	Group(name string) (uuid.UUID, bool)
+	Group(ctx context.Context, name string) (uuid.UUID, bool)
 	// User ユーザーID(lower-case) -> ユーザーUUID
-	User(name string) (uuid.UUID, bool)
+	User(ctx context.Context, name string) (uuid.UUID, bool)
 }
 
 // Replacer メッセージ埋め込み置換機
@@ -42,7 +48,8 @@ func NewReplacer(mapper ReplaceMapper) *Replacer {
 }
 
 // Replace 埋め込みを置換します
-func (re *Replacer) Replace(m string) string {
+func (re *Replacer) Replace(ctx context.Context, m string) string {
+	threadNames := make(map[uuid.UUID]map[string]uuid.UUID)
 	inCodeBlock := false
 	inLatexBlock := false
 	codeTokenLength := defaultCodeTokenLength
@@ -67,63 +74,65 @@ func (re *Replacer) Replace(m string) string {
 		}
 		// 「```」のブロックでも「$$」ブロック内でもないときに置換
 
-		chs := []rune(line)
-		newChs := make([]rune, 0, len(chs))
-		// 「`」「$」で囲まれていないところの始めの文字のindex
-		noExpressionStartIndex := 0
-		for i := 0; i < len(chs); i++ {
-			ch := chs[i]
-			if ch != backQuoteRune && ch != dollarRune {
-				continue
-			}
-
-			// 囲まれていない場所が終了したのでその箇所は置換する
-			newChs = append(newChs, []rune(
-				re.replaceAll(
-					string(chs[noExpressionStartIndex:i]),
-				),
-			)...)
-
-			if ch == dollarRune {
-				// 「`」は「$」よりも優先されるので
-				// 「$ ` $」のように「`」がペアの「$」より前にあるときは
-				// 「$」のペアとして処理しない
-				backQuoteI := indexOf(chs[i+1:], backQuoteRune)
-				dollarI := indexOf(chs[i+1:], dollarRune)
-				if backQuoteI != -1 && dollarI != -1 && backQuoteI < dollarI {
-					newChs = append(newChs, ch)
-					noExpressionStartIndex = i + 1
-					continue
-				}
-			}
-			newI := indexOf(chs[i+1:], ch)
-			if newI == -1 {
-				// 「$」/「`」のペアがないとき
-				newChs = append(newChs, ch)
-				noExpressionStartIndex = i + 1
-				continue
-			}
-			newI += i + 1
-			newChs = append(newChs, chs[i:newI]...)
-			i = newI
-			noExpressionStartIndex = newI
-		}
-		// 最後のペア以降の置換
-		newChs = append(newChs, []rune(
-			re.replaceAll(
-				string(chs[noExpressionStartIndex:]),
-			),
-		)...)
-		lines[i] = string(newChs)
+		lines[i] = re.replaceLine(ctx, line, threadNames)
 	}
 	return strings.Join(lines, "\n")
 }
 
-func (re *Replacer) replaceAll(m string) string {
-	return re.replaceMention(re.replaceChannel(m))
+func (re *Replacer) replaceLine(ctx context.Context, line string, threadNames map[uuid.UUID]map[string]uuid.UUID) string {
+	var out strings.Builder
+	var backtickEnds map[int][]int
+	plainStart := 0
+	for pos := 0; pos < len(line); {
+		rest := line[pos:]
+		ch, size := utf8.DecodeRuneInString(rest)
+		switch ch {
+		case backQuoteRune, dollarRune:
+			end := pos + 1
+			if ch == backQuoteRune {
+				if backtickEnds == nil {
+					backtickEnds = backtickRunEnds(line)
+				}
+				width := countPrefix(rest, backQuoteRune)
+				end = pos + width
+				ends := backtickEnds[width]
+				if next, _ := slices.BinarySearch(ends, end+1); next < len(ends) {
+					end = ends[next]
+				}
+			} else if i := strings.IndexAny(line[end:], "`$"); i >= 0 && line[end+i] == '$' {
+				end += i + 1
+			}
+			// インラインコード/インライン数式の直前までreplaceMention
+			out.WriteString(re.replaceMention(ctx, line[plainStart:pos]))
+			// インラインコード/インライン数式をスキップ
+			out.WriteString(line[pos:end])
+			plainStart = end
+			pos = end
+			continue
+		case '#', '＃':
+			id, length := re.matchChannel(ctx, rest[size:], threadNames)
+			if length > 0 {
+				end := pos + size + length
+				// #の直前までreplaceMention
+				out.WriteString(re.replaceMention(ctx, line[plainStart:pos]))
+				raw, _ := json.Marshal(line[pos:end])
+				out.WriteString(`!{"type":"channel","raw":`)
+				out.Write(raw)
+				out.WriteString(`,"id":"`)
+				out.WriteString(id.String())
+				out.WriteString(`"}`)
+				plainStart, pos = end, end
+				continue
+			}
+		}
+		pos += size
+	}
+	// 残った文字列をreplaceMention
+	out.WriteString(re.replaceMention(ctx, line[plainStart:]))
+	return out.String()
 }
 
-func (re *Replacer) replaceMention(m string) string {
+func (re *Replacer) replaceMention(ctx context.Context, m string) string {
 	return mentionRegex.ReplaceAllStringFunc(m, func(s string) string {
 		// 始まりが:なものを除外
 		if strings.HasPrefix(s, ":") {
@@ -132,17 +141,17 @@ func (re *Replacer) replaceMention(m string) string {
 
 		name := strings.ToLower(strings.TrimLeft(s, "@＠"))
 
-		if uid, ok := re.mapper.User(name); ok {
+		if uid, ok := re.mapper.User(ctx, name); ok {
 			return fmt.Sprintf(`!{"type":"user","raw":"%s","id":"%s"}`, s, uid)
 		}
-		if gid, ok := re.mapper.Group(name); ok {
+		if gid, ok := re.mapper.Group(ctx, name); ok {
 			return fmt.Sprintf(`!{"type":"group","raw":"%s","id":"%s"}`, s, gid)
 		}
 
 		return userStartsRegex.ReplaceAllStringFunc(s, func(s string) string {
 			name := strings.ToLower(strings.TrimLeft(s, "@＠"))
 
-			if uid, ok := re.mapper.User(name); ok {
+			if uid, ok := re.mapper.User(ctx, name); ok {
 				return fmt.Sprintf(`!{"type":"user","raw":"%s","id":"%s"}`, s, uid)
 			}
 			return s
@@ -150,23 +159,62 @@ func (re *Replacer) replaceMention(m string) string {
 	})
 }
 
-func (re *Replacer) replaceChannel(m string) string {
-	return channelRegex.ReplaceAllStringFunc(m, func(s string) string {
-		c := strings.ToLower(strings.TrimLeft(s, "#＃"))
-		if cid, ok := re.mapper.Channel(c); ok {
-			return fmt.Sprintf(`!{"type":"channel","raw":"%s","id":"%s"}`, s, cid)
-		}
-		return s
-	})
-}
+func (re *Replacer) matchChannel(ctx context.Context, text string, threadNames map[uuid.UUID]map[string]uuid.UUID) (uuid.UUID, int) {
+	bestPossiblePath := channelPathRegex.FindString(text)
+	if bestPossiblePath == "" {
+		return uuid.Nil, 0
+	}
+	bestID, found := re.mapper.Channel(ctx, strings.ToLower(bestPossiblePath))
+	bestEnd := 0
+	if found {
+		bestEnd = len(bestPossiblePath)
+	}
 
-func indexOf(slice []rune, target rune) int {
-	for k, v := range slice {
-		if v == target {
-			return k
+	// スレッド名の開始位置は、実在する親チャンネルパスの直後。
+	var parentID uuid.UUID
+	var nameStart int
+	for slash, ch := range bestPossiblePath {
+		if ch != '/' {
+			continue
+		}
+		parent, ok := re.mapper.Channel(ctx, strings.ToLower(bestPossiblePath[:slash]))
+		if !ok {
+			break
+		}
+		parentID, nameStart = parent, slash+1
+	}
+	if parentID == uuid.Nil || nameStart == len(text) || bestEnd == len(text) {
+		return bestID, bestEnd
+	}
+	candidate := text[nameStart:]
+	names, loaded := threadNames[parentID]
+	if !loaded {
+		names = re.mapper.ThreadNames(ctx, parentID)
+		threadNames[parentID] = names
+	}
+	for name, id := range names {
+		end := nameStart + len(name)
+		if name != "" && end > bestEnd && strings.HasPrefix(candidate, name) {
+			bestID, bestEnd = id, end
 		}
 	}
-	return -1
+	return bestID, bestEnd
+}
+
+// backtickRunEnds は連続するバッククォートの終端位置のマップを返す
+func backtickRunEnds(line string) map[int][]int {
+	ends := make(map[int][]int)
+	for pos := 0; pos < len(line); {
+		offset := strings.IndexByte(line[pos:], '`')
+		if offset < 0 {
+			break
+		}
+		start := pos + offset
+		width := countPrefix(line[start:], backQuoteRune)
+		pos = start + width
+		ends[width] = append(ends[width], pos)
+	}
+	return ends
 }
 
 func countPrefix(line string, letter rune) int {

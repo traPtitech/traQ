@@ -1,6 +1,7 @@
 package message
 
 import (
+	"context"
 	"testing"
 
 	"github.com/gofrs/uuid"
@@ -9,21 +10,26 @@ import (
 
 type TestReplaceMapper struct {
 	ChannelMap map[string]uuid.UUID
+	Threads    map[uuid.UUID]map[string]uuid.UUID
 	UserMap    map[string]uuid.UUID
 	GroupMap   map[string]uuid.UUID
 }
 
-func (t *TestReplaceMapper) Channel(path string) (uuid.UUID, bool) {
+func (t *TestReplaceMapper) ThreadNames(_ context.Context, parentID uuid.UUID) map[string]uuid.UUID {
+	return t.Threads[parentID]
+}
+
+func (t *TestReplaceMapper) Channel(_ context.Context, path string) (uuid.UUID, bool) {
 	v, ok := t.ChannelMap[path]
 	return v, ok
 }
 
-func (t *TestReplaceMapper) Group(name string) (uuid.UUID, bool) {
+func (t *TestReplaceMapper) Group(_ context.Context, name string) (uuid.UUID, bool) {
 	v, ok := t.GroupMap[name]
 	return v, ok
 }
 
-func (t *TestReplaceMapper) User(name string) (uuid.UUID, bool) {
+func (t *TestReplaceMapper) User(_ context.Context, name string) (uuid.UUID, bool) {
 	v, ok := t.UserMap[name]
 	return v, ok
 }
@@ -118,6 +124,50 @@ func TestReplacer_Replace(t *testing.T) {
 		},
 	}
 	for _, v := range tt {
-		assert.Equal(t, v[1], re.Replace(v[0]))
+		assert.Equal(t, v[1], re.Replace(t.Context(), v[0]))
+	}
+}
+
+func TestReplacer_ThreadLinks(t *testing.T) {
+	root := uuid.NewV5(uuid.Nil, "root")
+	child := uuid.NewV5(uuid.Nil, "child")
+	public := uuid.NewV5(uuid.Nil, "public")
+	short := uuid.NewV5(uuid.Nil, "short")
+	long := uuid.NewV5(uuid.Nil, "long")
+	user := uuid.NewV5(uuid.Nil, "user")
+	special := " ＃／@u\t\"} \\😃`コード` $x$\x00"
+	re := NewReplacer(&TestReplaceMapper{
+		ChannelMap: map[string]uuid.UUID{"a": root, "a/b": child, "a/b/c": public},
+		Threads: map[uuid.UUID]map[string]uuid.UUID{
+			child: {"Wi-Fi": short, "Wi-Fiについて": long, "c 続き": long, special: long},
+		},
+		UserMap: map[string]uuid.UUID{"u": user},
+	})
+	for _, tc := range []struct {
+		name     string
+		text     string
+		channels []uuid.UUID
+		mentions []uuid.UUID
+	}{
+		{"最長の名前と直後の本文", "＃A/B/Wi-Fiについて相談", []uuid.UUID{long}, nil},
+		{"名前自体の大小文字は区別する", "#a/b/wi-fi", nil, nil},
+		{"許可される記号と制御文字", "#a/b/" + special + "@u", []uuid.UUID{long}, []uuid.UUID{user}},
+		{"通常チャンネルより長いスレッド名", "#a/b/c 続きです", []uuid.UUID{long}, nil},
+		{"通常チャンネル", "#a/b/c", []uuid.UUID{public}, nil},
+		{"次のメンション", "#a/b/Wi-Fi#a", []uuid.UUID{short, root}, nil},
+		{"存在しない名前と後続のメンション", "#a/b/unknown @u", nil, []uuid.UUID{user}},
+		{"コードと数式内は置換しない", "`#a/b/Wi-Fi` $#a/b/Wi-Fi$\n```\n#a/b/Wi-Fi\n```\n$$\n#a/b/Wi-Fi\n$$\n#a/b/Wi-Fi", []uuid.UUID{short}, nil},
+		{"文中の4個のバッククォート", "例: ```` #a/b/c @u #a/b/Wi-Fi ```` #a", []uuid.UUID{root}, nil},
+		{"同じ長さの区切りまでコード", "例: `` ` #a ``` @u `` #a/b/Wi-Fi", []uuid.UUID{short}, nil},
+		{"閉じない区切りの後にもコードを書ける", "例: ```` #a `` @u `` #a/b/Wi-Fi", []uuid.UUID{root, short}, nil},
+		{"4個のフェンスの内外", "````\n#a/b/c @u\n```\n#a/b/Wi-Fi\n````\n#a", []uuid.UUID{root}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := Parse(re.Replace(t.Context(), tc.text))
+			assert.Equal(t, tc.text, got.PlainText)
+			assert.Equal(t, tc.channels, got.ChannelLink)
+			assert.Equal(t, tc.mentions, got.Mentions)
+			assert.Empty(t, got.Citation)
+		})
 	}
 }

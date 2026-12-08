@@ -59,6 +59,7 @@ func Migrations() []*gormigrate.Migration {
 		vThread1(),  // スレッド機能: channels.type 追加・threads テーブル追加
 		vThread2(),  // スレッド機能: user_thread_subscription_defaults テーブル追加
 		vThread3(),  // スレッド機能: user_thread_subscriptions テーブル追加
+		vThread4(),  // 親チャンネル配下のスレッド検索用インデックスを追加
 	}
 }
 

@@ -12,6 +12,8 @@ import (
 
 	"github.com/traPtitech/traQ/router/session"
 	"github.com/traPtitech/traQ/service/message"
+	mutil "github.com/traPtitech/traQ/utils/message"
+	"github.com/traPtitech/traQ/utils/optional"
 )
 
 func TestHandlers_GetMyUnreadChannels(t *testing.T) {
@@ -1088,6 +1090,43 @@ func TestHandlers_PostMessage(t *testing.T) {
 			messageEquals(t, m, obj)
 		}
 	})
+}
+
+func TestHandlers_PostMessage_EmbedThread(t *testing.T) {
+	t.Parallel()
+	env := Setup(t, common1)
+	user := env.CreateUser(t, rand)
+	parent := env.CreateChannel(t, rand)
+	msg := env.CreateMessage(t, user.GetID(), parent.ID, "parent")
+	s := env.S(t, user.GetID())
+	e := env.R(t)
+
+	e.POST("/api/v3/threads").
+		WithCookie(session.CookieName, s).
+		WithJSON(&PostThreadRequest{Name: "計画/速報", ParentMessageID: msg.GetID()}).
+		Expect().Status(http.StatusBadRequest)
+
+	name := "計画 ／＃速報\t`案` $x$ @user \"\\📝\x00"
+	thread := e.POST("/api/v3/threads").
+		WithCookie(session.CookieName, s).
+		WithJSON(&PostThreadRequest{Name: name, ParentMessageID: msg.GetID()}).
+		Expect().Status(http.StatusCreated).JSON().Object()
+	id := thread.Value("id").String().Raw()
+	thread.Value("name").String().IsEqual(name)
+	e.PATCH("/api/v3/threads/{threadId}", id).
+		WithCookie(session.CookieName, s).
+		WithJSON(&PatchThreadRequest{Name: optional.From("計画#速報")}).
+		Expect().Status(http.StatusBadRequest)
+
+	link := "#" + parent.Name + "/" + name
+	content := e.POST("/api/v3/channels/{channelId}/messages", parent.ID).
+		WithCookie(session.CookieName, s).
+		WithJSON(&PostMessageRequest{Content: link + " の続き", Embed: true}).
+		Expect().Status(http.StatusCreated).JSON().Object().Value("content").String().Raw()
+	embeds, _ := mutil.ExtractEmbedding(content)
+	require.Len(t, embeds, 1)
+	assert.Equal(t, mutil.EmbeddedInfo{Type: "channel", ID: id, Raw: link}, *embeds[0])
+	assert.Equal(t, link+" の続き", mutil.Parse(content).PlainText)
 }
 
 func TestHandlers_GetDirectMessages(t *testing.T) {
