@@ -1,0 +1,244 @@
+package qall
+
+import (
+	"context"
+	"net/http/httptest"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/gofrs/uuid"
+	"github.com/leandro-lugaresi/hub"
+	"github.com/livekit/protocol/livekit"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/traPtitech/traQ/event"
+)
+
+func newTestRepository() *Repository {
+	return NewRoomStateManager("", "", "", nil).(*Repository)
+}
+
+func TestParseMetadata(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, Metadata{}, ParseMetadata(""))
+	assert.Equal(t, Metadata{Status: "not json"}, ParseMetadata("not json"))
+	assert.Equal(t, Metadata{Status: "hello", IsWebinar: true}, ParseMetadata(`{"status":"hello","isWebinar":true}`))
+}
+
+func TestParticipantFromLiveKit(t *testing.T) {
+	t.Parallel()
+
+	p := participantFromLiveKit(&livekit.ParticipantInfo{
+		Identity:   "user_1",
+		Name:       "user",
+		JoinedAt:   100,
+		Permission: &livekit.ParticipantPermission{CanPublish: true},
+	})
+	assert.True(t, p.CanPublish)
+	require.NotNil(t, p.Attributes)
+	assert.Empty(t, *p.Attributes)
+
+	p = participantFromLiveKit(&livekit.ParticipantInfo{Identity: "user_2"})
+	assert.False(t, p.CanPublish)
+}
+
+func TestRepository_AddParticipantToRoomState_Merge(t *testing.T) {
+	t.Parallel()
+
+	roomID := uuid.Must(uuid.NewV4())
+	room := &livekit.Room{Name: roomID.String(), Metadata: `{"status":"","isWebinar":true}`}
+
+	t.Run("adds the room when it is unknown", func(t *testing.T) {
+		t.Parallel()
+		r := newTestRepository()
+		r.AddParticipantToRoomState(room, &livekit.ParticipantInfo{Identity: "a", Name: "a"})
+
+		state := r.GetRoomState(roomID.String())
+		require.NotNil(t, state)
+		assert.True(t, state.IsWebinar)
+		assert.Len(t, state.Participants, 1)
+	})
+
+	t.Run("does not duplicate the same identity", func(t *testing.T) {
+		t.Parallel()
+		r := newTestRepository()
+		r.AddParticipantToRoomState(room, &livekit.ParticipantInfo{Identity: "a", Name: "a"})
+		r.AddParticipantToRoomState(room, &livekit.ParticipantInfo{
+			Identity:   "a",
+			Name:       "a",
+			Permission: &livekit.ParticipantPermission{CanPublish: true},
+		})
+
+		state := r.GetRoomState(roomID.String())
+		require.NotNil(t, state)
+		require.Len(t, state.Participants, 1)
+		assert.True(t, state.Participants[0].CanPublish)
+	})
+
+	t.Run("ignores rooms that are not channel ids", func(t *testing.T) {
+		t.Parallel()
+		r := newTestRepository()
+		r.AddParticipantToRoomState(&livekit.Room{Name: "not-a-uuid"}, &livekit.ParticipantInfo{Identity: "a"})
+		assert.Empty(t, r.GetState())
+	})
+}
+
+func TestRepository_AddRoomState_KeepsParticipants(t *testing.T) {
+	t.Parallel()
+
+	r := newTestRepository()
+	roomID := uuid.Must(uuid.NewV4())
+	r.AddParticipantToRoomState(&livekit.Room{Name: roomID.String()}, &livekit.ParticipantInfo{Identity: "a"})
+
+	r.AddRoomState(RoomWithParticipants{RoomID: roomID})
+	state := r.GetState()
+	require.Len(t, state, 1)
+	assert.Len(t, state[0].Participants, 1)
+}
+
+func TestRepository_RemoveParticipantAndRoom(t *testing.T) {
+	t.Parallel()
+
+	r := newTestRepository()
+	roomID := uuid.Must(uuid.NewV4())
+	room := &livekit.Room{Name: roomID.String()}
+	r.AddParticipantToRoomState(room, &livekit.ParticipantInfo{Identity: "a"})
+	r.AddParticipantToRoomState(room, &livekit.ParticipantInfo{Identity: "b"})
+
+	r.RemoveParticipant(roomID.String(), "a")
+	state := r.GetRoomState(roomID.String())
+	require.NotNil(t, state)
+	require.Len(t, state.Participants, 1)
+	assert.Equal(t, "b", state.Participants[0].Identity)
+
+	r.RemoveRoomState(roomID.String())
+	assert.Nil(t, r.GetRoomState(roomID.String()))
+}
+
+func TestRepository_GetStateReturnsCopy(t *testing.T) {
+	t.Parallel()
+
+	r := newTestRepository()
+	roomID := uuid.Must(uuid.NewV4())
+	r.AddParticipantToRoomState(&livekit.Room{Name: roomID.String()}, &livekit.ParticipantInfo{
+		Identity:   "a",
+		Attributes: map[string]string{"k": "v"},
+	})
+
+	state := r.GetState()
+	state[0].Participants[0].Identity = "changed"
+	(*state[0].Participants[0].Attributes)["k"] = "changed"
+
+	room := r.GetRoomState(roomID.String())
+	require.NotNil(t, room)
+	assert.Equal(t, "a", room.Participants[0].Identity)
+	assert.Equal(t, "v", (*room.Participants[0].Attributes)["k"])
+}
+
+func TestRepository_ConcurrentAccess(t *testing.T) {
+	t.Parallel()
+
+	r := newTestRepository()
+	roomID := uuid.Must(uuid.NewV4())
+	room := &livekit.Room{Name: roomID.String()}
+
+	var wg sync.WaitGroup
+	for i := range 50 {
+		identity := uuid.Must(uuid.NewV4()).String()
+		wg.Go(func() {
+			r.AddParticipantToRoomState(room, &livekit.ParticipantInfo{Identity: identity})
+			_ = r.GetState()
+			r.UpdateParticipantCanPublish(roomID.String(), identity, i%2 == 0)
+			_ = r.GetRoomState(roomID.String())
+		})
+	}
+	wg.Wait()
+
+	state := r.GetRoomState(roomID.String())
+	require.NotNil(t, state)
+	assert.Len(t, state.Participants, 50)
+}
+
+func TestRepository_PublishesOutsideTheLock(t *testing.T) {
+	t.Parallel()
+
+	h := hub.New()
+	sub := h.Subscribe(0, event.QallRoomStateChanged)
+	r := NewRoomStateManager("", "", "", h).(*Repository)
+
+	added := make(chan struct{})
+	go func() {
+		r.AddRoomState(RoomWithParticipants{RoomID: uuid.Must(uuid.NewV4())})
+		close(added)
+	}()
+
+	read := make(chan struct{})
+	go func() {
+		for len(r.GetState()) == 0 {
+			time.Sleep(time.Millisecond)
+		}
+		close(read)
+	}()
+	select {
+	case <-read:
+	case <-time.After(time.Second):
+		t.Fatal("reading the state was blocked by a slow subscriber")
+	}
+	select {
+	case <-added:
+		t.Fatal("the subscriber has not received the change yet")
+	default:
+	}
+
+	msg := <-sub.Receiver
+	assert.Len(t, msg.Fields["roomStates"], 1)
+	<-added
+}
+
+func TestRepository_InitializeRoomStateKeepsKnownRooms(t *testing.T) {
+	t.Parallel()
+
+	known := uuid.Must(uuid.NewV4())
+	unknown := uuid.Must(uuid.NewV4())
+	fake := &fakeRoomService{rooms: map[string][]*livekit.ParticipantInfo{
+		known.String():   {{Identity: "stale", Name: "stale"}},
+		unknown.String(): {{Identity: "new", Name: "new"}},
+	}}
+	server := httptest.NewServer(livekit.NewRoomServiceServer(fake))
+	t.Cleanup(server.Close)
+
+	r := NewRoomStateManager(server.URL, "key", "secret-secret-secret-secret-secret", nil).(*Repository)
+	r.AddParticipantToRoomState(&livekit.Room{Name: known.String()}, &livekit.ParticipantInfo{Identity: "current", Name: "current"})
+
+	require.NoError(t, r.InitializeRoomState(context.Background()))
+
+	knownRoom := r.GetRoomState(known.String())
+	require.NotNil(t, knownRoom)
+	require.Len(t, knownRoom.Participants, 1)
+	assert.Equal(t, "current", knownRoom.Participants[0].Identity)
+
+	unknownRoom := r.GetRoomState(unknown.String())
+	require.NotNil(t, unknownRoom)
+	require.Len(t, unknownRoom.Participants, 1)
+	assert.Equal(t, "new", unknownRoom.Participants[0].Identity)
+}
+
+type fakeRoomService struct {
+	livekit.RoomService
+	rooms map[string][]*livekit.ParticipantInfo
+}
+
+func (f *fakeRoomService) ListRooms(context.Context, *livekit.ListRoomsRequest) (*livekit.ListRoomsResponse, error) {
+	res := &livekit.ListRoomsResponse{}
+	for name := range f.rooms {
+		res.Rooms = append(res.Rooms, &livekit.Room{Name: name})
+	}
+	return res, nil
+}
+
+func (f *fakeRoomService) ListParticipants(_ context.Context, req *livekit.ListParticipantsRequest) (*livekit.ListParticipantsResponse, error) {
+	return &livekit.ListParticipantsResponse{Participants: f.rooms[req.Room]}, nil
+}
