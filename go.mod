@@ -2,7 +2,7 @@ module github.com/traPtitech/traQ
 
 go 1.27
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 require (
 	cloud.google.com/go/profiler v0.7.2
