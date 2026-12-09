@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"encoding/json/v2"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -295,11 +296,11 @@ func TestParseRoomParticipantsUpdate(t *testing.T) {
 
 	users, err := parseRoomParticipantsUpdate([]byte(`[{"users":[{"userId":"a","canPublish":true}]},{"users":[{"userId":"b","canPublish":false}]}]`))
 	require.NoError(t, err)
-	require.Equal(t, []roomParticipantUpdate{{UserID: "a", CanPublish: true}, {UserID: "b", CanPublish: false}}, users)
+	require.Equal(t, []roomParticipantUpdate{{UserID: "a", CanPublish: new(true)}, {UserID: "b", CanPublish: new(false)}}, users)
 
 	users, err = parseRoomParticipantsUpdate([]byte(`{"users":[{"userId":"a","canPublish":true}]}`))
 	require.NoError(t, err)
-	require.Equal(t, []roomParticipantUpdate{{UserID: "a", CanPublish: true}}, users)
+	require.Equal(t, []roomParticipantUpdate{{UserID: "a", CanPublish: new(true)}}, users)
 
 	_, err = parseRoomParticipantsUpdate([]byte(`"nope"`))
 	require.Error(t, err)
@@ -358,6 +359,37 @@ func TestHandlers_PatchRoomParticipants(t *testing.T) {
 			WithJSON(body(owner.GetID(), false)).
 			Expect().
 			Status(http.StatusBadRequest)
+	})
+
+	t.Run("bad request (canPublish is missing)", func(t *testing.T) {
+		t.Parallel()
+		env.R(t).PATCH(path(webinarID)).
+			WithCookie(session.CookieName, ownerSession).
+			WithJSON(map[string]any{"users": []map[string]any{{"userId": listener.GetID().String()}}}).
+			Expect().
+			Status(http.StatusBadRequest)
+	})
+
+	t.Run("bad request (granting a user who does not exist)", func(t *testing.T) {
+		t.Parallel()
+		env.R(t).PATCH(path(webinarID)).
+			WithCookie(session.CookieName, ownerSession).
+			WithJSON(map[string]any{"users": []map[string]any{
+				{"userId": uuid.Must(uuid.NewV4()).String(), "canPublish": true},
+				{"userId": owner.GetID().String(), "canPublish": false},
+			}}).
+			Expect().
+			Status(http.StatusBadRequest)
+	})
+
+	t.Run("request entity too large", func(t *testing.T) {
+		t.Parallel()
+		env.R(t).PATCH(path(webinarID)).
+			WithCookie(session.CookieName, ownerSession).
+			WithHeader("Content-Type", "application/json").
+			WithBytes([]byte(`{"users":[],"padding":"` + strings.Repeat("a", roomParticipantsUpdateMaxBytes) + `"}`)).
+			Expect().
+			Status(http.StatusRequestEntityTooLarge)
 	})
 }
 
@@ -466,6 +498,7 @@ func TestHandlers_PatchRoomParticipants_Success(t *testing.T) {
 	listener := env.CreateUser(t, rand)
 	roomID := uuid.Must(uuid.NewV4())
 	listenerInfo := participantInfo(listener.GetID(), false)
+	listenerInfo.Name = "renamed"
 	env.LiveKit.addRoom(roomID.String(), webinarMetadata(t, owner.GetID()), participantInfo(owner.GetID(), true), listenerInfo)
 	path := "/api/v3/qall/rooms/" + roomID.String() + "/participants"
 
@@ -598,6 +631,8 @@ func TestHandlers_LiveKitWebhook_RejoinWhileBeingRemoved(t *testing.T) {
 
 	entered := make(chan struct{})
 	release := make(chan struct{})
+	releaseOnce := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(releaseOnce)
 	env.LiveKit.onUpdateRoomMetadata(roomID.String(), func() {
 		close(entered)
 		<-release
@@ -611,7 +646,11 @@ func TestHandlers_LiveKitWebhook_RejoinWhileBeingRemoved(t *testing.T) {
 			Expect().
 			Status(http.StatusOK)
 	})
-	<-entered
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the PATCH did not reach UpdateRoomMetadata")
+	}
 
 	rejoined := participantInfo(speaker.GetID(), true)
 	env.LiveKit.mu.Lock()
@@ -620,9 +659,19 @@ func TestHandlers_LiveKitWebhook_RejoinWhileBeingRemoved(t *testing.T) {
 	wg.Go(func() {
 		postParticipantJoined(t, env, roomID, metadata, rejoined)
 	})
-	time.Sleep(200 * time.Millisecond)
-	close(release)
-	wg.Wait()
+	require.Eventually(t, func() bool { return qallRoomLocks.waiters(roomID.String()) == 2 }, 10*time.Second, 10*time.Millisecond,
+		"the webhook must wait for the room lock held by the PATCH")
+	releaseOnce()
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the requests did not finish")
+	}
 
 	var corrected bool
 	for _, u := range env.LiveKit.updatesFor(roomID.String()) {
@@ -631,4 +680,34 @@ func TestHandlers_LiveKitWebhook_RejoinWhileBeingRemoved(t *testing.T) {
 		}
 	}
 	assert.True(t, corrected, "the connection made with an old token must lose the speaking permission")
+}
+
+func (k *keyedMutex) waiters(key string) int {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if e, ok := k.locks[key]; ok {
+		return e.refs
+	}
+	return 0
+}
+
+func TestKeyedMutex_CanceledWaiterLeaves(t *testing.T) {
+	t.Parallel()
+
+	var k keyedMutex
+	unlock, err := k.lock(context.Background(), "room")
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	_, err = k.lock(ctx, "room")
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Equal(t, 1, k.waiters("room"))
+
+	unlock()
+	assert.Equal(t, 0, k.waiters("room"))
+
+	unlock, err = k.lock(context.Background(), "room")
+	require.NoError(t, err)
+	unlock()
 }

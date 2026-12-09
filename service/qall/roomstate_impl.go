@@ -66,6 +66,16 @@ func (r *Repository) InitializeRoomState(ctx context.Context) error {
 	return nil
 }
 
+// AddLoadedRoomState startedAt以降にLiveKitから読み込んだルームを、その間に届いたイベントを上書きせずに追加
+func (r *Repository) AddLoadedRoomState(room RoomWithParticipants, startedAt time.Time) {
+	if room.Participants == nil {
+		room.Participants = []Participant{}
+	}
+	r.update(func() bool {
+		return r.mergeLoadedRoom(room, startedAt)
+	})
+}
+
 // mergeLoadedRoom はstartedAt以降に取得したルームを、その間に届いたイベントを上書きせずに取り込む
 func (r *Repository) mergeLoadedRoom(room RoomWithParticipants, startedAt time.Time) bool {
 	if removedAt, ok := r.removedRooms[room.RoomID]; ok && removedAt.After(startedAt) {
@@ -126,7 +136,7 @@ func (r *Repository) AddParticipantToRoomState(room *livekit.Room, participant *
 	if room == nil || participant == nil {
 		return
 	}
-	p := participantFromLiveKit(participant)
+	p := ParticipantFromLiveKit(participant)
 
 	r.update(func() bool {
 		i := r.indexOfRoom(room.Name)
@@ -178,7 +188,7 @@ func (r *Repository) UpdateParticipant(roomID string, participant *livekit.Parti
 		}
 		for j, p := range r.RoomState[i].Participants {
 			if p.Identity == participant.Identity {
-				r.RoomState[i].Participants[j] = participantFromLiveKit(participant)
+				r.RoomState[i].Participants[j] = ParticipantFromLiveKit(participant)
 				return true
 			}
 		}
@@ -305,7 +315,7 @@ func (r *Repository) GetRoomsWithParticipantsByLiveKitServer(ctx context.Context
 
 		participants := make([]Participant, 0, len(partResp.Participants))
 		for _, p := range partResp.Participants {
-			participants = append(participants, participantFromLiveKit(p))
+			participants = append(participants, ParticipantFromLiveKit(p))
 		}
 
 		room := RoomStateFromLiveKit(roomID, rm.Metadata)
@@ -370,7 +380,8 @@ func (r *Repository) update(fn func() bool) {
 	}
 }
 
-func participantFromLiveKit(p *livekit.ParticipantInfo) Participant {
+// ParticipantFromLiveKit LiveKitの参加者情報をParticipantに変換
+func ParticipantFromLiveKit(p *livekit.ParticipantInfo) Participant {
 	attributes := maps.Clone(p.Attributes)
 	if attributes == nil {
 		attributes = map[string]string{}

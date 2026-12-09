@@ -32,7 +32,7 @@ func TestParseMetadata(t *testing.T) {
 func TestParticipantFromLiveKit(t *testing.T) {
 	t.Parallel()
 
-	p := participantFromLiveKit(&livekit.ParticipantInfo{
+	p := ParticipantFromLiveKit(&livekit.ParticipantInfo{
 		Identity:   "user_1",
 		Name:       "user",
 		JoinedAt:   100,
@@ -42,7 +42,7 @@ func TestParticipantFromLiveKit(t *testing.T) {
 	require.NotNil(t, p.Attributes)
 	assert.Empty(t, *p.Attributes)
 
-	p = participantFromLiveKit(&livekit.ParticipantInfo{Identity: "user_2"})
+	p = ParticipantFromLiveKit(&livekit.ParticipantInfo{Identity: "user_2"})
 	assert.False(t, p.CanPublish)
 }
 
@@ -193,13 +193,45 @@ func TestRoomWithParticipants_CanPublish(t *testing.T) {
 		room := RoomWithParticipants{
 			IsWebinar: true,
 			Participants: []Participant{
-				{Name: owner.String(), CanPublish: true},
-				{Name: listener.String(), CanPublish: false},
+				{Identity: owner.String() + "_" + uuid.Must(uuid.NewV7()).String(), Name: "renamed", CanPublish: true},
+				{Identity: listener.String() + "_" + uuid.Must(uuid.NewV7()).String(), Name: owner.String(), CanPublish: false},
+				{Identity: "soundboard-" + uuid.Must(uuid.NewV7()).String(), CanPublish: true},
 			},
 		}
 		assert.True(t, room.CanPublish(owner))
 		assert.False(t, room.CanPublish(listener))
 	})
+}
+
+func TestUserIDFromIdentity(t *testing.T) {
+	t.Parallel()
+
+	userID := uuid.Must(uuid.NewV4())
+	id, ok := UserIDFromIdentity(userID.String() + "_" + uuid.Must(uuid.NewV7()).String())
+	assert.True(t, ok)
+	assert.Equal(t, userID, id)
+
+	_, ok = UserIDFromIdentity(userID.String())
+	assert.False(t, ok)
+	_, ok = UserIDFromIdentity("soundboard-" + userID.String())
+	assert.False(t, ok)
+}
+
+func TestRepository_AddLoadedRoomStateSkipsRoomsFinishedDuringTheLoad(t *testing.T) {
+	t.Parallel()
+
+	r := &Repository{}
+	roomID := uuid.Must(uuid.NewV4())
+	startedAt := time.Now()
+	r.RemoveRoomState(roomID.String())
+	r.AddLoadedRoomState(RoomWithParticipants{RoomID: roomID}, startedAt)
+	assert.Nil(t, r.GetRoomState(roomID.String()))
+
+	other := uuid.Must(uuid.NewV4())
+	r.AddLoadedRoomState(RoomWithParticipants{RoomID: other}, time.Now())
+	room := r.GetRoomState(other.String())
+	require.NotNil(t, room)
+	assert.NotNil(t, room.Participants)
 }
 
 func TestRoomStateFromLiveKit(t *testing.T) {

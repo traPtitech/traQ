@@ -23,6 +23,7 @@ import (
 	"github.com/livekit/protocol/webhook"
 	lksdk "github.com/livekit/server-sdk-go/v2"
 	"github.com/traPtitech/traQ/model"
+	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/extension/herror"
 	"github.com/traPtitech/traQ/service/qall"
 	"github.com/twitchtv/twirp"
@@ -252,7 +253,12 @@ func (h *Handlers) PlaySoundboardItem(c *echo.Context) error {
 	if !isParticipant {
 		return herror.Forbidden("you are not a participant of the room")
 	}
+	unlock, err := qallRoomLocks.lock(ctx, roomID.String())
+	if err != nil {
+		return herror.InternalServerError(err)
+	}
 	roomState, err := h.loadRoomState(ctx, roomID)
+	unlock()
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -321,32 +327,40 @@ type keyedMutex struct {
 }
 
 type keyedMutexEntry struct {
-	mu      sync.Mutex
-	waiters int
+	sem  chan struct{}
+	refs int
 }
 
-func (k *keyedMutex) lock(key string) func() {
+func (k *keyedMutex) lock(ctx context.Context, key string) (func(), error) {
 	k.mu.Lock()
 	if k.locks == nil {
 		k.locks = map[string]*keyedMutexEntry{}
 	}
 	e, ok := k.locks[key]
 	if !ok {
-		e = &keyedMutexEntry{}
+		e = &keyedMutexEntry{sem: make(chan struct{}, 1)}
 		k.locks[key] = e
 	}
-	e.waiters++
+	e.refs++
 	k.mu.Unlock()
 
-	e.mu.Lock()
-	return func() {
-		e.mu.Unlock()
+	release := func() {
 		k.mu.Lock()
-		e.waiters--
-		if e.waiters == 0 {
+		e.refs--
+		if e.refs == 0 {
 			delete(k.locks, key)
 		}
 		k.mu.Unlock()
+	}
+	select {
+	case e.sem <- struct{}{}:
+		return func() {
+			<-e.sem
+			release()
+		}, nil
+	case <-ctx.Done():
+		release()
+		return nil, ctx.Err()
 	}
 }
 
@@ -360,6 +374,7 @@ func (h *Handlers) loadRoomState(ctx context.Context, roomID uuid.UUID) (*qall.R
 		return nil, nil
 	}
 
+	startedAt := time.Now()
 	client := lksdk.NewRoomServiceClient(h.LiveKitHost, h.LiveKitAPIKey, h.LiveKitAPISecret)
 	rooms, err := client.ListRooms(ctx, &livekit.ListRoomsRequest{Names: []string{roomID.String()}})
 	if err != nil {
@@ -376,12 +391,13 @@ func (h *Handlers) loadRoomState(ctx context.Context, roomID uuid.UUID) (*qall.R
 		}
 		return nil, err
 	}
+	room := qall.RoomStateFromLiveKit(roomID, rooms.Rooms[0].Metadata)
 	for _, p := range participants.Participants {
-		h.QallRepo.AddParticipantToRoomState(rooms.Rooms[0], p)
+		room.Participants = append(room.Participants, qall.ParticipantFromLiveKit(p))
 	}
-	h.QallRepo.AddRoomState(qall.RoomStateFromLiveKit(roomID, rooms.Rooms[0].Metadata))
+	h.QallRepo.AddLoadedRoomState(room, startedAt)
 	for _, p := range participants.Participants {
-		h.enforceSpeakingPermission(ctx, roomID.String(), p)
+		h.enforceSpeakingPermission(ctx, roomID.String(), p.GetIdentity())
 	}
 	return h.QallRepo.GetRoomState(roomID.String()), nil
 }
@@ -422,7 +438,10 @@ func (h *Handlers) PatchRoomMetadata(c *echo.Context) error {
 		return herror.BadRequest("invalid room ID")
 	}
 
-	unlock := qallRoomLocks.lock(roomID.String())
+	unlock, err := qallRoomLocks.lock(c.Request().Context(), roomID.String())
+	if err != nil {
+		return herror.InternalServerError(err)
+	}
 	defer unlock()
 
 	targetRoom, err := h.loadRoomState(c.Request().Context(), roomID)
@@ -435,7 +454,7 @@ func (h *Handlers) PatchRoomMetadata(c *echo.Context) error {
 
 	// Verify user is a participant
 	userID := getRequestUserID(c)
-	if !slices.ContainsFunc(targetRoom.Participants, func(p qall.Participant) bool { return p.Name == userID.String() }) {
+	if !slices.ContainsFunc(targetRoom.Participants, func(p qall.Participant) bool { return p.IsUser(userID) }) {
 		return herror.Forbidden("you are not a participant of the room")
 	}
 	if !targetRoom.CanPublish(userID) {
@@ -454,7 +473,7 @@ func (h *Handlers) PatchRoomMetadata(c *echo.Context) error {
 
 type roomParticipantUpdate struct {
 	UserID     string `json:"userId"`
-	CanPublish bool   `json:"canPublish"`
+	CanPublish *bool  `json:"canPublish"`
 }
 
 type roomParticipantsUpdateRequest struct {
@@ -483,10 +502,15 @@ type roomParticipantResult struct {
 	ErrorMessage  string `json:"errorMessage,omitempty"`
 }
 
+const roomParticipantsUpdateMaxBytes = 64 << 10
+
 // PatchRoomParticipants PATCH /qall/rooms/:roomID/participants
 func (h *Handlers) PatchRoomParticipants(c *echo.Context) error {
-	body, err := io.ReadAll(c.Request().Body)
+	body, err := io.ReadAll(http.MaxBytesReader(c.Response(), c.Request().Body, roomParticipantsUpdateMaxBytes))
 	if err != nil {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			return herror.HTTPError(http.StatusRequestEntityTooLarge, "request body is too large")
+		}
 		return herror.BadRequest(err)
 	}
 	updates, err := parseRoomParticipantsUpdate(body)
@@ -496,16 +520,23 @@ func (h *Handlers) PatchRoomParticipants(c *echo.Context) error {
 	if len(updates) == 0 {
 		return herror.BadRequest("users are required")
 	}
+	if slices.ContainsFunc(updates, func(u roomParticipantUpdate) bool { return u.CanPublish == nil }) {
+		return herror.BadRequest("canPublish is required")
+	}
 
 	roomID, err := uuid.FromString(c.Param("roomID"))
 	if err != nil {
 		return herror.BadRequest("invalid room ID")
 	}
 
-	unlock := qallRoomLocks.lock(roomID.String())
+	ctx := c.Request().Context()
+	unlock, err := qallRoomLocks.lock(ctx, roomID.String())
+	if err != nil {
+		return herror.InternalServerError(err)
+	}
 	defer unlock()
 
-	roomState, err := h.loadRoomState(c.Request().Context(), roomID)
+	roomState, err := h.loadRoomState(ctx, roomID)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -524,7 +555,7 @@ func (h *Handlers) PatchRoomParticipants(c *echo.Context) error {
 	publishers := slices.Clone(roomState.Publishers)
 	if len(publishers) == 0 {
 		for _, p := range roomState.Participants {
-			if id, err := uuid.FromString(p.Name); err == nil && p.CanPublish && !slices.Contains(publishers, id) {
+			if id, ok := qall.UserIDFromIdentity(p.Identity); ok && p.CanPublish && !slices.Contains(publishers, id) {
 				publishers = append(publishers, id)
 			}
 		}
@@ -536,8 +567,15 @@ func (h *Handlers) PatchRoomParticipants(c *echo.Context) error {
 			return herror.BadRequest("invalid user ID")
 		}
 		targets = append(targets, target)
-		if u.CanPublish {
+		if *u.CanPublish {
 			if !slices.Contains(publishers, target) {
+				user, err := h.Repo.GetUser(ctx, target, false)
+				if errors.Is(err, repository.ErrNotFound) || (err == nil && !user.IsActive()) {
+					return herror.BadRequest("user not found")
+				}
+				if err != nil {
+					return herror.InternalServerError(err)
+				}
 				publishers = append(publishers, target)
 			}
 		} else {
@@ -548,7 +586,6 @@ func (h *Handlers) PatchRoomParticipants(c *echo.Context) error {
 		return herror.BadRequest("at least one user must keep the speaking permission")
 	}
 
-	ctx := c.Request().Context()
 	metadata := roomState.RoomMetadata()
 	metadata.Publishers = publishers
 	if err := h.updateLiveKitRoomMetadata(ctx, roomID, metadata); err != nil {
@@ -562,7 +599,7 @@ func (h *Handlers) PatchRoomParticipants(c *echo.Context) error {
 		canPublish := metadata.IsPublisher(target)
 		result := roomParticipantResult{ParticipantID: target.String(), Status: "success"}
 		for _, p := range roomState.Participants {
-			if p.Name != target.String() {
+			if !p.IsUser(target) {
 				continue
 			}
 			_, err := livekitClient.UpdateParticipant(ctx, &livekit.UpdateParticipantRequest{
@@ -604,7 +641,10 @@ func (h *Handlers) GetLiveKitToken(c *echo.Context) error {
 	isWebinar := c.QueryParam("isWebinar") == "true"
 	userID := getRequestUserID(c)
 
-	unlock := qallRoomLocks.lock(roomID.String())
+	unlock, err := qallRoomLocks.lock(ctx, roomID.String())
+	if err != nil {
+		return herror.InternalServerError(err)
+	}
 	defer unlock()
 
 	roomState, err := h.loadRoomState(ctx, roomID)
@@ -622,7 +662,7 @@ func (h *Handlers) GetLiveKitToken(c *echo.Context) error {
 		}
 		lkclient := lksdk.NewRoomServiceClient(h.LiveKitHost, h.LiveKitAPIKey, h.LiveKitAPISecret)
 		created, err := lkclient.CreateRoom(ctx, &livekit.CreateRoomRequest{
-			Name:     room,
+			Name:     roomID.String(),
 			Metadata: string(metadataStr),
 		})
 		if err != nil {
@@ -638,7 +678,7 @@ func (h *Handlers) GetLiveKitToken(c *echo.Context) error {
 	at := auth.NewAccessToken(h.LiveKitAPIKey, h.LiveKitAPISecret)
 	grant := &auth.VideoGrant{
 		RoomJoin:             true,
-		Room:                 room,
+		Room:                 roomID.String(),
 		CanPublish:           new(roomState.CanPublish(userID)),
 		CanPublishData:       new(true),
 		CanUpdateOwnMetadata: new(true),
@@ -661,31 +701,71 @@ func (h *Handlers) GetLiveKitToken(c *echo.Context) error {
 	return c.JSON(http.StatusOK, map[string]string{"token": livekitToken})
 }
 
-func (h *Handlers) enforceSpeakingPermission(ctx context.Context, roomName string, participant *livekit.ParticipantInfo) {
-	userID, err := uuid.FromString(participant.GetName())
-	if err != nil {
+var speakingPermissionRetryDelays = []time.Duration{time.Second, 5 * time.Second, 30 * time.Second}
+
+// enforceSpeakingPermission はルームのロックを持った状態で呼ぶ
+func (h *Handlers) enforceSpeakingPermission(ctx context.Context, roomName string, identity string) {
+	err := h.correctSpeakingPermission(ctx, roomName, identity)
+	if err == nil {
 		return
+	}
+	h.Logger.Error("failed to correct the speaking permission", zap.String("room", roomName), zap.String("participant", identity), zap.Error(err))
+	go h.retrySpeakingPermission(roomName, identity)
+}
+
+func (h *Handlers) retrySpeakingPermission(roomName string, identity string) {
+	for _, delay := range speakingPermissionRetryDelays {
+		time.Sleep(delay)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		err := func() error {
+			unlock, err := qallRoomLocks.lock(ctx, roomName)
+			if err != nil {
+				return err
+			}
+			defer unlock()
+			return h.correctSpeakingPermission(ctx, roomName, identity)
+		}()
+		cancel()
+		if err == nil {
+			return
+		}
+		h.Logger.Error("failed to correct the speaking permission", zap.String("room", roomName), zap.String("participant", identity), zap.Error(err))
+	}
+}
+
+func (h *Handlers) correctSpeakingPermission(ctx context.Context, roomName string, identity string) error {
+	userID, ok := qall.UserIDFromIdentity(identity)
+	if !ok {
+		return nil
 	}
 	roomState := h.QallRepo.GetRoomState(roomName)
 	if roomState == nil || !roomState.IsWebinar {
-		return
+		return nil
+	}
+	i := slices.IndexFunc(roomState.Participants, func(p qall.Participant) bool { return p.Identity == identity })
+	if i < 0 {
+		return nil
 	}
 	canPublish := roomState.CanPublish(userID)
-	if participant.GetPermission().GetCanPublish() == canPublish {
-		return
+	if roomState.Participants[i].CanPublish == canPublish {
+		return nil
 	}
 
-	_, err = lksdk.NewRoomServiceClient(h.LiveKitHost, h.LiveKitAPIKey, h.LiveKitAPISecret).
+	_, err := lksdk.NewRoomServiceClient(h.LiveKitHost, h.LiveKitAPIKey, h.LiveKitAPISecret).
 		UpdateParticipant(ctx, &livekit.UpdateParticipantRequest{
 			Room:       roomName,
-			Identity:   participant.GetIdentity(),
+			Identity:   identity,
 			Permission: fullParticipantPermission(canPublish),
 		})
 	if err != nil {
-		h.Logger.Error("failed to correct the speaking permission", zap.String("room", roomName), zap.String("participant", participant.GetIdentity()), zap.Error(err))
-		return
+		var twErr twirp.Error
+		if errors.As(err, &twErr) && twErr.Code() == twirp.NotFound {
+			return nil
+		}
+		return err
 	}
-	h.QallRepo.UpdateParticipantCanPublish(roomName, participant.GetIdentity(), canPublish)
+	h.QallRepo.UpdateParticipantCanPublish(roomName, identity, canPublish)
+	return nil
 }
 
 // LiveKitWebhook POST /qall/webhook
@@ -714,8 +794,11 @@ func (h *Handlers) LiveKitWebhook(c *echo.Context) error {
 			zap.String("name", event.Participant.Name))
 		// 参加者を追加
 		h.QallRepo.AddParticipantToRoomState(event.Room, event.Participant)
-		unlock := qallRoomLocks.lock(event.Room.GetName())
-		h.enforceSpeakingPermission(c.Request().Context(), event.Room.GetName(), event.Participant)
+		unlock, err := qallRoomLocks.lock(c.Request().Context(), event.Room.GetName())
+		if err != nil {
+			return herror.InternalServerError(err)
+		}
+		h.enforceSpeakingPermission(c.Request().Context(), event.Room.GetName(), event.Participant.GetIdentity())
 		unlock()
 
 	case webhook.EventParticipantLeft:

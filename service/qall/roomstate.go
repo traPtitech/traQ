@@ -3,6 +3,7 @@ package qall
 import (
 	"context"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/gofrs/uuid"
@@ -42,6 +43,25 @@ type Participant struct {
 	Name string `json:"name"`
 }
 
+// UserIDFromIdentity はtraQが発行したidentity(ユーザーID_RandomUUID)からユーザーIDを取り出す
+func UserIDFromIdentity(identity string) (uuid.UUID, bool) {
+	prefix, _, ok := strings.Cut(identity, "_")
+	if !ok {
+		return uuid.Nil, false
+	}
+	id, err := uuid.FromString(prefix)
+	if err != nil {
+		return uuid.Nil, false
+	}
+	return id, true
+}
+
+// IsUser はこの参加者が指定したユーザーのセッションかどうかを返す
+func (p Participant) IsUser(userID uuid.UUID) bool {
+	id, ok := UserIDFromIdentity(p.Identity)
+	return ok && id == userID
+}
+
 func (r RoomWithParticipants) RoomMetadata() Metadata {
 	status := ""
 	if r.Metadata != nil {
@@ -62,7 +82,7 @@ func (r RoomWithParticipants) CanPublish(userID uuid.UUID) bool {
 		return slices.Contains(r.Publishers, userID)
 	}
 	return slices.ContainsFunc(r.Participants, func(p Participant) bool {
-		return p.Name == userID.String() && p.CanPublish
+		return p.IsUser(userID) && p.CanPublish
 	})
 }
 
@@ -103,6 +123,9 @@ type RoomStateManager interface {
 
 	// AddRoomState ルーム状態を追加
 	AddRoomState(room RoomWithParticipants)
+
+	// AddLoadedRoomState startedAt以降にLiveKitから読み込んだルームを、その間に届いたイベントを上書きせずに追加
+	AddLoadedRoomState(room RoomWithParticipants, startedAt time.Time)
 
 	// UpdateRoomMetadata ルームのメタデータを更新
 	UpdateRoomMetadata(roomID string, metadata Metadata)
