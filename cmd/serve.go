@@ -159,8 +159,10 @@ func serveCommand() *cobra.Command {
 				logger.Info("data initialization finished")
 			}
 
+			lifecycleCtx, stopLifecycle := context.WithCancel(context.Background())
+			defer stopLifecycle()
 			if c.LiveKit.Host != "" {
-				loadQallRoomStates(server.SS.QallRoomStateManager, logger)
+				loadQallRoomStates(lifecycleCtx, server.SS.QallRoomStateManager, logger)
 			}
 
 			serveCtx, serveCancel := context.WithCancel(context.Background())
@@ -175,6 +177,7 @@ func serveCommand() *cobra.Command {
 			logger.Info("traQ started")
 			waitSIGINT()
 			logger.Info("traQ shutting down...")
+			stopLifecycle()
 
 			ctx, cancel := context.WithTimeout(context.Background(), time.Duration(c.ShutdownTimeout)*time.Second)
 			defer cancel()
@@ -275,9 +278,9 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	return eg.Wait()
 }
 
-func loadQallRoomStates(manager qall.RoomStateManager, logger *zap.Logger) {
+func loadQallRoomStates(ctx context.Context, manager qall.RoomStateManager, logger *zap.Logger) {
 	load := func() error {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
 		return manager.InitializeRoomState(ctx)
 	}
@@ -288,9 +291,18 @@ func loadQallRoomStates(manager qall.RoomStateManager, logger *zap.Logger) {
 	}
 	logger.Warn("failed to load qall room states from livekit, retrying in the background", zap.Error(err))
 	go func() {
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
 		for {
-			time.Sleep(30 * time.Second)
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
 			if err := load(); err != nil {
+				if ctx.Err() != nil {
+					return
+				}
 				logger.Warn("failed to load qall room states from livekit", zap.Error(err))
 				continue
 			}

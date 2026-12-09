@@ -19,6 +19,8 @@ import (
 
 var jst = time.FixedZone("Asia/Tokyo", 9*60*60)
 
+const removalRetention = 10 * time.Minute
+
 // Repository はRoomStateManagerインターフェースの実装
 type Repository struct {
 	LiveKitHost string
@@ -29,6 +31,9 @@ type Repository struct {
 
 	mu      sync.RWMutex
 	version uint64
+
+	removedRooms        map[uuid.UUID]time.Time
+	removedParticipants map[string]time.Time
 
 	publishMu        sync.Mutex
 	publishedVersion uint64
@@ -43,23 +48,77 @@ func (r *Repository) GetState() []RoomWithParticipants {
 
 // InitializeRoomState LiveKit APIから現在のルーム状態を取得 (初期化時に利用)
 func (r *Repository) InitializeRoomState(ctx context.Context) error {
+	startedAt := time.Now()
 	rooms, err := r.GetRoomsWithParticipantsByLiveKitServer(ctx)
 	if err != nil {
 		return err
 	}
 
 	r.update(func() bool {
-		added := false
+		changed := false
 		for _, room := range rooms {
-			if r.indexOfRoom(room.RoomID.String()) >= 0 {
-				continue
+			if r.mergeLoadedRoom(room, startedAt) {
+				changed = true
 			}
-			r.RoomState = append(r.RoomState, room)
-			added = true
 		}
-		return added
+		return changed
 	})
 	return nil
+}
+
+// mergeLoadedRoom はstartedAt以降に取得したルームを、その間に届いたイベントを上書きせずに取り込む
+func (r *Repository) mergeLoadedRoom(room RoomWithParticipants, startedAt time.Time) bool {
+	if removedAt, ok := r.removedRooms[room.RoomID]; ok && removedAt.After(startedAt) {
+		return false
+	}
+	i := r.indexOfRoomID(room.RoomID)
+	if i < 0 {
+		participants := make([]Participant, 0, len(room.Participants))
+		for _, p := range room.Participants {
+			if !r.removedSince(p.Identity, startedAt) {
+				participants = append(participants, p)
+			}
+		}
+		room.Participants = participants
+		r.RoomState = append(r.RoomState, room)
+		return true
+	}
+
+	changed := false
+	for _, p := range room.Participants {
+		if r.removedSince(p.Identity, startedAt) {
+			continue
+		}
+		if slices.ContainsFunc(r.RoomState[i].Participants, func(q Participant) bool { return q.Identity == p.Identity }) {
+			continue
+		}
+		r.RoomState[i].Participants = append(r.RoomState[i].Participants, p)
+		changed = true
+	}
+	return changed
+}
+
+func (r *Repository) removedSince(identity string, since time.Time) bool {
+	removedAt, ok := r.removedParticipants[identity]
+	return ok && removedAt.After(since)
+}
+
+func (r *Repository) recordRemoval(roomID *uuid.UUID, identity string) {
+	now := time.Now()
+	if r.removedRooms == nil {
+		r.removedRooms = map[uuid.UUID]time.Time{}
+	}
+	if r.removedParticipants == nil {
+		r.removedParticipants = map[string]time.Time{}
+	}
+	if roomID != nil {
+		r.removedRooms[*roomID] = now
+	}
+	if identity != "" {
+		r.removedParticipants[identity] = now
+	}
+	maps.DeleteFunc(r.removedRooms, func(_ uuid.UUID, at time.Time) bool { return now.Sub(at) > removalRetention })
+	maps.DeleteFunc(r.removedParticipants, func(_ string, at time.Time) bool { return now.Sub(at) > removalRetention })
 }
 
 // AddParticipantToRoomState ルーム状態に参加者を追加
@@ -130,6 +189,7 @@ func (r *Repository) UpdateParticipant(roomID string, participant *livekit.Parti
 // RemoveParticipant ルームから参加者を削除
 func (r *Repository) RemoveParticipant(roomID string, participantID string) {
 	r.update(func() bool {
+		r.recordRemoval(nil, participantID)
 		i := r.indexOfRoom(roomID)
 		if i < 0 {
 			return false
@@ -189,6 +249,9 @@ func (r *Repository) UpdateRoomMetadata(roomID string, metadata Metadata) {
 // RemoveRoomState ルーム状態を削除
 func (r *Repository) RemoveRoomState(roomID string) {
 	r.update(func() bool {
+		if id, err := uuid.FromString(roomID); err == nil {
+			r.recordRemoval(&id, "")
+		}
 		i := r.indexOfRoom(roomID)
 		if i < 0 {
 			return false
@@ -267,10 +330,19 @@ func (r *Repository) GetRoomState(roomID string) *RoomWithParticipants {
 }
 
 func (r *Repository) indexOfRoom(roomID string) int {
+	id, err := uuid.FromString(roomID)
+	if err != nil {
+		return -1
+	}
+	return r.indexOfRoomID(id)
+}
+
+func (r *Repository) indexOfRoomID(roomID uuid.UUID) int {
 	return slices.IndexFunc(r.RoomState, func(room RoomWithParticipants) bool {
-		return room.RoomID.String() == roomID
+		return room.RoomID == roomID
 	})
 }
+
 func (r *Repository) update(fn func() bool) {
 	r.mu.Lock()
 	if !fn() {
