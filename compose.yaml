@@ -87,7 +87,7 @@ services:
       retries: 60
 
   adminer:
-    image: adminer:6.3.1@sha256:7fee0b5a0992f5641b47d4dc788468dbf044fd0487a57500b349f135dbd65886
+    image: adminer:6.3.2@sha256:c03e38bb39280e0dd0fac4d7ecc444ab7a7640e6137cc923ec16dd85937ac766
     restart: always
     environment:
       ADMINER_DEFAULT_SERVER: mysql
@@ -98,7 +98,7 @@ services:
       - "3001:8080"
 
   botdebugger:
-    image: golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280
+    image: golang:1.27.5-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d
     restart: always
     volumes:
       - ./dev/bin:/app
