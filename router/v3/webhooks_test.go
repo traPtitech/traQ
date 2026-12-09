@@ -621,29 +621,24 @@ func TestHandlers_DeleteWebhookMessage(t *testing.T) {
 			Status(http.StatusForbidden)
 	})
 
-	checkArchivedMessage := func(t *testing.T, ctx context.Context, messageID uuid.UUID) {
-		t.Helper()
-		e := env.R(t)
-		e.DELETE(path, wh2.GetID(), messageID).
-			WithCookie(session.CookieName, s).
-			Expect().
-			Status(http.StatusForbidden)
-		e.DELETE(path, wh.GetID(), messageID).
-			WithCookie(session.CookieName, s).
-			Expect().
-			Status(http.StatusBadRequest)
-
-		_, err := env.Repository.GetMessageByID(ctx, messageID)
-		require.NoError(t, err)
-	}
-
 	t.Run("archived public channel", func(t *testing.T) {
 		ctx := context.Background()
 		target := env.CreateChannel(t, rand)
 		msg := env.CreateMessage(t, wh.GetBotUserID(), target.ID, "test")
 		require.NoError(t, env.CM.ArchiveChannel(ctx, target.ID, user.GetID()))
 
-		checkArchivedMessage(t, ctx, msg.GetID())
+		e := env.R(t)
+		e.DELETE(path, wh2.GetID(), msg.GetID()).
+			WithCookie(session.CookieName, s).
+			Expect().
+			Status(http.StatusForbidden)
+		e.DELETE(path, wh.GetID(), msg.GetID()).
+			WithCookie(session.CookieName, s).
+			Expect().
+			Status(http.StatusBadRequest)
+
+		_, err := env.Repository.GetMessageByID(ctx, msg.GetID())
+		require.NoError(t, err)
 	})
 
 	t.Run("archived thread", func(t *testing.T) {
@@ -655,7 +650,18 @@ func TestHandlers_DeleteWebhookMessage(t *testing.T) {
 			Visibility: optional.From(false),
 		}))
 
-		checkArchivedMessage(t, ctx, msg.GetID())
+		e := env.R(t)
+		e.DELETE(path, wh2.GetID(), msg.GetID()).
+			WithCookie(session.CookieName, s).
+			Expect().
+			Status(http.StatusForbidden)
+		e.DELETE(path, wh.GetID(), msg.GetID()).
+			WithCookie(session.CookieName, s).
+			Expect().
+			Status(http.StatusBadRequest)
+
+		_, err := env.Repository.GetMessageByID(ctx, msg.GetID())
+		require.NoError(t, err)
 	})
 
 	t.Run("success", func(t *testing.T) {
