@@ -11,7 +11,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
-	"github.com/ory/dockertest/v3"
+	"github.com/ory/dockertest/v4"
 )
 
 type s3Tester struct {
@@ -23,10 +23,10 @@ func init() {
 	s3Main = &s3Tester{}
 }
 
-func (t *s3Tester) setupFunc(resource *dockertest.Resource) func() error {
+func (t *s3Tester) setupFunc(resource dockertest.Resource) func() error {
 	return func() error {
 		cfg, err := s3TestConfig(context.Background())
-		t.endpoint = fmt.Sprintf("http://%s", resource.GetHostPort("9000/tcp"))
+		t.endpoint = fmt.Sprintf("http://%s", resource.GetHostPort(s3Port))
 
 		if err != nil {
 			return err
