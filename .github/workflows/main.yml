@@ -22,10 +22,13 @@ jobs:
       - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
       - run: mise run init
       - run: mise run traQ
+      - run: go run ./build/licenses licenses "$(go env GOOS)" "$(go env GOARCH)"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: traQ
-          path: traQ
+          path: |
+            traQ
+            licenses/
   lint:
     name: Lint
     runs-on: ubuntu-latest

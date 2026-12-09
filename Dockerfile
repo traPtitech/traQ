@@ -14,12 +14,11 @@ ARG TRAQ_REVISION=local
 
 ARG TARGETOS
 ARG TARGETARCH
-ENV GOOS=$TARGETOS
-ENV GOARCH=$TARGETARCH
 
 COPY . .
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/tmp/go/cache \
-  go build -o /traQ -ldflags "-s -w -X main.version=$TRAQ_VERSION -X main.revision=$TRAQ_REVISION"
+  GOOS=$TARGETOS GOARCH=$TARGETARCH go build -o /traQ -ldflags "-s -w -X main.version=$TRAQ_VERSION -X main.revision=$TRAQ_REVISION" \
+  && go run ./build/licenses /licenses "$TARGETOS" "$TARGETARCH"
 
 FROM gcr.io/distroless/base-debian12@sha256:fabbf1c0c357a3d42550111351daed089b20a2c954df13ee2fcff60602515e84
 WORKDIR /app
@@ -29,6 +28,7 @@ COPY --from=build /storage/ /app/storage/
 VOLUME /app/storage
 
 COPY --from=build /traQ ./
+COPY --from=build /licenses ./licenses
 
 HEALTHCHECK CMD ["./traQ", "healthcheck", "||", "exit", "1"]
 ENTRYPOINT ["./traQ"]
