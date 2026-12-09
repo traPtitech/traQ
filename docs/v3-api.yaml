@@ -4203,6 +4203,10 @@ paths:
           description: |-
             No Content
             正常に削除できました。
+        "400":
+          description: |-
+            Bad Request
+            メッセージの投稿先がアーカイブされています。
         "403":
           description: |-
             Forbidden

@@ -583,13 +583,13 @@ func TestHandlers_DeleteWebhookMessage(t *testing.T) {
 	ch := env.CreateChannel(t, rand)
 	wh := env.CreateWebhook(t, rand, user.GetID(), ch.ID)
 	wh2 := env.CreateWebhook(t, rand, user.GetID(), ch.ID)
-	message := env.CreateMessage(t, wh.GetBotUserID(), ch.ID, "test")
+	msg := env.CreateMessage(t, wh.GetBotUserID(), ch.ID, "test")
 	s := env.S(t, user.GetID())
 
 	t.Run("not logged in", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
-		e.DELETE(path, wh.GetID(), message.GetID()).
+		e.DELETE(path, wh.GetID(), msg.GetID()).
 			Expect().
 			Status(http.StatusUnauthorized)
 	})
@@ -597,7 +597,7 @@ func TestHandlers_DeleteWebhookMessage(t *testing.T) {
 	t.Run("not found webhook", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
-		e.DELETE(path, uuid.Must(uuid.NewV4()), message.GetID()).
+		e.DELETE(path, uuid.Must(uuid.NewV4()), msg.GetID()).
 			WithCookie(session.CookieName, s).
 			Expect().
 			Status(http.StatusNotFound)
@@ -615,21 +615,64 @@ func TestHandlers_DeleteWebhookMessage(t *testing.T) {
 	t.Run("forbidden", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
-		e.DELETE(path, wh2.GetID(), message.GetID()).
+		e.DELETE(path, wh2.GetID(), msg.GetID()).
 			WithCookie(session.CookieName, s).
 			Expect().
 			Status(http.StatusForbidden)
 	})
 
+	checkArchivedMessage := func(t *testing.T, ctx context.Context, messageID uuid.UUID) {
+		t.Helper()
+		e := env.R(t)
+		e.DELETE(path, wh2.GetID(), messageID).
+			WithCookie(session.CookieName, s).
+			Expect().
+			Status(http.StatusForbidden)
+		e.DELETE(path, wh.GetID(), messageID).
+			WithCookie(session.CookieName, s).
+			Expect().
+			Status(http.StatusBadRequest)
+
+		_, err := env.Repository.GetMessageByID(ctx, messageID)
+		require.NoError(t, err)
+	}
+
+	t.Run("archived public channel", func(t *testing.T) {
+		ctx := context.Background()
+		target := env.CreateChannel(t, rand)
+		msg := env.CreateMessage(t, wh.GetBotUserID(), target.ID, "test")
+		require.NoError(t, env.CM.ArchiveChannel(ctx, target.ID, user.GetID()))
+
+		checkArchivedMessage(t, ctx, msg.GetID())
+	})
+
+	t.Run("archived thread", func(t *testing.T) {
+		ctx := context.Background()
+		thread := env.CreateThread(t, user.GetID(), ch.ID)
+		msg := env.CreateMessage(t, wh.GetBotUserID(), thread.ChannelID, "test")
+		require.NoError(t, env.CM.UpdateThread(ctx, thread.ChannelID, repository.UpdateThreadArgs{
+			UpdaterID:  user.GetID(),
+			Visibility: optional.From(false),
+		}))
+
+		checkArchivedMessage(t, ctx, msg.GetID())
+	})
+
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
-		e := env.R(t)
-		e.DELETE(path, wh.GetID(), message.GetID()).
+		ctx := context.Background()
+		msg := env.CreateMessage(t, wh.GetBotUserID(), ch.ID, "test")
+		_, err := env.MM.Get(ctx, msg.GetID())
+		require.NoError(t, err)
+
+		env.R(t).DELETE(path, wh.GetID(), msg.GetID()).
 			WithCookie(session.CookieName, s).
 			Expect().
 			Status(http.StatusNoContent)
 
-		_, err := env.Repository.GetMessageByID(context.TODO(), message.GetID())
+		_, err = env.Repository.GetMessageByID(ctx, msg.GetID())
 		assert.ErrorIs(t, err, repository.ErrNotFound)
+		_, err = env.MM.Get(ctx, msg.GetID())
+		assert.ErrorIs(t, err, message.ErrNotFound)
 	})
 }
