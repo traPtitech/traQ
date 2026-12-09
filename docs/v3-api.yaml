@@ -5660,7 +5660,8 @@ components:
       properties:
         name:
           type: string
-          description: グループ名
+          pattern: "^[^@＠#＃:： 　\\r\\n\\v\\f\\x85\u2028\u2029]+$"
+          description: グループ名。
         description:
           type: string
           description: グループ説明
@@ -5675,7 +5676,8 @@ components:
       properties:
         name:
           type: string
-          description: グループ名
+          pattern: "^[^@＠#＃:： 　\\r\\n\\v\\f\\x85\u2028\u2029]+$"
+          description: グループ名。
         description:
           type: string
           description: 説明

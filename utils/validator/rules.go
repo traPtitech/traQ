@@ -53,7 +53,7 @@ var BotUserNameRuleRequired = append([]vd.Rule{
 
 // UserGroupNameRule ユーザーグループ名バリデーションルール
 var UserGroupNameRule = []vd.Rule{
-	vd.Match(regexp.MustCompile(`^[^@＠#＃:： 　]*$`)).Error("must not contain [@＠#＃:：] and spaces"),
+	vd.Match(regexp.MustCompile("^[^@＠#＃:： 　\r\n\v\f\u0085\u2028\u2029]*$")).Error("must not contain [@＠#＃:：], spaces or line breaks"),
 	vd.RuneLength(1, 30),
 }
 
