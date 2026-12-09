@@ -87,7 +87,7 @@ services:
       retries: 60
 
   adminer:
-    image: adminer:6.3.1@sha256:f80d7046f15b716c3f04cd68a3572c649d26a6f1296784c038f4092bb6897ff7
+    image: adminer:6.3.2@sha256:c03e38bb39280e0dd0fac4d7ecc444ab7a7640e6137cc923ec16dd85937ac766
     restart: always
     environment:
       ADMINER_DEFAULT_SERVER: mysql
