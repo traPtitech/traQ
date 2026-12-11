@@ -71,17 +71,17 @@ func (state *markdownRuntime) initializeLocked(ctx context.Context) error {
 
 func (state *markdownRuntime) closeInstancesLocked() {
 	if state.parser != nil {
-		_ = state.parser.Close(context.Background())
+		_ = state.parser.Close()
 		state.parser = nil
 	}
 
 	if state.extractor != nil {
-		_ = state.extractor.Close(context.Background())
+		_ = state.extractor.Close()
 		state.extractor = nil
 	}
 
 	if state.renderer != nil {
-		_ = state.renderer.Close(context.Background())
+		_ = state.renderer.Close()
 		state.renderer = nil
 	}
 }
@@ -103,7 +103,7 @@ func CloseMarkdown() error {
 		return nil
 	}
 
-	err := markdownState.runtime.Close(context.Background())
+	err := markdownState.runtime.Close()
 	markdownState.runtime = nil
 	markdownState.parser = nil
 	markdownState.extractor = nil
@@ -132,8 +132,8 @@ func Parse(ctx context.Context, text string) (*ParseResult, error) {
 	return result, err
 }
 
-func extractMarkdown(ctx context.Context, text string) (*markdown.Extraction, error) {
-	var result *markdown.Extraction
+func extractMarkdown(ctx context.Context, text string) (markdown.Extraction, error) {
+	var result markdown.Extraction
 	err := markdownState.withDocument(ctx, text, func(ctx context.Context, document *markdown.Document, extractor *markdown.Extractor, _ *markdown.PlainTextRenderer) error {
 		var err error
 		result, err = extractor.Extract(ctx, document)
@@ -185,7 +185,7 @@ func (state *markdownRuntime) withDocument(ctx context.Context, text string, con
 	}
 }
 
-func adaptExtraction(result *markdown.Extraction, notification string) *ParseResult {
+func adaptExtraction(result markdown.Extraction, notification string) *ParseResult {
 	return &ParseResult{
 		Embeddings:       embeddedInfos(result.References.Embeddings),
 		PlainText:        result.MessageText,
