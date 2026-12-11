@@ -5661,7 +5661,7 @@ components:
         name:
           type: string
           pattern: "^[^@＠#＃:： 　\\r\\n\\v\\f\\x85\u2028\u2029]+$"
-          description: グループ名。
+          description: グループ名
           maxLength: 30
         description:
           type: string
@@ -5678,7 +5678,7 @@ components:
         name:
           type: string
           pattern: "^[^@＠#＃:： 　\\r\\n\\v\\f\\x85\u2028\u2029]+$"
-          description: グループ名。
+          description: グループ名
           maxLength: 30
         description:
           type: string
