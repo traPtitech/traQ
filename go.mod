@@ -67,7 +67,7 @@ require (
 	go.opentelemetry.io/proto/otlp v1.12.0
 	go.uber.org/zap v1.28.0
 	golang.org/x/crypto v0.61.0
-	golang.org/x/exp v0.0.0-20261210151726-b1bff2ab1152
+	golang.org/x/exp v0.0.0-20261211212107-2c960c75c82f
 	golang.org/x/image v0.49.0
 	golang.org/x/mod v0.44.0
 	golang.org/x/net v0.65.0
