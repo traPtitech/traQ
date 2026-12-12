@@ -1,13 +1,13 @@
 module github.com/traPtitech/traQ
 
-go 1.27
+go 1.27.0
 
 toolchain go1.27.5
 
 require (
 	cloud.google.com/go/profiler v0.7.2
 	firebase.google.com/go/v4 v4.20.0
-	github.com/MicahParks/jwkset v0.12.0
+	github.com/MicahParks/jwkset v0.13.0
 	github.com/NYTimes/gziphandler v1.1.1
 	github.com/aws/aws-sdk-go-v2 v1.49.1
 	github.com/aws/aws-sdk-go-v2/config v1.33.30
