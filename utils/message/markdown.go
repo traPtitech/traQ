@@ -145,20 +145,20 @@ func Parse(ctx context.Context, text string) (*ParseResult, error) {
 	return result, err
 }
 
-func extractMarkdown(ctx context.Context, text string) (traqruntime.Extraction, error) {
-	var result traqruntime.Extraction
-	err := markdownState.withDocument(ctx, text, func(ctx context.Context, document *markdown.DocumentBuilder, extractor *traqruntime.Extractor, _ *traqruntime.PlainTextRenderer) error {
-		extraction := extractor.Extract(document)
+func planReferenceEmbedding(ctx context.Context, text string) (traqruntime.ReferenceEmbeddingPlan, error) {
+	var plan traqruntime.ReferenceEmbeddingPlan
+	err := markdownState.withDocument(ctx, text, func(ctx context.Context, document *markdown.DocumentBuilder, _ *traqruntime.Extractor, _ *traqruntime.PlainTextRenderer) error {
+		ref := traqruntime.PlanReferenceEmbedding(document)
 		results, err := document.Collect(ctx)
 		if err != nil {
 			return err
 		}
 
-		result, err = extraction.Get(results)
+		plan, err = ref.Get(results)
 		return err
 	})
 
-	return result, err
+	return plan, err
 }
 
 func (state *markdownRuntime) withDocument(ctx context.Context, text string, consume func(context.Context, *markdown.DocumentBuilder, *traqruntime.Extractor, *traqruntime.PlainTextRenderer) error) error {

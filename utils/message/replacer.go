@@ -24,12 +24,12 @@ func NewReplacer(mapper ReplaceMapper) *Replacer {
 
 // Replace delegates syntax and replacement rules to the shared Markdown SDK.
 func (re *Replacer) Replace(ctx context.Context, source string) (string, error) {
-	result, err := extractMarkdown(ctx, source)
+	plan, err := planReferenceEmbedding(ctx, source)
 	if err != nil {
 		return "", err
 	}
 
-	return traqruntime.EmbedReferences(source, result.ReferenceEmbedding, re.resolve)
+	return traqruntime.EmbedReferences(source, plan, re.resolve)
 }
 
 func (re *Replacer) resolve(kind traqruntime.ReferenceKind, name string) (string, bool) {
