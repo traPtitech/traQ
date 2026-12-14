@@ -7,16 +7,21 @@ import (
 	"time"
 
 	"github.com/gofrs/uuid"
+	commonmark "github.com/traPtitech/traq-flavored-markdown/packages/plugins/commonmark/go"
+	extensions "github.com/traPtitech/traq-flavored-markdown/packages/plugins/extensions/go"
+	traq "github.com/traPtitech/traq-flavored-markdown/packages/plugins/traq/go"
+	traqprofile "github.com/traPtitech/traq-flavored-markdown/packages/profiles/traq/go"
+	traqruntime "github.com/traPtitech/traq-flavored-markdown/packages/runtimes/traq/go"
 	markdown "github.com/traPtitech/traq-flavored-markdown/packages/sdk/go"
 )
 
 type markdownRuntime struct {
 	mu        sync.RWMutex
 	origin    string
-	runtime   *markdown.Runtime
+	runtime   *traqruntime.Runtime
 	parser    *markdown.Parser
-	extractor *markdown.Extractor
-	renderer  *markdown.PlainTextRenderer
+	extractor *traqruntime.Extractor
+	renderer  *traqruntime.PlainTextRenderer
 }
 
 var markdownState = markdownRuntime{origin: "http://localhost:3000"}
@@ -36,7 +41,8 @@ func (state *markdownRuntime) initializedLocked() bool {
 
 func (state *markdownRuntime) initializeLocked(ctx context.Context) error {
 	if state.runtime == nil {
-		runtime, err := markdown.NewBundledRuntime(ctx)
+		payloads := markdown.CombinePayloadFactories(commonmark.NewPayload, extensions.NewPayload, traq.NewPayload)
+		runtime, err := traqruntime.NewBundledRuntime(ctx, payloads)
 		if err != nil {
 			return err
 		}
@@ -46,21 +52,21 @@ func (state *markdownRuntime) initializeLocked(ctx context.Context) error {
 
 	var err error
 	if state.parser == nil {
-		state.parser, err = state.runtime.NewParser(ctx, markdown.GrammarTraqV1)
+		state.parser, err = state.runtime.NewParser(ctx, traqprofile.V1())
 		if err != nil {
 			return err
 		}
 	}
 
 	if state.extractor == nil {
-		state.extractor, err = state.runtime.NewExtractor(ctx, markdown.ExtractorOptions{Origin: state.origin})
+		state.extractor, err = state.runtime.NewExtractor(ctx, traqruntime.ExtractorOptions{Origin: state.origin})
 		if err != nil {
 			return err
 		}
 	}
 
 	if state.renderer == nil {
-		state.renderer, err = state.runtime.NewPlainTextRenderer(ctx, markdown.PlainTextOptions{Origin: state.origin})
+		state.renderer, err = state.runtime.NewPlainTextRenderer(ctx, traqruntime.PlainTextOptions{Origin: state.origin})
 		if err != nil {
 			return err
 		}
@@ -111,16 +117,23 @@ func CloseMarkdown() error {
 	return err
 }
 
-// Parse lends one parsed Document to the extractor and PlainText renderer.
+// Parse collects extraction and notification text in a single Wasm call.
 func Parse(ctx context.Context, text string) (*ParseResult, error) {
 	var result *ParseResult
-	err := markdownState.withDocument(ctx, text, func(ctx context.Context, document *markdown.Document, extractor *markdown.Extractor, renderer *markdown.PlainTextRenderer) error {
-		extraction, err := extractor.Extract(ctx, document)
+	err := markdownState.withDocument(ctx, text, func(ctx context.Context, document *markdown.DocumentBuilder, extractor *traqruntime.Extractor, renderer *traqruntime.PlainTextRenderer) error {
+		extractionRef := extractor.Extract(document)
+		notificationRef := renderer.Render(document)
+		results, err := document.Collect(ctx)
 		if err != nil {
 			return err
 		}
 
-		notification, err := renderer.Render(ctx, document)
+		extraction, err := extractionRef.Get(results)
+		if err != nil {
+			return err
+		}
+
+		notification, err := notificationRef.Get(results)
 		if err != nil {
 			return err
 		}
@@ -132,18 +145,23 @@ func Parse(ctx context.Context, text string) (*ParseResult, error) {
 	return result, err
 }
 
-func extractMarkdown(ctx context.Context, text string) (markdown.Extraction, error) {
-	var result markdown.Extraction
-	err := markdownState.withDocument(ctx, text, func(ctx context.Context, document *markdown.Document, extractor *markdown.Extractor, _ *markdown.PlainTextRenderer) error {
-		var err error
-		result, err = extractor.Extract(ctx, document)
+func extractMarkdown(ctx context.Context, text string) (traqruntime.Extraction, error) {
+	var result traqruntime.Extraction
+	err := markdownState.withDocument(ctx, text, func(ctx context.Context, document *markdown.DocumentBuilder, extractor *traqruntime.Extractor, _ *traqruntime.PlainTextRenderer) error {
+		extraction := extractor.Extract(document)
+		results, err := document.Collect(ctx)
+		if err != nil {
+			return err
+		}
+
+		result, err = extraction.Get(results)
 		return err
 	})
 
 	return result, err
 }
 
-func (state *markdownRuntime) withDocument(ctx context.Context, text string, consume func(context.Context, *markdown.Document, *markdown.Extractor, *markdown.PlainTextRenderer) error) error {
+func (state *markdownRuntime) withDocument(ctx context.Context, text string, consume func(context.Context, *markdown.DocumentBuilder, *traqruntime.Extractor, *traqruntime.PlainTextRenderer) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -165,11 +183,9 @@ func (state *markdownRuntime) withDocument(ctx context.Context, text string, con
 			continue
 		}
 
+		parser := state.parser
 		operationCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		document, err := state.parser.Parse(operationCtx, text)
-		if err == nil {
-			err = consume(operationCtx, document, state.extractor, state.renderer)
-		}
+		err := consume(operationCtx, parser.Parse(text), state.extractor, state.renderer)
 		cancel()
 		state.mu.RUnlock()
 
@@ -179,13 +195,15 @@ func (state *markdownRuntime) withDocument(ctx context.Context, text string, con
 
 		// Cancellation may close an instance. Recreate instances on the next request.
 		state.mu.Lock()
-		state.closeInstancesLocked()
+		if state.parser == parser {
+			state.closeInstancesLocked()
+		}
 		state.mu.Unlock()
 		return fmt.Errorf("process Markdown: %w", err)
 	}
 }
 
-func adaptExtraction(result markdown.Extraction, notification string) *ParseResult {
+func adaptExtraction(result traqruntime.Extraction, notification string) *ParseResult {
 	return &ParseResult{
 		Embeddings:       embeddedInfos(result.References.Embeddings),
 		PlainText:        result.MessageText,
@@ -198,7 +216,7 @@ func adaptExtraction(result markdown.Extraction, notification string) *ParseResu
 	}
 }
 
-func embeddedInfos(values []markdown.EmbeddedInfo) []*EmbeddedInfo {
+func embeddedInfos(values []traqruntime.EmbeddedInfo) []*EmbeddedInfo {
 	infos := make([]*EmbeddedInfo, len(values))
 	for i := range values {
 		infos[i] = &values[i]

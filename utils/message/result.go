@@ -2,11 +2,11 @@ package message
 
 import (
 	"github.com/gofrs/uuid"
-	markdown "github.com/traPtitech/traq-flavored-markdown/packages/sdk/go"
+	traqruntime "github.com/traPtitech/traq-flavored-markdown/packages/runtimes/traq/go"
 )
 
 // EmbeddedInfo is an embedding extracted by the Rust preset.
-type EmbeddedInfo = markdown.EmbeddedInfo
+type EmbeddedInfo = traqruntime.EmbeddedInfo
 
 // ParseResult adapts the Rust processing result to traQ event and bot payloads.
 type ParseResult struct {
