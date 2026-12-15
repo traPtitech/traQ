@@ -23,8 +23,8 @@ cloud.google.com/go v0.62.0/go.mod h1:jmCYTdRCQuc1PHIIJ/maLInMho30T/Y0M4hTdTShOY
 cloud.google.com/go v0.65.0/go.mod h1:O5N8zS7uWy9vkA9vayVHs65eM1ubvY4h553ofrNHObY=
 cloud.google.com/go v0.123.0 h1:2NAUJwPR47q+E35uaJeYoNhuNEM9kM8SjgRgdeOJUSE=
 cloud.google.com/go v0.123.0/go.mod h1:xBoMV08QcqUGuPW65Qfm1o9Y4zKZBpGS+7bImXLTAZU=
-cloud.google.com/go/auth v0.24.5 h1:uJmCA/tQ66kowrFndTITFOvuInWrozxTUR0ZW7Ofo98=
-cloud.google.com/go/auth v0.24.5/go.mod h1:1sKRPX9E44bRVbJwo7o8P+AhkYZkg1idTQC7Kreq+hI=
+cloud.google.com/go/auth v0.24.7 h1:ThhYrsu8wV26INpP/IohRI7r2ikmYMLSav0vMfHANbQ=
+cloud.google.com/go/auth v0.24.7/go.mod h1:5nHWkJ19xFi9FzTDV7F2nyB/H7jyCA340aZXAczXfIk=
 cloud.google.com/go/auth/oauth2adapt v0.3.1 h1:BKLDdbWS7pafd820dsyFDF6fPEzIGqr7ny6hbTzCCgE=
 cloud.google.com/go/auth/oauth2adapt v0.3.1/go.mod h1:B1nM4FJDxoDqAt3PXFG4IflUoQ5kvWAOOM3R+5wAszg=
 cloud.google.com/go/bigquery v1.0.1/go.mod h1:i/xbL2UlR5RvWAURpBYZTtm/cXjCha9lbfbpx4poX+o=
@@ -1109,8 +1109,8 @@ google.golang.org/api v0.24.0/go.mod h1:lIXQywCXRcnZPGlsd8NbLnOjtAoL6em04bJ9+z0M
 google.golang.org/api v0.28.0/go.mod h1:lIXQywCXRcnZPGlsd8NbLnOjtAoL6em04bJ9+z0MncE=
 google.golang.org/api v0.29.0/go.mod h1:Lcubydp8VUV7KeIHD9z2Bys/sm/vGKnG1UHuDBSrHWM=
 google.golang.org/api v0.30.0/go.mod h1:QGmEvQ87FHZNiUVJkT14jQNYJ4ZJjdRF23ZXz5138Fc=
-google.golang.org/api v0.318.0 h1:SEvUKgkILohoCfkG2eFXmyOHRBZEDOwR5YVky6CIw48=
-google.golang.org/api v0.318.0/go.mod h1:g0AOfspFHkqcHQ3kGPZePNMTwk7WncDdFDeEpAQCXPY=
+google.golang.org/api v0.319.0 h1:eLbEH1rQBK0YHdeZqv8WQee/zZ1o5bou5LvSCHYs+ks=
+google.golang.org/api v0.319.0/go.mod h1:8niu83zDEaUhRKdlhVa09PhAZLWG2kFQ1gaMQfPIFJI=
 google.golang.org/appengine v1.1.0/go.mod h1:EbEs0AVv82hx2wNQdGPgUI5lhzA/G0D9YwlJXL52JkM=
 google.golang.org/appengine v1.4.0/go.mod h1:xpcJRLb0r/rnEns0DIKYYv+WjYCduHsrkT7/EB5XEv4=
 google.golang.org/appengine v1.5.0/go.mod h1:xpcJRLb0r/rnEns0DIKYYv+WjYCduHsrkT7/EB5XEv4=
