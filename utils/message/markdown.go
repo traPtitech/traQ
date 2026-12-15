@@ -7,9 +7,6 @@ import (
 	"time"
 
 	"github.com/gofrs/uuid"
-	commonmark "github.com/traPtitech/traq-flavored-markdown/packages/plugins/commonmark/go"
-	extensions "github.com/traPtitech/traq-flavored-markdown/packages/plugins/extensions/go"
-	traq "github.com/traPtitech/traq-flavored-markdown/packages/plugins/traq/go"
 	traqprofile "github.com/traPtitech/traq-flavored-markdown/packages/profiles/traq/go"
 	traqruntime "github.com/traPtitech/traq-flavored-markdown/packages/runtimes/traq/go"
 	markdown "github.com/traPtitech/traq-flavored-markdown/packages/sdk/go"
@@ -41,8 +38,7 @@ func (state *markdownRuntime) initializedLocked() bool {
 
 func (state *markdownRuntime) initializeLocked(ctx context.Context) error {
 	if state.runtime == nil {
-		payloads := markdown.CombinePayloadFactories(commonmark.NewPayload, extensions.NewPayload, traq.NewPayload)
-		runtime, err := traqruntime.NewBundledRuntime(ctx, payloads)
+		runtime, err := traqruntime.NewRuntime(ctx)
 		if err != nil {
 			return err
 		}
