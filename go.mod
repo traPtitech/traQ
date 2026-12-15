@@ -42,7 +42,7 @@ require (
 	github.com/livekit/protocol v1.56.0
 	github.com/livekit/server-sdk-go/v2 v2.20.1
 	github.com/lthibault/jitterbug/v2 v2.2.2
-	github.com/moby/moby/api v1.54.2
+	github.com/moby/moby/api v1.57.1
 	github.com/motoki317/go-identicon v0.0.1
 	github.com/motoki317/go-waveform v0.0.3
 	github.com/motoki317/sc v1.8.2
