@@ -266,7 +266,10 @@ func (m *managerImpl) UpdateChannel(ctx context.Context, id uuid.UUID, args repo
 }
 
 func (m *managerImpl) UpdateThread(ctx context.Context, id uuid.UUID, args repository.UpdateThreadArgs) error {
-	ch, err := m.GetChannel(ctx, id)
+	m.T.Lock()
+	defer m.T.Unlock()
+
+	ch, err := m.R.GetChannel(ctx, id)
 	if err != nil {
 		return ErrChannelNotFound
 	}
@@ -275,16 +278,10 @@ func (m *managerImpl) UpdateThread(ctx context.Context, id uuid.UUID, args repos
 		return ErrInvalidChannelType
 	}
 
-	_, err = m.GetChannel(ctx, ch.ParentID)
-	if errors.Is(err, ErrChannelNotFound) {
+	parent := m.T.nodes[ch.ParentID]
+	if parent == nil {
 		return ErrInvalidParentChannel
 	}
-	if err != nil {
-		return fmt.Errorf("failed to UpdateThread: %w", err)
-	}
-
-	m.T.Lock()
-	defer m.T.Unlock()
 
 	// 親チャンネルがアーカイブされている場合、スレッドは変更できない
 	if m.T.isArchivedChannel(ch.ParentID) {
@@ -310,7 +307,7 @@ func (m *managerImpl) UpdateThread(ctx context.Context, id uuid.UUID, args repos
 		}
 	}
 
-	_, err = m.R.UpdateThread(ctx, id, repository.UpdateThreadArgs{
+	updatedThread, err := m.R.UpdateThread(ctx, id, repository.UpdateThreadArgs{
 		UpdaterID:  args.UpdaterID,
 		Name:       args.Name,
 		Visibility: args.Visibility,
@@ -320,6 +317,15 @@ func (m *managerImpl) UpdateThread(ctx context.Context, id uuid.UUID, args repos
 			return ErrChannelNameConflicts
 		}
 		return fmt.Errorf("failed to UpdateThread: %w", err)
+	}
+
+	if updatedThread.IsVisible != ch.IsVisible {
+		if updatedThread.IsVisible {
+			parent.visibleThreadCount++
+		} else {
+			parent.visibleThreadCount--
+		}
+		m.T.regenerateJSON()
 	}
 
 	updated := time.Now()
@@ -356,6 +362,8 @@ func (m *managerImpl) ArchiveChannel(ctx context.Context, id uuid.UUID, updaterI
 	for _, ch := range chs {
 		if ch.IsPublic() {
 			publicChannels = append(publicChannels, ch)
+		} else if ch.IsThread() {
+			m.T.nodes[ch.ParentID].visibleThreadCount--
 		}
 	}
 	m.T.updateMultiple(publicChannels)
@@ -588,8 +596,8 @@ func (m *managerImpl) CreateThreadChannel(ctx context.Context, name string, pare
 		return nil, ErrInvalidParentChannel
 	}
 
-	m.T.RLock()
-	defer m.T.RUnlock()
+	m.T.Lock()
+	defer m.T.Unlock()
 
 	// 親チャンネルが存在しなければスレッド作成できない
 	parentChannel, err := m.R.GetChannel(ctx, parentChannelID)
@@ -639,6 +647,10 @@ func (m *managerImpl) CreateThreadChannel(ctx context.Context, name string, pare
 	}
 	th.Message = parentMessage
 	ch := th.Channel
+	parent := m.T.nodes[ch.ParentID]
+	parent.visibleThreadCount++
+	parent.totalThreadCount++
+	m.T.regenerateJSON()
 
 	// ロギング
 	m.recordChannelEvent(ch.ParentID, model.ChannelEventChildCreated, model.ChannelEventDetail{

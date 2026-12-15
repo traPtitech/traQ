@@ -449,6 +449,62 @@ func TestRepositoryImpl_GetChannel(t *testing.T) {
 	})
 }
 
+func TestRepositoryImpl_GetPublicChannels(t *testing.T) {
+	t.Parallel()
+
+	t.Run("thread counts", func(t *testing.T) {
+		t.Parallel()
+		repo, _, _, user, parent := setupWithUserAndChannel(t, common, false)
+		ctx := context.Background()
+		assert := assert.New(t)
+		require := require.New(t)
+
+		otherParent := mustMakeChannel(t, repo, rand)
+		empty := mustMakeChannel(t, repo, rand)
+		createThread := func(parentID uuid.UUID, name string, visible bool) *model.Thread {
+			t.Helper()
+			message := mustMakeMessage(t, repo, user.GetID(), parentID)
+			thread, err := repo.CreateThread(ctx, model.Channel{
+				Name:      name,
+				ParentID:  parentID,
+				CreatorID: user.GetID(),
+				UpdaterID: user.GetID(),
+				IsVisible: visible,
+			}, model.Thread{MessageID: message.ID})
+			require.NoError(err)
+			return thread
+		}
+
+		createThread(parent.ID, "visible", true)
+		createThread(parent.ID, "archived", false)
+		thread := createThread(parent.ID, "deleted-origin", true)
+		require.NoError(repo.DeleteMessage(ctx, thread.MessageID))
+		createThread(otherParent.ID, "archived", false)
+
+		channels, err := repo.GetPublicChannels(ctx)
+		require.NoError(err)
+		byID := make(map[uuid.UUID]*model.Channel, len(channels))
+		for _, ch := range channels {
+			byID[ch.ID] = ch
+		}
+
+		require.Contains(byID, parent.ID)
+		assert.Equal(parent.Name, byID[parent.ID].Name)
+		assert.EqualValues(2, byID[parent.ID].VisibleThreadCount)
+		assert.EqualValues(3, byID[parent.ID].TotalThreadCount)
+
+		require.Contains(byID, otherParent.ID)
+		assert.Equal(otherParent.Name, byID[otherParent.ID].Name)
+		assert.Zero(byID[otherParent.ID].VisibleThreadCount)
+		assert.EqualValues(1, byID[otherParent.ID].TotalThreadCount)
+
+		require.Contains(byID, empty.ID)
+		assert.Equal(empty.Name, byID[empty.ID].Name)
+		assert.Zero(byID[empty.ID].VisibleThreadCount)
+		assert.Zero(byID[empty.ID].TotalThreadCount)
+	})
+}
+
 func TestGormRepository_ChangeChannelSubscription(t *testing.T) {
 	t.Parallel()
 	repo, _, _ := setup(t, common)

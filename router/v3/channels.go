@@ -31,6 +31,8 @@ func (h *Handlers) GetChannels(c *echo.Context) error {
 	}
 
 	var res map[string]any
+	tree := h.ChannelManager.PublicChannelTree(ctx)
+	includeArchived := isTrue(c.QueryParam("archived-thread"))
 
 	if channelPath := c.QueryParam("path"); channelPath != "" {
 		targetChannel, err := h.ChannelManager.GetChannelFromPath(ctx, channelPath)
@@ -40,16 +42,18 @@ func (h *Handlers) GetChannels(c *echo.Context) error {
 			}
 			return herror.InternalServerError(err)
 		}
-		res = map[string]any{
-			"public": []*Channel{
-				formatChannel(targetChannel, h.ChannelManager.PublicChannelTree(ctx).GetChildrenIDs(targetChannel.ID)),
-			},
+		formatted := formatChannel(targetChannel)
+		if includeArchived {
+			formatted.ThreadCount = new(targetChannel.TotalThreadCount)
+		} else {
+			formatted.ThreadCount = new(targetChannel.VisibleThreadCount)
 		}
+		res = map[string]any{"public": []*Channel{formatted}}
 		return extension.ServeJSONWithETag(c, res)
 	}
 
 	res = map[string]any{
-		"public": h.ChannelManager.PublicChannelTree(ctx),
+		"public": tree.CachedJSON(includeArchived),
 	}
 	if isTrue(c.QueryParam("include-dm")) {
 		mapping, err := h.ChannelManager.GetDMChannelMapping(ctx, getRequestUserID(c))
@@ -114,7 +118,9 @@ func (h *Handlers) CreateChannels(c *echo.Context) error {
 		}
 	}
 
-	return c.JSON(http.StatusCreated, formatChannel(ch, make([]uuid.UUID, 0)))
+	res := formatChannel(ch)
+	res.ThreadCount = new(int64(0))
+	return c.JSON(http.StatusCreated, res)
 }
 
 // CreateThreads POST /threads
@@ -210,7 +216,14 @@ func (h *Handlers) EditThread(c *echo.Context) error {
 func (h *Handlers) GetChannel(c *echo.Context) error {
 	ctx := c.Request().Context()
 	ch := getParamChannel(c)
-	res := formatChannel(ch, h.ChannelManager.PublicChannelTree(ctx).GetChildrenIDs(ch.ID))
+	res := formatChannel(ch)
+	if ch.IsPublic() {
+		if isTrue(c.QueryParam("archived-thread")) {
+			res.ThreadCount = new(ch.TotalThreadCount)
+		} else {
+			res.ThreadCount = new(ch.VisibleThreadCount)
+		}
+	}
 	if ch.IsThread() {
 		thread, err := h.Repo.GetThread(ctx, ch.ID)
 		if err != nil {
