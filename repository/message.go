@@ -130,6 +130,8 @@ type MessageRepository interface {
 // UserUnreadChannel ユーザーの未読チャンネル構造体
 type UserUnreadChannel struct {
 	ChannelID       uuid.UUID `json:"channelId"`
+	ParentID        uuid.UUID `json:"parentId"`
+	Name            string    `json:"name"`
 	Count           int       `json:"count"`
 	Noticeable      bool      `json:"noticeable"`
 	Since           time.Time `json:"since"`
