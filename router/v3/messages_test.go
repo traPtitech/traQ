@@ -55,6 +55,36 @@ func TestHandlers_GetMyUnreadChannels(t *testing.T) {
 	})
 }
 
+func TestParseReadChannelUntil(t *testing.T) {
+	t.Parallel()
+
+	id := uuid.Must(uuid.NewV7())
+	for _, raw := range []string{"", "pretty"} {
+		until, err := parseReadChannelUntil(raw)
+		require.NoError(t, err)
+		assert.False(t, until.Valid)
+	}
+
+	until, err := parseReadChannelUntil("until=" + id.String())
+	require.NoError(t, err)
+	require.True(t, until.Valid)
+	assert.Equal(t, id, until.V)
+
+	for _, raw := range []string{
+		"until",
+		"until=",
+		"until=null",
+		"until=invalid",
+		"until=%ZZ",
+		"until=" + uuid.Nil.String(),
+		"until=" + id.String() + "&until=" + id.String(),
+		"until=" + id.String() + "&until=%ZZ",
+	} {
+		_, err := parseReadChannelUntil(raw)
+		assert.Error(t, err, raw)
+	}
+}
+
 func TestHandlers_ReadChannel(t *testing.T) {
 	t.Parallel()
 
@@ -86,6 +116,53 @@ func TestHandlers_ReadChannel(t *testing.T) {
 		require.NoError(t, err)
 		assert.Len(t, chs, 0)
 	})
+}
+
+func TestHandlers_ReadChannelUntil(t *testing.T) {
+	t.Parallel()
+	const path = "/api/v3/users/me/unread/{channelId}"
+	env := Setup(t, common1)
+	user := env.CreateUser(t, rand)
+	other := env.CreateUser(t, rand)
+	ch := env.CreateChannel(t, rand)
+	first := env.CreateMessage(t, other.GetID(), ch.ID, rand)
+	boundary := env.CreateMessage(t, user.GetID(), ch.ID, rand)
+	last := env.CreateMessage(t, other.GetID(), ch.ID, rand)
+	env.MakeMessageUnread(t, user.GetID(), first.GetID())
+	env.MakeMessageUnread(t, user.GetID(), last.GetID())
+	env.DeleteMessage(t, boundary.GetID())
+
+	e := env.R(t)
+	s := env.S(t, user.GetID())
+	for _, value := range []string{"", "invalid", uuid.Nil.String()} {
+		e.DELETE(path, ch.ID).WithCookie(session.CookieName, s).
+			WithQuery("until", value).Expect().Status(http.StatusBadRequest)
+	}
+
+	e.DELETE(path, ch.ID).WithCookie(session.CookieName, s).
+		WithQuery("until", first.GetID()).WithQuery("until", last.GetID()).
+		Expect().Status(http.StatusBadRequest)
+	e.DELETE(path, ch.ID).WithCookie(session.CookieName, s).
+		WithQuery("until", uuid.Must(uuid.NewV7())).Expect().Status(http.StatusNotFound)
+
+	dm := env.CreateDMChannel(t, other.GetID(), env.CreateUser(t, rand).GetID())
+	private := env.CreateMessage(t, other.GetID(), dm.ID, rand)
+	e.DELETE(path, dm.ID).WithCookie(session.CookieName, s).
+		WithQuery("until", private.GetID()).Expect().Status(http.StatusForbidden)
+	e.DELETE(path, ch.ID).WithCookie(session.CookieName, s).
+		WithQuery("until", private.GetID()).Expect().Status(http.StatusNotFound)
+
+	unreads, err := env.Repository.GetUnreadMessagesByUserID(t.Context(), user.GetID())
+	require.NoError(t, err)
+	require.Len(t, unreads, 2)
+
+	e.DELETE(path, ch.ID).WithCookie(session.CookieName, s).
+		WithQuery("until", boundary.GetID()).Expect().Status(http.StatusNoContent)
+
+	unreads, err = env.Repository.GetUnreadMessagesByUserID(t.Context(), user.GetID())
+	require.NoError(t, err)
+	require.Len(t, unreads, 1)
+	assert.Equal(t, last.GetID(), unreads[0].ID)
 }
 
 func TestHandlers_GetMessage(t *testing.T) {

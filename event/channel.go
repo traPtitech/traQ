@@ -1,9 +1,12 @@
 package event
 
 import (
+	"time"
+
 	"github.com/gofrs/uuid"
 
 	"github.com/traPtitech/traQ/model"
+	"github.com/traPtitech/traQ/utils/optional"
 )
 
 // ChannelCreatedPayload ChannelCreated のペイロード
@@ -40,11 +43,17 @@ type ChannelDeletedPayload struct {
 
 func (ChannelDeletedPayload) TopicName() string { return ChannelDeleted }
 
+type ReadBoundary struct {
+	ID        uuid.UUID `json:"id"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
 // ChannelReadPayload ChannelRead のペイロード
 type ChannelReadPayload struct {
-	UserID          uuid.UUID `hub:"user_id"`
-	ChannelID       uuid.UUID `hub:"channel_id"`
-	ReadMessagesNum int       `hub:"read_messages_num"`
+	UserID          uuid.UUID                 `hub:"user_id"`
+	ChannelID       uuid.UUID                 `hub:"channel_id"`
+	Until           optional.Of[ReadBoundary] `hub:"until"`
+	ReadMessagesNum int                       `hub:"read_messages_num"`
 }
 
 func (ChannelReadPayload) TopicName() string { return ChannelRead }
