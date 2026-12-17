@@ -167,6 +167,14 @@ func (repo *Repository) AddClipFolderMessage(ctx context.Context, folderID, mess
 			return convertError(err)
 		}
 
+		// 重複確認の前にメッセージ削除と直列化する。
+		if err := forUpdate(tx).Select("id").First(&model.Message{ID: messageID}).Error; err != nil {
+			if err == gorm.ErrRecordNotFound {
+				return repository.ArgError("messageID", "invalid messageId")
+			}
+			return err
+		}
+
 		// 名前重複チェック
 		if exists, err := gormutil.RecordExists(tx, &model.ClipFolderMessage{FolderID: folderID, MessageID: messageID}); err != nil {
 			return err

@@ -313,7 +313,7 @@ func (repo *Repository) SetMessageUnreads(ctx context.Context, userNoticeableMap
 
 		// ReadChannel による削除と競合する既存行をロックし、READ COMMITTED でギャップロックを避ける。
 		var unreadList []model.Unread
-		if err := forUpdate(tx).Where("user_id IN (?) AND message_id = ?", userIDs, messageID).Find(&unreadList).Error; err != nil {
+		if err := forUpdate(tx).Where("user_id IN (?) AND channel_id = ? AND message_id = ?", userIDs, msg.ChannelID, messageID).Find(&unreadList).Error; err != nil {
 			if !errors.Is(err, gorm.ErrRecordNotFound) {
 				return err
 			}
@@ -357,12 +357,12 @@ func (repo *Repository) SetMessageUnreads(ctx context.Context, userNoticeableMap
 		}
 
 		if len(userIDListToBeNoticeable) != 0 {
-			if err := tx.Model(model.Unread{}).Where("message_id = ? AND user_id IN ?", messageID, userIDListToBeNoticeable).Update("noticeable", true).Error; err != nil {
+			if err := tx.Model(model.Unread{}).Where("channel_id = ? AND message_id = ? AND user_id IN ?", msg.ChannelID, messageID, userIDListToBeNoticeable).Update("noticeable", true).Error; err != nil {
 				return err
 			}
 		}
 		if len(userIDListToBeUnnoticeable) != 0 {
-			if err := tx.Model(model.Unread{}).Where("message_id = ? AND user_id IN ?", messageID, userIDListToBeUnnoticeable).Update("noticeable", false).Error; err != nil {
+			if err := tx.Model(model.Unread{}).Where("channel_id = ? AND message_id = ? AND user_id IN ?", msg.ChannelID, messageID, userIDListToBeUnnoticeable).Update("noticeable", false).Error; err != nil {
 				return err
 			}
 		}
