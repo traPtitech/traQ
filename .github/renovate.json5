@@ -26,4 +26,12 @@
   branchConcurrentLimit: 0,
   prHourlyLimit: 0,
   prConcurrentLimit: 0,
+  packageRules: [
+    {
+      description: 'Keep MariaDB on 12.x',
+      matchDatasources: ['docker'],
+      matchPackageNames: ['mariadb', 'docker.io/library/mariadb'],
+      allowedVersions: '/^12\\./',
+    },
+  ],
 }
