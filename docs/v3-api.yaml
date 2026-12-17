@@ -6720,6 +6720,13 @@ components:
           type: string
           description: チャンネルUUID
           format: uuid
+        parentId:
+          type: string
+          description: 親チャンネルUUID
+          format: uuid
+        name:
+          type: string
+          description: チャンネル名
         count:
           type: integer
           description: 未読メッセージ数
@@ -6741,10 +6748,11 @@ components:
           format: uuid
       required:
         - channelId
+        - parentId
+        - name
         - count
         - noticeable
         - since
-        - until
         - updatedAt
         - oldestMessageId
     PostLoginRequest:

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gavv/httpexpect/v2"
 	"github.com/gofrs/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -23,8 +24,15 @@ func TestHandlers_GetMyUnreadChannels(t *testing.T) {
 	env := Setup(t, common1)
 	user := env.CreateUser(t, rand)
 	ch := env.CreateChannel(t, rand)
+	subchannel := env.CreateSubchannel(t, ch, rand)
+	otherUser := env.CreateUser(t, rand)
+	dm := env.CreateDMChannel(t, user.GetID(), otherUser.GetID())
 	m := env.CreateMessage(t, user.GetID(), ch.ID, rand)
 	env.MakeMessageUnread(t, user.GetID(), m.GetID())
+	subchannelMessage := env.CreateMessage(t, otherUser.GetID(), subchannel.ID, rand)
+	env.MakeMessageUnread(t, user.GetID(), subchannelMessage.GetID())
+	dmMessage := env.CreateMessage(t, otherUser.GetID(), dm.ID, rand)
+	env.MakeMessageUnread(t, user.GetID(), dmMessage.GetID())
 	s := env.S(t, user.GetID())
 
 	t.Run("not logged in", func(t *testing.T) {
@@ -45,15 +53,38 @@ func TestHandlers_GetMyUnreadChannels(t *testing.T) {
 			JSON().
 			Array()
 
-		obj.Length().IsEqual(1)
+		obj.Length().IsEqual(3)
+		byID := make(map[string]*httpexpect.Object)
+		for _, value := range obj.Iter() {
+			unread := value.Object()
+			byID[unread.Value("channelId").String().Raw()] = unread
+		}
 
-		first := obj.Value(0).Object()
-		first.Value("channelId").String().IsEqual(ch.ID.String())
-		first.Value("count").Number().IsEqual(1)
-		first.Value("noticeable").Boolean().IsFalse()
-		first.Value("since").String().NotEmpty()
-		first.Value("updatedAt").String().NotEmpty()
-		first.Value("oldestMessageId").String().IsEqual(m.GetID().String())
+		rootUnread := byID[ch.ID.String()]
+		require.NotNil(t, rootUnread)
+		rootUnread.Value("name").String().IsEqual(ch.Name)
+		rootUnread.Value("parentId").String().IsEqual(uuid.Nil.String())
+		rootUnread.Value("count").Number().IsEqual(1)
+		rootUnread.Value("noticeable").Boolean().IsFalse()
+		rootUnread.Value("since").String().NotEmpty()
+		rootUnread.Value("updatedAt").String().NotEmpty()
+		rootUnread.Value("oldestMessageId").String().IsEqual(m.GetID().String())
+
+		subchannelUnread := byID[subchannel.ID.String()]
+		require.NotNil(t, subchannelUnread)
+		subchannelUnread.Value("name").String().IsEqual(subchannel.Name)
+		subchannelUnread.Value("parentId").String().IsEqual(ch.ID.String())
+
+		dmUnread := byID[dm.ID.String()]
+		require.NotNil(t, dmUnread)
+		dmDetails := e.GET("/api/v3/channels/{channelId}", dm.ID.String()).
+			WithCookie(session.CookieName, s).
+			Expect().
+			Status(http.StatusOK).
+			JSON().
+			Object()
+		dmUnread.Value("name").String().IsEqual(dmDetails.Value("name").String().Raw())
+		dmUnread.Value("parentId").String().IsEqual(dmDetails.Value("parentId").String().Raw())
 	})
 }
 

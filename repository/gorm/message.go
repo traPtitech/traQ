@@ -439,28 +439,40 @@ func (repo *Repository) GetUserUnreadChannels(ctx context.Context, userID uuid.U
 	}
 	return res, repo.db.WithContext(ctx).Raw(`
 		SELECT
-			channel_id,
-			COUNT(message_id) AS count,
-			MAX(noticeable) AS noticeable,
-			MIN(message_created_at) AS since,
-			MAX(message_created_at) AS updated_at,
-			(
-				SELECT message_id
-				FROM unreads
-				WHERE user_id = MIN(u.user_id)
-					AND channel_id = u.channel_id
-					AND message_created_at = MIN(u.message_created_at)
-				LIMIT 1
-			) AS oldest_message_id
-		/*
-			2023/04/26時点
-			oldest_message_id 取得部分はサブクエリがN+1で叩かれることになるが、
-			これ以外の方法(2つのクエリに分けて取得など)では大規模なJOINが発生
-			してしまいパフォーマンスが悪くなるため、この方法を使う。
-		*/
-		FROM unreads u
-		WHERE user_id = ?
-		GROUP BY channel_id;
+			a.channel_id,
+			c.parent_id AS parent_id,
+			c.name AS name,
+			a.count,
+			a.noticeable,
+			a.since,
+			a.updated_at,
+			a.oldest_message_id
+		FROM (
+			SELECT
+				u.channel_id,
+				COUNT(u.message_id) AS count,
+				MAX(u.noticeable) AS noticeable,
+				MIN(u.message_created_at) AS since,
+				MAX(u.message_created_at) AS updated_at,
+				(
+					SELECT oldest.message_id
+					FROM unreads AS oldest
+					WHERE oldest.user_id = MIN(u.user_id)
+						AND oldest.channel_id = u.channel_id
+						AND oldest.message_created_at = MIN(u.message_created_at)
+					LIMIT 1
+				) AS oldest_message_id
+			/*
+				2023/04/26時点
+				oldest_message_id 取得部分はサブクエリがN+1で叩かれることになるが、
+				これ以外の方法(2つのクエリに分けて取得など)では大規模なJOINが発生
+				してしまいパフォーマンスが悪くなるため、この方法を使う。
+			*/
+			FROM unreads AS u
+			WHERE u.user_id = ?
+			GROUP BY u.channel_id
+		) AS a
+		INNER JOIN channels AS c ON c.id = a.channel_id
 	`, userID).Scan(&res).Error
 }
 
