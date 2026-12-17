@@ -46,7 +46,7 @@ func (repo *Repository) UpdateClient(ctx context.Context, clientID string, args 
 	}
 	return repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var oc model.OAuth2Client
-		if err := repo.db.Where(&model.OAuth2Client{ID: clientID}).First(&oc).Error; err != nil {
+		if err := forUpdate(tx).Where(&model.OAuth2Client{ID: clientID}).First(&oc).Error; err != nil {
 			return convertError(err)
 		}
 
@@ -71,9 +71,9 @@ func (repo *Repository) UpdateClient(ctx context.Context, clientID string, args 
 		}
 		if args.DeveloperID.Valid {
 			// 作成者検証
-			user, err := repo.GetUser(ctx, args.DeveloperID.V, false)
-			if err != nil {
-				if err == repository.ErrNotFound {
+			var user model.User
+			if err := forUpdate(tx).First(&user, "id = ?", args.DeveloperID.V).Error; err != nil {
+				if err == gorm.ErrRecordNotFound {
 					return repository.ArgError("args.DeveloperID", "the Developer is not found")
 				}
 				return err

@@ -154,6 +154,23 @@ func TestRepositoryImpl_GetUserByName(t *testing.T) {
 	}
 }
 
+func TestRepositoryImpl_UpdateUserProfileConcurrently(t *testing.T) {
+	t.Parallel()
+	repo, assert, require, user := setupWithUser(t, common3, false)
+	args := []repository.UpdateUserArgs{
+		{Bio: optional.From("updated")},
+		{TwitterID: optional.From("traq")},
+	}
+	runConcurrently(len(args), func(i int) {
+		assert.NoError(repo.UpdateUser(t.Context(), user.GetID(), args[i]))
+	})
+
+	updated, err := repo.GetUser(t.Context(), user.GetID(), true)
+	require.NoError(err)
+	assert.Equal("updated", updated.GetBio())
+	assert.Equal("traq", updated.GetTwitterID())
+}
+
 func TestRepositoryImpl_UpdateUser(t *testing.T) {
 	t.Parallel()
 	repo, _, _, user := setupWithUser(t, common2, false)

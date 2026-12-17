@@ -96,6 +96,24 @@ func TestRepositoryImpl_UpdateMessage(t *testing.T) {
 	}
 }
 
+func TestRepositoryImpl_UpdateMessageConcurrently(t *testing.T) {
+	t.Parallel()
+	repo, assert, require, user, channel := setupWithUserAndChannel(t, common3, false)
+	m := mustMakeMessage(t, repo, user.GetID(), channel.ID)
+
+	edits := []string{"first", "second", "third"}
+	runConcurrently(len(edits), func(i int) {
+		assert.NoError(repo.UpdateMessage(t.Context(), m.ID, edits[i]))
+	})
+
+	// 同時に編集しても、元の本文と各編集結果が履歴と現在の本文に1回ずつ残る。
+	var history []string
+	require.NoError(getDB(repo).Model(&model.ArchivedMessage{}).Where("message_id = ?", m.ID).Pluck("text", &history).Error)
+	current, err := repo.GetMessageByID(t.Context(), m.ID)
+	require.NoError(err)
+	assert.ElementsMatch(append(edits, m.Text), append(history, current.Text))
+}
+
 func TestRepositoryImpl_DeleteMessage(t *testing.T) {
 	t.Parallel()
 	repo, assert, _, user, channel := setupWithUserAndChannel(t, common3, false)
@@ -109,6 +127,26 @@ func TestRepositoryImpl_DeleteMessage(t *testing.T) {
 		assert.EqualError(err, repository.ErrNotFound.Error())
 	}
 	assert.EqualError(repo.DeleteMessage(context.TODO(), m.ID), repository.ErrNotFound.Error())
+}
+
+func TestRepositoryImpl_DeleteMessagesConcurrently(t *testing.T) {
+	t.Parallel()
+	repo, assert, require, user, channel := setupWithUserAndChannel(t, common3, false)
+	remaining := mustMakeMessage(t, repo, user.GetID(), channel.ID)
+	var ids [3]uuid.UUID
+	for i := range ids {
+		ids[i] = mustMakeMessage(t, repo, user.GetID(), channel.ID).ID
+	}
+	runConcurrently(len(ids), func(i int) {
+		assert.NoError(repo.DeleteMessage(t.Context(), ids[i]))
+	})
+
+	var latest model.ChannelLatestMessage
+	require.NoError(getDB(repo).First(&latest, "channel_id = ?", channel.ID).Error)
+	assert.Equal(remaining.ID, latest.MessageID)
+
+	require.NoError(repo.DeleteMessage(t.Context(), remaining.ID))
+	assert.Equal(0, count(t, getDB(repo).Model(&model.ChannelLatestMessage{}).Where("channel_id = ?", channel.ID)))
 }
 
 func TestRepositoryImpl_GetMessageByID(t *testing.T) {
@@ -266,6 +304,22 @@ func TestRepositoryImpl_SetMessageUnreads(t *testing.T) {
 		assert.NoError(getDB(repo).Model(model.Unread{}).Where(model.Unread{UserID: user3.GetID()}).Select("noticeable").Row().Scan(&noticeable))
 		assert.Equal(false, noticeable)
 	}
+}
+
+func TestRepositoryImpl_SetMessageUnreadsConcurrently(t *testing.T) {
+	t.Parallel()
+	repo, assert, require, user, channel := setupWithUserAndChannel(t, common3, false)
+	first := mustMakeMessage(t, repo, user.GetID(), channel.ID)
+	second := mustMakeMessage(t, repo, user.GetID(), channel.ID)
+	ids := []uuid.UUID{first.ID, second.ID}
+	runConcurrently(len(ids), func(i int) {
+		assert.NoError(repo.SetMessageUnreads(t.Context(), map[uuid.UUID]bool{user.GetID(): true}, ids[i]))
+	})
+
+	require.NoError(repo.SetMessageUnreads(t.Context(), map[uuid.UUID]bool{user.GetID(): false}, first.ID))
+	var other model.Unread
+	require.NoError(getDB(repo).Where("message_id = ? AND user_id = ?", second.ID, user.GetID()).First(&other).Error)
+	assert.True(other.Noticeable)
 }
 
 func TestRepositoryImpl_GetUnreadMessagesByUserID(t *testing.T) {
