@@ -148,7 +148,7 @@ func TestHandlers_ReadChannelUntil(t *testing.T) {
 	dm := env.CreateDMChannel(t, other.GetID(), env.CreateUser(t, rand).GetID())
 	private := env.CreateMessage(t, other.GetID(), dm.ID, rand)
 	e.DELETE(path, dm.ID).WithCookie(session.CookieName, s).
-		WithQuery("until", private.GetID()).Expect().Status(http.StatusForbidden)
+		WithQuery("until", private.GetID()).Expect().Status(http.StatusNotFound)
 	e.DELETE(path, ch.ID).WithCookie(session.CookieName, s).
 		WithQuery("until", private.GetID()).Expect().Status(http.StatusNotFound)
 

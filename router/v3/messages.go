@@ -77,7 +77,7 @@ func (h *Handlers) ReadChannel(c *echo.Context) error {
 		return herror.BadRequest("invalid channelId")
 	}
 
-	until, err := parseReadChannelUntil(c.Request().URL.RawQuery)
+	until, err := parseReadChannelUntil(c.QueryString())
 	if err != nil {
 		return herror.BadRequest(err)
 	}
@@ -89,7 +89,7 @@ func (h *Handlers) ReadChannel(c *echo.Context) error {
 		}
 
 		if !accessible {
-			return herror.Forbidden()
+			return herror.NotFound()
 		}
 	}
 
