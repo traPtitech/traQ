@@ -48,7 +48,9 @@ type Channel struct {
 	UpdatedAt time.Time      `gorm:"precision:6"`
 	DeletedAt gorm.DeletedAt `gorm:"precision:6"`
 
-	ChildrenID []uuid.UUID `gorm:"-"`
+	ChildrenID         []uuid.UUID `gorm:"-"`
+	VisibleThreadCount int64       `gorm:"-"`
+	TotalThreadCount   int64       `gorm:"-"`
 }
 
 // TableName テーブル名を指定するメソッド

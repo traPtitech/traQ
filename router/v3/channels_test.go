@@ -100,9 +100,55 @@ func TestHandlers_GetChannels(t *testing.T) {
 	channel := env.CreateChannel(t, rand)
 	subchannel := env.CreateSubchannel(t, channel, rand)
 	dm := env.CreateDMChannel(t, user1.GetID(), user2.GetID())
+	visibleThread := env.CreateThread(t, user1.GetID(), channel.ID)
+	archivedThread := env.CreateThread(t, user1.GetID(), channel.ID)
+	env.CreateThread(t, user1.GetID(), subchannel.ID)
+	env.DeleteMessage(t, visibleThread.MessageID)
 	user1Session := env.S(t, user1.GetID())
 	user2Session := env.S(t, user2.GetID())
 	user3Session := env.S(t, user3.GetID())
+
+	t.Run("success (thread count ETag)", func(t *testing.T) {
+		e := env.R(t)
+		visible := e.GET(path).
+			WithCookie(session.CookieName, user1Session).
+			Expect().
+			Status(http.StatusOK)
+		visibleETag := visible.Header("ETag").NotEmpty().Raw()
+
+		all := e.GET(path).
+			WithCookie(session.CookieName, user1Session).
+			WithQuery("archived-thread", true).
+			Expect().
+			Status(http.StatusOK)
+		allETag := all.Header("ETag").NotEmpty().Raw()
+
+		e.PATCH("/api/v3/threads/{channelId}", archivedThread.ChannelID).
+			WithCookie(session.CookieName, user1Session).
+			WithJSON(&PatchThreadRequest{Archived: optional.From(true)}).
+			Expect().
+			Status(http.StatusNoContent)
+
+		e.GET(path).
+			WithCookie(session.CookieName, user1Session).
+			WithQuery("archived-thread", true).
+			WithHeader("If-None-Match", allETag).
+			Expect().
+			Status(http.StatusNotModified)
+
+		updated := e.GET(path).
+			WithCookie(session.CookieName, user1Session).
+			WithHeader("If-None-Match", visibleETag).
+			Expect().
+			Status(http.StatusOK)
+		updatedETag := updated.Header("ETag").NotEmpty().NotEqual(visibleETag).Raw()
+
+		e.GET(path).
+			WithCookie(session.CookieName, user1Session).
+			WithHeader("If-None-Match", updatedETag).
+			Expect().
+			Status(http.StatusNotModified)
+	})
 
 	t.Run("not logged in", func(t *testing.T) {
 		t.Parallel()
@@ -124,6 +170,9 @@ func TestHandlers_GetChannels(t *testing.T) {
 
 		public := obj.Value("public").Array()
 		channelListElementEquals(t, []*model.Channel{channel, subchannel}, public)
+		for _, item := range public.Iter() {
+			item.Object().Value("threadCount").Number().IsEqual(1)
+		}
 	})
 
 	t.Run("success (include-dm=true, user1)", func(t *testing.T) {
@@ -145,6 +194,7 @@ func TestHandlers_GetChannels(t *testing.T) {
 		firstDM := dms.Value(0).Object()
 		firstDM.Value("id").String().IsEqual(dm.ID.String())
 		firstDM.Value("userId").String().IsEqual(user2.GetID().String())
+		firstDM.NotContainsKey("threadCount")
 	})
 
 	t.Run("success (include-dm=true, user2)", func(t *testing.T) {
@@ -200,6 +250,7 @@ func TestHandlers_GetChannels(t *testing.T) {
 		public := obj.Value("public").Array()
 		public.Length().IsEqual(1)
 		channelEquals(t, channel, public.Value(0).Object())
+		public.Value(0).Object().Value("threadCount").Number().IsEqual(1)
 	})
 
 	t.Run("success (path=*/*, user1)", func(t *testing.T) {
@@ -217,6 +268,64 @@ func TestHandlers_GetChannels(t *testing.T) {
 		public.Length().IsEqual(1)
 		channelEquals(t, subchannel, public.Value(0).Object())
 	})
+
+	for _, tt := range []struct {
+		name           string
+		archivedThread string
+		threadCount    int
+	}{
+		{
+			name:           "success (archived-thread=true)",
+			archivedThread: "true",
+			threadCount:    2,
+		},
+		{
+			name:           "success (archived-thread=false)",
+			archivedThread: "false",
+			threadCount:    1,
+		},
+		{
+			name:           "success (invalid archived-thread)",
+			archivedThread: "invalid",
+			threadCount:    1,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			e := env.R(t)
+			obj := e.GET(path).
+				WithCookie(session.CookieName, user1Session).
+				WithQuery("archived-thread", tt.archivedThread).
+				Expect().
+				Status(http.StatusOK).
+				JSON().
+				Object()
+
+			public := obj.Value("public").Array()
+			channelListElementEquals(t, []*model.Channel{channel, subchannel}, public)
+			for _, item := range public.Iter() {
+				ch := item.Object()
+				if ch.Value("id").String().Raw() == channel.ID.String() {
+					ch.Value("threadCount").Number().IsEqual(tt.threadCount)
+				} else {
+					ch.Value("threadCount").Number().IsEqual(1)
+				}
+			}
+
+			obj = e.GET(path).
+				WithCookie(session.CookieName, user1Session).
+				WithQuery("path", env.CM.GetChannelPathFromID(context.TODO(), channel.ID)).
+				WithQuery("archived-thread", tt.archivedThread).
+				Expect().
+				Status(http.StatusOK).
+				JSON().
+				Object()
+
+			public = obj.Value("public").Array()
+			public.Length().IsEqual(1)
+			public.Value(0).Object().Value("threadCount").Number().IsEqual(tt.threadCount)
+		})
+	}
 
 	t.Run("invalid path", func(t *testing.T) {
 		t.Parallel()
@@ -366,6 +475,7 @@ func TestHandlers_CreateChannels(t *testing.T) {
 		obj.Value("topic").String().IsEmpty()
 		obj.Value("name").String().IsEqual(cname1)
 		obj.Value("children").Array().Length().IsEqual(0)
+		obj.Value("threadCount").Number().IsEqual(0)
 
 		c1, err := uuid.FromString(obj.Value("id").String().Raw())
 		require.NoError(t, err)
@@ -386,6 +496,7 @@ func TestHandlers_CreateChannels(t *testing.T) {
 		obj.Value("topic").String().IsEmpty()
 		obj.Value("name").String().IsEqual(cname2)
 		obj.Value("children").Array().Length().IsEqual(0)
+		obj.Value("threadCount").Number().IsEqual(0)
 
 		ch, err := env.CM.GetChannel(context.TODO(), c1)
 		require.NoError(t, err)
@@ -636,14 +747,81 @@ func TestHandlers_GetChannel(t *testing.T) {
 
 		channelEquals(t, channel, obj)
 		obj.Value("parentMessageId").IsNull()
+		obj.Value("threadCount").Number().IsEqual(0)
+	})
+
+	t.Run("success (DM)", func(t *testing.T) {
+		t.Parallel()
+		otherUser := env.CreateUser(t, rand)
+		dm := env.CreateDMChannel(t, user.GetID(), otherUser.GetID())
+
+		e := env.R(t)
+		obj := e.GET(path, dm.ID.String()).
+			WithCookie(session.CookieName, commonSession).
+			WithQuery("archived-thread", true).
+			Expect().
+			Status(http.StatusOK).
+			JSON().
+			Object()
+
+		obj.NotContainsKey("threadCount")
+	})
+
+	t.Run("success (thread counts)", func(t *testing.T) {
+		t.Parallel()
+		parent := env.CreateChannel(t, rand)
+		env.CreateThread(t, user.GetID(), parent.ID)
+		thread := env.CreateThread(t, user.GetID(), parent.ID)
+		require.NoError(t, env.CM.UpdateThread(context.TODO(), thread.ChannelID, repository.UpdateThreadArgs{
+			UpdaterID:  user.GetID(),
+			Visibility: optional.From(false),
+		}))
+
+		for _, tt := range []struct {
+			name           string
+			archivedThread string
+			threadCount    int
+		}{
+			{
+				name:           "include archived threads",
+				archivedThread: "true",
+				threadCount:    2,
+			},
+			{
+				name:           "exclude archived threads",
+				archivedThread: "false",
+				threadCount:    1,
+			},
+			{
+				name:           "invalid archived-thread",
+				archivedThread: "invalid",
+				threadCount:    1,
+			},
+		} {
+			t.Run(tt.name, func(t *testing.T) {
+				t.Parallel()
+				e := env.R(t)
+				obj := e.GET(path, parent.ID.String()).
+					WithCookie(session.CookieName, commonSession).
+					WithQuery("archived-thread", tt.archivedThread).
+					Expect().
+					Status(http.StatusOK).
+					JSON().
+					Object()
+
+				obj.Value("threadCount").Number().IsEqual(tt.threadCount)
+			})
+		}
 	})
 
 	for _, tt := range []struct {
 		name         string
 		deleteParent bool
+		archived     bool
 	}{
 		{name: "success (thread)"},
 		{name: "success (thread with deleted parent message)", deleteParent: true},
+		{name: "success (archived thread)", archived: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -654,17 +832,28 @@ func TestHandlers_GetChannel(t *testing.T) {
 			if tt.deleteParent {
 				env.DeleteMessage(t, parentMessage.GetID())
 			}
+			threadChannel := *thread.Channel
+			if tt.archived {
+				require.NoError(t, env.CM.UpdateThread(context.TODO(), thread.ChannelID, repository.UpdateThreadArgs{
+					UpdaterID:  user.GetID(),
+					Visibility: optional.From(false),
+				}))
+				threadChannel.IsVisible = false
+			}
 
-			obj := env.R(t).GET(path, thread.ChannelID.String()).
+			e := env.R(t)
+			obj := e.GET(path, thread.ChannelID.String()).
 				WithCookie(session.CookieName, commonSession).
+				WithQuery("archived-thread", true).
 				Expect().
 				Status(http.StatusOK).
 				JSON().
 				Object()
 
-			channelEquals(t, thread.Channel, obj)
+			channelEquals(t, &threadChannel, obj)
 			obj.Value("parentMessageId").String().IsEqual(parentMessage.GetID().String())
-			env.R(t).GET(path, thread.ChannelID.String()).
+			obj.NotContainsKey("threadCount")
+			e.GET(path, thread.ChannelID.String()).
 				Expect().
 				Status(http.StatusUnauthorized)
 		})

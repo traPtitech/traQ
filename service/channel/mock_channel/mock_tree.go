@@ -5,6 +5,7 @@
 package mock_channel
 
 import (
+	json "encoding/json"
 	reflect "reflect"
 
 	uuid "github.com/gofrs/uuid"
@@ -33,6 +34,20 @@ func NewMockTree(ctrl *gomock.Controller) *MockTree {
 // EXPECT returns an object that allows the caller to indicate expected use.
 func (m *MockTree) EXPECT() *MockTreeMockRecorder {
 	return m.recorder
+}
+
+// CachedJSON mocks base method.
+func (m *MockTree) CachedJSON(includeArchived bool) json.RawMessage {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CachedJSON", includeArchived)
+	ret0, _ := ret[0].(json.RawMessage)
+	return ret0
+}
+
+// CachedJSON indicates an expected call of CachedJSON.
+func (mr *MockTreeMockRecorder) CachedJSON(includeArchived interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CachedJSON", reflect.TypeOf((*MockTree)(nil).CachedJSON), includeArchived)
 }
 
 // GetAscendantIDs mocks base method.

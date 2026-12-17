@@ -83,7 +83,30 @@ func makeTestChannelTree(t *testing.T) *treeImpl {
 
 func TestMakeChannelTree(t *testing.T) {
 	t.Parallel()
-	makeTestChannelTree(t)
+
+	t.Run("success", func(t *testing.T) {
+		t.Parallel()
+		makeTestChannelTree(t)
+	})
+
+	t.Run("success (thread counts)", func(t *testing.T) {
+		t.Parallel()
+		tree, err := makeChannelTree([]*model.Channel{
+			{
+				ID:                 cA,
+				Name:               "a",
+				Type:               model.ChannelTypePublic,
+				IsVisible:          true,
+				VisibleThreadCount: 2,
+				TotalThreadCount:   3,
+			},
+		})
+		if assert.NoError(t, err) {
+			assertCachedThreadCounts(t, tree, cA, 2, 3)
+			assert.Contains(t, string(tree.CachedJSON(false)), `"threadCount":2`)
+			assert.Contains(t, string(tree.CachedJSON(true)), `"threadCount":3`)
+		}
+	})
 }
 
 func TestTreeImpl_move(t *testing.T) {

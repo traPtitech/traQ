@@ -19,15 +19,20 @@ type Channel struct {
 	Children        []uuid.UUID            `json:"children"`
 	Archived        bool                   `json:"archived"`
 	Force           bool                   `json:"force"`
+	ThreadCount     *int64                 `json:"threadCount,omitempty"`
 }
 
-func formatChannel(channel *model.Channel, childrenID []uuid.UUID) *Channel {
+func formatChannel(channel *model.Channel) *Channel {
+	children := channel.ChildrenID
+	if children == nil {
+		children = []uuid.UUID{}
+	}
 	return &Channel{
 		ID:       channel.ID,
 		Name:     channel.Name,
 		ParentID: optional.New(channel.ParentID, channel.ParentID != uuid.Nil),
 		Topic:    channel.Topic,
-		Children: childrenID,
+		Children: children,
 		Archived: channel.IsArchived(),
 		Force:    channel.IsForced,
 	}

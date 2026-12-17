@@ -1,47 +1,50 @@
 package channel
 
 import (
+	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/gofrs/uuid"
-	jsonIter "github.com/json-iterator/go"
 
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/utils/optional"
 )
 
 type treeImpl struct {
-	nodes map[uuid.UUID]*channelNode
-	roots map[uuid.UUID]*channelNode
-	paths map[uuid.UUID]string
-	json  []byte
+	nodes              map[uuid.UUID]*channelNode
+	roots              map[uuid.UUID]*channelNode
+	paths              map[uuid.UUID]string
+	visibleThreadsJSON json.RawMessage
+	allThreadsJSON     json.RawMessage
 	sync.RWMutex
 }
 
 type channelNode struct {
-	id        uuid.UUID                  // 不変
-	creatorID uuid.UUID                  // 不変
-	createdAt time.Time                  // 不変
-	parent    *channelNode               // Treeでロック
-	children  map[uuid.UUID]*channelNode // Treeでロック
-	name      string                     // Treeでロック
-	topic     string                     // Nodeでロック
-	archived  bool                       // Nodeでロック
-	force     bool                       // Nodeでロック
-	updaterID uuid.UUID                  // Nodeでロック
-	updatedAt time.Time                  // Nodeでロック
-	thread    bool                       // Nodeでロック
+	id                 uuid.UUID                  // 不変
+	creatorID          uuid.UUID                  // 不変
+	createdAt          time.Time                  // 不変
+	parent             *channelNode               // Treeでロック
+	children           map[uuid.UUID]*channelNode // Treeでロック
+	name               string                     // Treeでロック
+	visibleThreadCount int64                      // Treeでロック
+	totalThreadCount   int64                      // Treeでロック
+	topic              string                     // Nodeでロック
+	archived           bool                       // Nodeでロック
+	force              bool                       // Nodeでロック
+	updaterID          uuid.UUID                  // Nodeでロック
+	updatedAt          time.Time                  // Nodeでロック
+	thread             bool                       // Nodeでロック
 	sync.RWMutex
 }
 
-// MarshalJSON implements json.Marshaler interface
-func (n *channelNode) MarshalJSON() ([]byte, error) {
+func (n *channelNode) jsonFields() map[string]any {
 	n.RLock()
 	defer n.RUnlock()
-	v := map[string]interface{}{
+	v := map[string]any{
 		"id":       n.id,
 		"name":     n.name,
 		"topic":    n.topic,
@@ -54,7 +57,7 @@ func (n *channelNode) MarshalJSON() ([]byte, error) {
 	} else {
 		v["parentId"] = n.parent.id
 	}
-	return jsonIter.ConfigFastest.Marshal(v)
+	return v
 }
 
 func (n *channelNode) getChildrenIDs() []uuid.UUID {
@@ -62,6 +65,7 @@ func (n *channelNode) getChildrenIDs() []uuid.UUID {
 	for id := range n.children {
 		res = append(res, id)
 	}
+	slices.SortFunc(res, compareChannelIDs)
 	return res
 }
 
@@ -103,17 +107,19 @@ func (n *channelNode) convertToModel() *model.Channel {
 		channelType = model.ChannelTypeThread
 	}
 	ch := &model.Channel{
-		ID:         n.id,
-		Name:       n.name,
-		Topic:      n.topic,
-		IsForced:   n.force,
-		Type:       channelType,
-		IsVisible:  !n.archived,
-		CreatorID:  n.creatorID,
-		UpdaterID:  n.updaterID,
-		CreatedAt:  n.createdAt,
-		UpdatedAt:  n.updatedAt,
-		ChildrenID: n.getChildrenIDs(),
+		ID:                 n.id,
+		Name:               n.name,
+		Topic:              n.topic,
+		IsForced:           n.force,
+		Type:               channelType,
+		IsVisible:          !n.archived,
+		CreatorID:          n.creatorID,
+		UpdaterID:          n.updaterID,
+		CreatedAt:          n.createdAt,
+		UpdatedAt:          n.updatedAt,
+		ChildrenID:         n.getChildrenIDs(),
+		VisibleThreadCount: n.visibleThreadCount,
+		TotalThreadCount:   n.totalThreadCount,
 	}
 	if n.parent != nil {
 		ch.ParentID = n.parent.id
@@ -135,17 +141,19 @@ func constructChannelNode(chMap map[uuid.UUID]*model.Channel, tree *treeImpl, id
 	}
 
 	n = &channelNode{
-		id:        ch.ID,
-		name:      ch.Name,
-		topic:     ch.Topic,
-		archived:  ch.IsArchived(),
-		force:     ch.IsForced,
-		children:  map[uuid.UUID]*channelNode{},
-		creatorID: ch.CreatorID,
-		updaterID: ch.UpdaterID,
-		createdAt: ch.CreatedAt,
-		updatedAt: ch.UpdatedAt,
-		thread:    ch.Type == model.ChannelTypeThread,
+		id:                 ch.ID,
+		name:               ch.Name,
+		topic:              ch.Topic,
+		archived:           ch.IsArchived(),
+		force:              ch.IsForced,
+		children:           map[uuid.UUID]*channelNode{},
+		creatorID:          ch.CreatorID,
+		updaterID:          ch.UpdaterID,
+		createdAt:          ch.CreatedAt,
+		updatedAt:          ch.UpdatedAt,
+		thread:             ch.Type == model.ChannelTypeThread,
+		visibleThreadCount: ch.VisibleThreadCount,
+		totalThreadCount:   ch.TotalThreadCount,
 	}
 	if ch.ParentID != uuid.Nil {
 		p, err := constructChannelNode(chMap, tree, ch.ParentID)
@@ -289,15 +297,36 @@ func (ct *treeImpl) recalculatePath(n *channelNode) {
 }
 
 func (ct *treeImpl) regenerateJSON() {
-	arr := make([]*channelNode, 0, len(ct.nodes))
-	for _, node := range ct.nodes {
-		arr = append(arr, node)
+	ids := make([]uuid.UUID, 0, len(ct.nodes))
+	for id := range ct.nodes {
+		ids = append(ids, id)
 	}
-	b, err := jsonIter.ConfigFastest.Marshal(arr)
+	slices.SortFunc(ids, compareChannelIDs)
+
+	entries := make([]map[string]any, 0, len(ids))
+	for _, id := range ids {
+		node := ct.nodes[id]
+		fields := node.jsonFields()
+		fields["threadCount"] = node.visibleThreadCount
+		entries = append(entries, fields)
+	}
+	ct.visibleThreadsJSON = marshalChannelEntries(entries)
+	for i, id := range ids {
+		entries[i]["threadCount"] = ct.nodes[id].totalThreadCount
+	}
+	ct.allThreadsJSON = marshalChannelEntries(entries)
+}
+
+func compareChannelIDs(a, b uuid.UUID) int {
+	return slices.Compare(a[:], b[:])
+}
+
+func marshalChannelEntries(entries []map[string]any) json.RawMessage {
+	data, err := json.Marshal(entries)
 	if err != nil {
 		panic(err)
 	}
-	ct.json = b
+	return data
 }
 
 func (ct *treeImpl) GetModel(id uuid.UUID) (*model.Channel, error) {
@@ -493,7 +522,14 @@ func (ct *treeImpl) isArchivedChannel(id uuid.UUID) bool {
 
 // MarshalJSON implements json.Marshaler interface
 func (ct *treeImpl) MarshalJSON() ([]byte, error) {
+	return ct.CachedJSON(false), nil
+}
+
+func (ct *treeImpl) CachedJSON(includeArchived bool) json.RawMessage {
 	ct.RLock()
 	defer ct.RUnlock()
-	return ct.json, nil
+	if includeArchived {
+		return ct.allThreadsJSON
+	}
+	return ct.visibleThreadsJSON
 }
