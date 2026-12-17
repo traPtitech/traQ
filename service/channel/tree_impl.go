@@ -43,17 +43,20 @@ func (n *channelNode) MarshalJSON() ([]byte, error) {
 	v := map[string]interface{}{
 		"id":       n.id,
 		"name":     n.name,
+		"parentId": n.getParentID(),
 		"topic":    n.topic,
 		"children": n.getChildrenIDs(),
 		"archived": n.archived,
 		"force":    n.force,
 	}
-	if n.parent == nil {
-		v["parentId"] = nil
-	} else {
-		v["parentId"] = n.parent.id
-	}
 	return jsonutil.Marshal(v)
+}
+
+func (n *channelNode) getParentID() uuid.UUID {
+	if n.parent == nil {
+		return pubChannelRootUUID
+	}
+	return n.parent.id
 }
 
 func (n *channelNode) getChildrenIDs() []uuid.UUID {
@@ -97,9 +100,10 @@ func (n *channelNode) getAscendantIDs() []uuid.UUID {
 func (n *channelNode) convertToModel() *model.Channel {
 	n.RLock()
 	defer n.RUnlock()
-	ch := &model.Channel{
+	return &model.Channel{
 		ID:         n.id,
 		Name:       n.name,
+		ParentID:   n.getParentID(),
 		Topic:      n.topic,
 		IsForced:   n.force,
 		IsPublic:   true,
@@ -110,12 +114,6 @@ func (n *channelNode) convertToModel() *model.Channel {
 		UpdatedAt:  n.updatedAt,
 		ChildrenID: n.getChildrenIDs(),
 	}
-	if n.parent != nil {
-		ch.ParentID = n.parent.id
-	} else {
-		ch.ParentID = pubChannelRootUUID
-	}
-	return ch
 }
 
 func constructChannelNode(chMap map[uuid.UUID]*model.Channel, tree *treeImpl, id uuid.UUID) (*channelNode, error) {

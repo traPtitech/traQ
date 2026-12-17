@@ -51,11 +51,7 @@ func messageEquals(t *testing.T, expect message.Message, actual *httpexpect.Obje
 func channelEquals(t *testing.T, expect *model.Channel, actual *httpexpect.Object) {
 	t.Helper()
 	actual.Value("id").String().IsEqual(expect.ID.String())
-	if expect.ParentID == uuid.Nil {
-		actual.Value("parentId").IsNull()
-	} else {
-		actual.Value("parentId").String().IsEqual(expect.ParentID.String())
-	}
+	actual.Value("parentId").String().IsEqual(expect.ParentID.String())
 	actual.Value("archived").Boolean().IsEqual(expect.IsArchived())
 	actual.Value("force").Boolean().IsEqual(expect.IsForced)
 	actual.Value("topic").String().IsEqual(expect.Topic)
@@ -313,7 +309,7 @@ func TestHandlers_CreateChannels(t *testing.T) {
 			Object()
 
 		obj.Value("id").String().NotEmpty()
-		obj.Value("parentId").IsNull()
+		obj.Value("parentId").String().IsEqual(uuid.Nil.String())
 		obj.Value("archived").Boolean().IsFalse()
 		obj.Value("force").Boolean().IsFalse()
 		obj.Value("topic").String().IsEmpty()
