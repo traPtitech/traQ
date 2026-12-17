@@ -14,6 +14,7 @@ import (
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/utils/message"
+	"github.com/traPtitech/traQ/utils/optional"
 )
 
 // CreateMessage implements MessageRepository interface.
@@ -424,22 +425,47 @@ func (repo *Repository) GetUserUnreadChannels(ctx context.Context, userID uuid.U
 	`, userID).Scan(&res).Error
 }
 
-// DeleteUnreadsByChannelID implements MessageRepository interface.
-func (repo *Repository) DeleteUnreadsByChannelID(ctx context.Context, channelID, userID uuid.UUID) error {
-	if channelID == uuid.Nil || userID == uuid.Nil {
+// ReadChannel implements MessageRepository interface.
+func (repo *Repository) ReadChannel(ctx context.Context, query repository.ReadChannelQuery) error {
+	if query.ChannelID == uuid.Nil || query.UserID == uuid.Nil || (query.Until.Valid && query.Until.V == uuid.Nil) {
 		return repository.ErrNilID
 	}
-	result := repo.db.WithContext(ctx).Where("user_id = ?", userID).Where("channel_id = ?", channelID).Delete(&model.Unread{})
+
+	db := repo.db.WithContext(ctx)
+	unreads := db.Where("user_id = ? AND channel_id = ?", query.UserID, query.ChannelID)
+	var until optional.Of[event.ReadBoundary]
+
+	if query.Until.Valid {
+		var boundary event.ReadBoundary
+		err := db.Unscoped().Model(&model.Message{}).
+			Select("id", "created_at").
+			Where("id = ? AND channel_id = ?", query.Until.V, query.ChannelID).
+			Take(&boundary).Error
+		if err != nil {
+			return convertError(err)
+		}
+
+		until = optional.From(boundary)
+		unreads = unreads.Where(
+			"message_created_at < ? OR (message_created_at = ? AND message_id <= ?)",
+			boundary.CreatedAt, boundary.CreatedAt, boundary.ID,
+		)
+	}
+
+	result := unreads.Delete(&model.Unread{})
 	if result.Error != nil {
 		return result.Error
 	}
+
 	if result.RowsAffected > 0 {
 		event.Publish(repo.hub, event.ChannelReadPayload{
-			ChannelID:       channelID,
-			UserID:          userID,
+			ChannelID:       query.ChannelID,
+			UserID:          query.UserID,
+			Until:           until,
 			ReadMessagesNum: int(result.RowsAffected),
 		})
 	}
+
 	return nil
 }
 
