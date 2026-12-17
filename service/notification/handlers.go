@@ -427,12 +427,13 @@ func channelUnstaredHandler(ns *Service, ev hub.Message) {
 
 func channelReadHandler(ns *Service, ev hub.Message) {
 	p := event.MustPayload[event.ChannelReadPayload](ev.Fields)
-	userMulticast(ns, p.UserID,
-		"MESSAGE_READ",
-		map[string]interface{}{
-			"id": p.ChannelID,
-		},
-	)
+	body := map[string]interface{}{"id": p.ChannelID}
+
+	if p.Until.Valid {
+		body["until"] = p.Until.V
+	}
+
+	userMulticast(ns, p.UserID, "MESSAGE_READ", body)
 }
 
 func channelViewersChangedHandler(ns *Service, ev hub.Message) {
