@@ -1,6 +1,9 @@
 package router
 
 import (
+	"net/url"
+	"strings"
+
 	"github.com/traPtitech/traQ/router/auth"
 	"github.com/traPtitech/traQ/router/oauth2"
 	v3 "github.com/traPtitech/traQ/router/v3"
@@ -70,6 +73,14 @@ func (c ExternalAuthConfig) ValidProviders() map[string]bool {
 		res[auth.SlackProviderName] = true
 	}
 	return res
+}
+
+func provideSessionSecure(c *Config) bool {
+	u, err := url.Parse(c.Origin)
+	if err != nil {
+		return false
+	}
+	return strings.EqualFold(u.Scheme, "https")
 }
 
 func provideOAuth2Config(c *Config) oauth2.Config {

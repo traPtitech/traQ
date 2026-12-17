@@ -92,7 +92,7 @@ func TestMain(m *testing.M) {
 
 		env.DB = engine
 		env.Hub = hub.New()
-		env.SessStore = session.NewMemorySessionStore()
+		env.SessStore = session.NewMemorySessionStore(false)
 
 		// テスト用リポジトリ作成
 		repo, _, err := gorm2.NewGormRepository(engine, env.Hub, zap.NewNop(), true)

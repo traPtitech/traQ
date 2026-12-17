@@ -54,7 +54,7 @@ func TestMain(m *testing.M) {
 		env := &Env{}
 		env.Repository = testutils.NewTestRepository()
 		env.Hub = hub.New()
-		env.SessStore = session.NewMemorySessionStore()
+		env.SessStore = session.NewMemorySessionStore(false)
 		env.RBAC = testutils.NewTestRBAC()
 		env.ChannelManager, _ = channel.InitChannelManager(env.Repository, zap.NewNop())
 		env.MessageManager, _ = message.NewMessageManager(env.Repository, env.ChannelManager, zap.NewNop())
