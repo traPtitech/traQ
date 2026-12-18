@@ -223,6 +223,12 @@ func (r *userRepository) UpdateUser(ctx context.Context, id uuid.UUID, args repo
 		count   int
 	)
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// ChangeChannelSubscription と同じく、外部キーの参照先を channels → users の順にロックする。
+		if args.HomeChannel.Valid && args.HomeChannel.V != uuid.Nil {
+			if err := forShare(tx).Select("id").Find(&model.Channel{ID: args.HomeChannel.V}).Error; err != nil {
+				return err
+			}
+		}
 		if err := forUpdate(tx).Preload("Profile").First(&u, model.User{ID: id}).Error; err != nil {
 			return convertError(err)
 		}
