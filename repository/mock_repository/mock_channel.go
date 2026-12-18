@@ -161,6 +161,21 @@ func (mr *MockChannelRepositoryMockRecorder) GetChannelSubscriptions(ctx, query 
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChannelSubscriptions", reflect.TypeOf((*MockChannelRepository)(nil).GetChannelSubscriptions), ctx, query)
 }
 
+// GetGrandchildThreads mocks base method.
+func (m *MockChannelRepository) GetGrandchildThreads(ctx context.Context, parentID, userID uuid.UUID, includeArchived bool) ([]repository.GrandchildThreadStats, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetGrandchildThreads", ctx, parentID, userID, includeArchived)
+	ret0, _ := ret[0].([]repository.GrandchildThreadStats)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetGrandchildThreads indicates an expected call of GetGrandchildThreads.
+func (mr *MockChannelRepositoryMockRecorder) GetGrandchildThreads(ctx, parentID, userID, includeArchived interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetGrandchildThreads", reflect.TypeOf((*MockChannelRepository)(nil).GetGrandchildThreads), ctx, parentID, userID, includeArchived)
+}
+
 // GetDirectMessageChannel mocks base method.
 func (m *MockChannelRepository) GetDirectMessageChannel(ctx context.Context, user1, user2 uuid.UUID) (*model.Channel, error) {
 	m.ctrl.T.Helper()

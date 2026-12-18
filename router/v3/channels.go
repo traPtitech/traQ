@@ -554,6 +554,31 @@ func (q *getThreadChannelQuery) convert(cid uuid.UUID) (repository.GetThreadChan
 	}, nil
 }
 
+// GetGrandchildThreads GET /channels/:channelID/grandchild-threads
+func (h *Handlers) GetGrandchildThreads(c *echo.Context) error {
+	parentID := uuid.Nil
+	if ch := getParamChannel(c); ch != nil {
+		if !ch.IsPublic() {
+			return herror.BadRequest("channel must be public")
+		}
+		parentID = ch.ID
+	}
+
+	var query struct {
+		Archived bool `query:"archived"`
+	}
+	if err := bindAndValidate(c, &query); err != nil {
+		return err
+	}
+
+	stats, err := h.Repo.GetGrandchildThreads(c.Request().Context(), parentID, getRequestUserID(c), query.Archived)
+	if err != nil {
+		return herror.InternalServerError(err)
+	}
+
+	return c.JSON(http.StatusOK, stats)
+}
+
 func (h *Handlers) GetThreadChannels(c *echo.Context) error {
 	ctx := c.Request().Context()
 	channelID := getParamAsUUID(c, consts.ParamChannelID)

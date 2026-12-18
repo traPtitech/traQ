@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/gofrs/uuid"
 	"github.com/labstack/echo/v5"
 
 	"github.com/traPtitech/traQ/model"
@@ -198,6 +199,20 @@ func CheckChannelAccessPerm(cm channel.Manager) echo.MiddlewareFunc {
 			}
 
 			return next(c)
+		}
+	}
+}
+
+// CheckChannelAccessOrRoot はチャンネルのアクセス権を確認し、ルート（uuid.Nil）も許可します。
+func CheckChannelAccessOrRoot(pr *ParamRetriever) echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		withChannelAccess := pr.ChannelID()(CheckChannelAccessPerm(pr.cm)(next))
+		return func(c *echo.Context) error {
+			if c.Param(consts.ParamChannelID) == uuid.Nil.String() {
+				c.Set(consts.KeyParamChannel, (*model.Channel)(nil))
+				return next(c)
+			}
+			return withChannelAccess(c)
 		}
 	}
 }
