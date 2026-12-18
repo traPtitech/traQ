@@ -150,13 +150,16 @@ func getEnvOrDefault(env string, def string) string {
 
 func runConcurrently(n int, run func(int)) {
 	start := make(chan struct{})
-	var wg sync.WaitGroup
+	var ready, wg sync.WaitGroup
+	ready.Add(n)
 	for i := range n {
 		wg.Go(func() {
+			ready.Done()
 			<-start
 			run(i)
 		})
 	}
+	ready.Wait()
 	close(start)
 	wg.Wait()
 }
