@@ -52,7 +52,7 @@ func (repo *Repository) UpdateUserGroup(ctx context.Context, id uuid.UUID, args 
 	var updated bool
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var g model.UserGroup
-		if err := tx.First(&g, &model.UserGroup{ID: id}).Error; err != nil {
+		if err := forUpdate(tx).First(&g, &model.UserGroup{ID: id}).Error; err != nil {
 			return convertError(err)
 		}
 
@@ -99,6 +99,9 @@ func (repo *Repository) DeleteUserGroup(ctx context.Context, id uuid.UUID) error
 		return repository.ErrNilID
 	}
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := forUpdate(tx).Select("id").First(&model.UserGroup{ID: id}).Error; err != nil {
+			return convertError(err)
+		}
 		if err := tx.Where(&model.UserGroupMember{GroupID: id}).Delete(&model.UserGroupMember{}).Error; err != nil {
 			return err
 		}
@@ -214,7 +217,7 @@ func (repo *Repository) AddUserToGroup(ctx context.Context, userID, groupID uuid
 	)
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var g model.UserGroup
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Preload("Members").First(&g, &model.UserGroup{ID: groupID}).Error; err != nil {
+		if err := forUpdate(tx).Preload("Members").First(&g, &model.UserGroup{ID: groupID}).Error; err != nil {
 			return convertError(err)
 		}
 
@@ -257,7 +260,7 @@ func (repo *Repository) AddUsersToGroup(ctx context.Context, users []model.UserG
 
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var g model.UserGroup
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Preload("Members").First(&g, &model.UserGroup{ID: groupID}).Error; err != nil {
+		if err := forUpdate(tx).Preload("Members").First(&g, &model.UserGroup{ID: groupID}).Error; err != nil {
 			return convertError(err)
 		}
 		if err := tx.Clauses(clause.OnConflict{
@@ -298,7 +301,7 @@ func (repo *Repository) RemoveUserFromGroup(ctx context.Context, userID, groupID
 	var changed bool
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var g model.UserGroup
-		if err := tx.Scopes(userGroupPreloads).First(&g, &model.UserGroup{ID: groupID}).Error; err != nil {
+		if err := forUpdate(tx).Scopes(userGroupPreloads).First(&g, &model.UserGroup{ID: groupID}).Error; err != nil {
 			return convertError(err)
 		}
 
@@ -333,10 +336,17 @@ func (repo *Repository) RemoveUsersFromGroup(ctx context.Context, groupID uuid.U
 	var removedUsers []model.UserGroupMember
 
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("group_id = ?", groupID).Find(&removedUsers).Delete(&model.UserGroupMember{}).Error; err != nil {
+		// メンバーの追加・削除と同じ順序でグループを先にロックする。
+		if err := forUpdate(tx).Select("id").First(&model.UserGroup{ID: groupID}).Error; err != nil {
+			if err == gorm.ErrRecordNotFound {
+				return nil
+			}
 			return err
 		}
-		return nil
+		if err := tx.Where("group_id = ?", groupID).Find(&removedUsers).Error; err != nil {
+			return err
+		}
+		return tx.Where("group_id = ?", groupID).Delete(&model.UserGroupMember{}).Error
 	})
 	if err != nil {
 		return err
@@ -360,7 +370,7 @@ func (repo *Repository) AddUserToGroupAdmin(ctx context.Context, userID, groupID
 	var added bool
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var g model.UserGroup
-		if err := tx.First(&g, &model.UserGroup{ID: groupID}).Error; err != nil {
+		if err := forUpdate(tx).First(&g, &model.UserGroup{ID: groupID}).Error; err != nil {
 			return convertError(err)
 		}
 
@@ -395,7 +405,7 @@ func (repo *Repository) RemoveUserFromGroupAdmin(ctx context.Context, userID, gr
 	var removed bool
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var g model.UserGroup
-		if err := tx.Scopes(userGroupPreloads).First(&g, &model.UserGroup{ID: groupID}).Error; err != nil {
+		if err := forUpdate(tx).Scopes(userGroupPreloads).First(&g, &model.UserGroup{ID: groupID}).Error; err != nil {
 			return convertError(err)
 		}
 

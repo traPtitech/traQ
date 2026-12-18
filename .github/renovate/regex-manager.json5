@@ -32,7 +32,7 @@
     {
       "description": "OCI image dependencies with digest (full)",
       "fileMatch": [
-        ".+\\.ya?ml$", "(^|/)Makefile$", "(^|/)mise\\.toml$"
+        ".+\\.ya?ml$", "(^|/)Makefile$", "(^|/)mise\\.toml$", ".+\\.sh$"
       ],
       "matchStrings": [
         // Example:

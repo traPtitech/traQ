@@ -223,7 +223,13 @@ func (r *userRepository) UpdateUser(ctx context.Context, id uuid.UUID, args repo
 		count   int
 	)
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Preload("Profile").First(&u, model.User{ID: id}).Error; err != nil {
+		// ChangeChannelSubscription と同じく、外部キーの参照先を channels → users の順にロックする。
+		if args.HomeChannel.Valid && args.HomeChannel.V != uuid.Nil {
+			if err := forShare(tx).Select("id").Find(&model.Channel{ID: args.HomeChannel.V}).Error; err != nil {
+				return err
+			}
+		}
+		if err := forUpdate(tx).Preload("Profile").First(&u, model.User{ID: id}).Error; err != nil {
 			return convertError(err)
 		}
 
@@ -336,7 +342,7 @@ func (r *userRepository) LinkExternalUserAccount(ctx context.Context, userID uui
 	}
 
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if exist, err := gormutil.RecordExists(tx, &model.User{ID: userID}); err != nil {
+		if exist, err := gormutil.RecordExists(forUpdate(tx), &model.User{ID: userID}); err != nil {
 			return err
 		} else if !exist {
 			return repository.ErrNotFound

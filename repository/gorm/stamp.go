@@ -163,7 +163,7 @@ func (r *stampRepository) CreateStamp(ctx context.Context, args repository.Creat
 		if stamp.FileID == uuid.Nil {
 			return repository.ArgError("fileID", "FileID's file is not found")
 		}
-		if exists, err := gormutil.RecordExists(tx, &model.FileMeta{ID: stamp.FileID}); err != nil {
+		if exists, err := gormutil.RecordExists(forUpdate(tx), &model.FileMeta{ID: stamp.FileID}); err != nil {
 			return err
 		} else if !exists {
 			return repository.ArgError("fileID", "fileID's file is not found")
@@ -197,7 +197,7 @@ func (r *stampRepository) UpdateStamp(ctx context.Context, id uuid.UUID, args re
 	var s model.Stamp
 	changes := map[string]interface{}{}
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.First(&s, &model.Stamp{ID: id}).Error; err != nil {
+		if err := forUpdate(tx).First(&s, &model.Stamp{ID: id}).Error; err != nil {
 			return convertError(err)
 		}
 
@@ -212,7 +212,7 @@ func (r *stampRepository) UpdateStamp(ctx context.Context, id uuid.UUID, args re
 			if args.FileID.V == uuid.Nil {
 				return repository.ArgError("args.FileID", "FileID's file is not found")
 			}
-			if exists, err := gormutil.RecordExists(tx, &model.FileMeta{ID: args.FileID.V}); err != nil {
+			if exists, err := gormutil.RecordExists(forUpdate(tx), &model.FileMeta{ID: args.FileID.V}); err != nil {
 				return err
 			} else if !exists {
 				return repository.ArgError("args.FileID", "FileID's file is not found")

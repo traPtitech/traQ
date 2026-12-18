@@ -69,7 +69,7 @@ func (repo *Repository) UpdateStampPalette(ctx context.Context, id uuid.UUID, ar
 	changes := map[string]interface{}{}
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var sp model.StampPalette
-		if err := tx.First(&sp, &model.StampPalette{ID: id}).Error; err != nil {
+		if err := forUpdate(tx).First(&sp, &model.StampPalette{ID: id}).Error; err != nil {
 			return convertError(err)
 		}
 
