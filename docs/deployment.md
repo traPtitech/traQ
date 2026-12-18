@@ -9,6 +9,9 @@ Docker is highly recommended for production usage.
 - Docker
 - docker-compose
 
+If you enable binary logging in MariaDB, set `binlog_format` to `MIXED` (the default) or `ROW`.
+traQ uses `READ COMMITTED` to update unread message records, and InnoDB rejects these writes when binary logging is enabled with `binlog_format=STATEMENT`.
+
 ## Backend Configuration
 
 traQ uses `/app/config.yml` (by default) for configuring the backend application.
