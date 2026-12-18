@@ -53,6 +53,7 @@ services:
     environment:
       MARIADB_ROOT_PASSWORD: password
       MARIADB_DATABASE: traq
+      MARIADB_AUTO_UPGRADE: "1"
     # conohaのDBのデフォルトCharsetはutf8
     command: mariadbd --character-set-server=utf8mb4 --collation-server=utf8mb4_general_ci
     expose:
