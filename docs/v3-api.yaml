@@ -5283,6 +5283,11 @@ components:
           format: uuid
           description: 親メッセージUUID(スレッドチャンネルの場合)
           nullable: true
+        creatorId:
+          type: string
+          format: uuid
+          description: 作成者UUID(スレッドチャンネルの場合)
+          nullable: true
         archived:
           type: boolean
           description: チャンネルがアーカイブされているかどうか
@@ -5306,6 +5311,7 @@ components:
         - id
         - parentId
         - parentMessageId
+        - creatorId
         - archived
         - force
         - topic

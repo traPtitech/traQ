@@ -217,6 +217,7 @@ func (h *Handlers) GetChannel(c *echo.Context) error {
 			return herror.InternalServerError(err)
 		}
 		res.ParentMessageID = optional.From(thread.MessageID)
+		res.CreatorID = optional.From(ch.CreatorID)
 	}
 	return c.JSON(http.StatusOK, res)
 }
