@@ -215,7 +215,9 @@ func TestHandlers_GetChannels(t *testing.T) {
 
 		public := obj.Value("public").Array()
 		public.Length().IsEqual(1)
-		channelEquals(t, subchannel, public.Value(0).Object())
+		channel := public.Value(0).Object()
+		channelEquals(t, subchannel, channel)
+		channel.NotContainsKey("parentMessageId").NotContainsKey("creatorId")
 	})
 
 	t.Run("invalid path", func(t *testing.T) {
@@ -386,6 +388,7 @@ func TestHandlers_CreateChannels(t *testing.T) {
 		obj.Value("topic").String().IsEmpty()
 		obj.Value("name").String().IsEqual(cname2)
 		obj.Value("children").Array().Length().IsEqual(0)
+		obj.NotContainsKey("parentMessageId").NotContainsKey("creatorId")
 
 		ch, err := env.CM.GetChannel(context.TODO(), c1)
 		require.NoError(t, err)
@@ -635,7 +638,32 @@ func TestHandlers_GetChannel(t *testing.T) {
 			Object()
 
 		channelEquals(t, channel, obj)
-		obj.Value("parentMessageId").IsNull()
+		obj.NotContainsKey("parentMessageId").NotContainsKey("creatorId")
+	})
+
+	t.Run("success (pretty)", func(t *testing.T) {
+		t.Parallel()
+		obj := env.R(t).GET(path, channel.ID.String()).
+			WithCookie(session.CookieName, commonSession).
+			WithQuery("pretty", true).
+			Expect().
+			Status(http.StatusOK).
+			JSON().
+			Object()
+		obj.NotContainsKey("parentMessageId").NotContainsKey("creatorId")
+	})
+
+	t.Run("success (dm)", func(t *testing.T) {
+		t.Parallel()
+		other := env.CreateUser(t, rand)
+		dm := env.CreateDMChannel(t, user.GetID(), other.GetID())
+		obj := env.R(t).GET(path, dm.ID.String()).
+			WithCookie(session.CookieName, commonSession).
+			Expect().
+			Status(http.StatusOK).
+			JSON().
+			Object()
+		obj.NotContainsKey("parentMessageId").NotContainsKey("creatorId")
 	})
 
 	for _, tt := range []struct {
@@ -649,7 +677,8 @@ func TestHandlers_GetChannel(t *testing.T) {
 			t.Parallel()
 			parent := env.CreateChannel(t, rand)
 			parentMessage := env.CreateMessage(t, user.GetID(), parent.ID, rand)
-			thread, err := env.CM.CreateThreadChannel(context.TODO(), random.AlphaNumeric(20), parentMessage.GetID(), user.GetID())
+			creator := env.CreateUser(t, rand)
+			thread, err := env.CM.CreateThreadChannel(context.TODO(), random.AlphaNumeric(20), parentMessage.GetID(), creator.GetID())
 			require.NoError(t, err)
 			if tt.deleteParent {
 				env.DeleteMessage(t, parentMessage.GetID())
@@ -664,6 +693,7 @@ func TestHandlers_GetChannel(t *testing.T) {
 
 			channelEquals(t, thread.Channel, obj)
 			obj.Value("parentMessageId").String().IsEqual(parentMessage.GetID().String())
+			obj.Value("creatorId").String().IsEqual(creator.GetID().String())
 			env.R(t).GET(path, thread.ChannelID.String()).
 				Expect().
 				Status(http.StatusUnauthorized)
