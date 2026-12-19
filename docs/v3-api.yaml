@@ -4852,35 +4852,60 @@ components:
       allOf:
         - $ref: "#/components/schemas/Message"
         - type: object
-      properties:
-        attachments:
-          type: array
-          description: 添付ファイルの配列
-          items:
-            $ref: "#/components/schemas/FileInfo"
-        quotes:
-          type: array
-          description: 引用メッセージの配列
-          items:
-            $ref: "#/components/schemas/QuotedMessage"
-      required:
-        - attachments
-        - quotes
+          properties:
+            attachments:
+              type: array
+              description: 添付ファイルの配列
+              items:
+                $ref: "#/components/schemas/FileInfo"
+            quotes:
+              type: array
+              description: 引用メッセージの配列
+              items:
+                $ref: "#/components/schemas/QuotedMessage"
+          required:
+            - attachments
+            - quotes
     QuotedMessage:
       title: QuotedMessage
       type: object
       description: メッセージ 引用
-      allOf:
-        - $ref: "#/components/schemas/Message"
-        - type: object
       properties:
+        id:
+          type: string
+          format: uuid
+          description: メッセージUUID
+        userId:
+          type: string
+          description: 投稿者UUID
+          format: uuid
+        channelId:
+          type: string
+          description: チャンネルUUID
+          format: uuid
+        content:
+          type: string
+          description: メッセージ本文
+        createdAt:
+          type: string
+          format: date-time
+          description: 投稿日時
+        updatedAt:
+          type: string
+          format: date-time
+          description: 編集日時
         attachments:
           type: array
           description: 添付ファイルの配列
           items:
             $ref: "#/components/schemas/FileInfo"
       required:
-        - attachments
+        - id
+        - userId
+        - channelId
+        - content
+        - createdAt
+        - updatedAt
     MessageStamp:
       title: MessageStamp
       type: object
