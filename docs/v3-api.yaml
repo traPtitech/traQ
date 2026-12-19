@@ -4655,7 +4655,11 @@ paths:
     patch:
       summary: ルームでの発言権限を変更
       description: >
-        ルーム内の参加者の発言権限を変更します。
+        ウェビナーで、ユーザーに発言権限を付与・剥奪します。
+        ウェビナーでは発言権限を持つユーザーが管理権限も持ち、最初はウェビナーを開始したユーザーだけが持ちます。
+        発言権限を持つユーザーだけが変更でき、最後の1人の権限は剥奪できません。
+        権限はユーザー単位で、発言権限を持つユーザーの一覧がルームに保存されていれば、ルームから抜けて入り直しても残ります。
+        一覧が保存される前に始まったウェビナーでは、一覧が保存されるまで、接続中の参加者の権限から発言者を判断します。
       operationId: changeParticipantRole
       tags:
         - qall
@@ -4678,9 +4682,15 @@ paths:
               schema:
                 $ref: "#/components/schemas/qallParticipantResponse"
         "400":
-          description: Bad Request
+          description: Bad Request (ウェビナーでない、最後の1人の権限を剥奪しようとした、存在しないユーザーに付与しようとした等)
         "401":
           description: Unauthorized
+        "403":
+          description: 発言権限を持っていない
+        "404":
+          description: ルームが存在しない
+        "413":
+          description: リクエストボディが大きすぎる
         "500":
           description: Internal Server Error
   /qall/webhook:
@@ -8096,6 +8106,9 @@ components:
               canPublish:
                 type: boolean
                 description: 発言権限
+            required:
+              - userId
+              - canPublish
       required:
         - users
     qallMetadataRequest:
@@ -8120,7 +8133,7 @@ components:
             properties:
               participantId:
                 type: string
-                description: 対象参加者ID
+                description: 対象のユーザーID
               status:
                 type: string
                 description: "success もしくは error"

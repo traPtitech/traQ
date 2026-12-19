@@ -2,6 +2,8 @@ package qall
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/gofrs/uuid"
@@ -15,6 +17,12 @@ type Metadata struct {
 
 	// webinarかどうか
 	IsWebinar bool `json:"isWebinar"`
+
+	Publishers []uuid.UUID `json:"publishers,omitempty"`
+}
+
+func (m Metadata) IsPublisher(userID uuid.UUID) bool {
+	return slices.Contains(m.Publishers, userID)
 }
 
 // Participant ルーム内の参加者一覧
@@ -35,6 +43,49 @@ type Participant struct {
 	Name string `json:"name"`
 }
 
+// UserIDFromIdentity はtraQが発行したidentity(ユーザーID_RandomUUID)からユーザーIDを取り出す
+func UserIDFromIdentity(identity string) (uuid.UUID, bool) {
+	prefix, _, ok := strings.Cut(identity, "_")
+	if !ok {
+		return uuid.Nil, false
+	}
+	id, err := uuid.FromString(prefix)
+	if err != nil {
+		return uuid.Nil, false
+	}
+	return id, true
+}
+
+// IsUser はこの参加者が指定したユーザーのセッションかどうかを返す
+func (p Participant) IsUser(userID uuid.UUID) bool {
+	id, ok := UserIDFromIdentity(p.Identity)
+	return ok && id == userID
+}
+
+func (r RoomWithParticipants) RoomMetadata() Metadata {
+	status := ""
+	if r.Metadata != nil {
+		status = *r.Metadata
+	}
+	return Metadata{
+		Status:     status,
+		IsWebinar:  r.IsWebinar,
+		Publishers: slices.Clone(r.Publishers),
+	}
+}
+
+func (r RoomWithParticipants) CanPublish(userID uuid.UUID) bool {
+	if !r.IsWebinar {
+		return true
+	}
+	if len(r.Publishers) > 0 {
+		return slices.Contains(r.Publishers, userID)
+	}
+	return slices.ContainsFunc(r.Participants, func(p Participant) bool {
+		return p.IsUser(userID) && p.CanPublish
+	})
+}
+
 // RoomWithParticipants defines model for RoomWithParticipants.
 type RoomWithParticipants struct {
 	// IsWebinar ウェビナールームかどうか
@@ -43,6 +94,8 @@ type RoomWithParticipants struct {
 	// Metadata ルームに関連付けられたカスタム属性
 	Metadata     *string       `json:"metadata,omitempty"`
 	Participants []Participant `json:"participants"`
+
+	Publishers []uuid.UUID `json:"-"`
 
 	// RoomID ルームのID
 	RoomID uuid.UUID `json:"roomId"`
@@ -70,6 +123,9 @@ type RoomStateManager interface {
 
 	// AddRoomState ルーム状態を追加
 	AddRoomState(room RoomWithParticipants)
+
+	// AddLoadedRoomState startedAt以降にLiveKitから読み込んだルームを、その間に届いたイベントを上書きせずに追加
+	AddLoadedRoomState(room RoomWithParticipants, startedAt time.Time)
 
 	// UpdateRoomMetadata ルームのメタデータを更新
 	UpdateRoomMetadata(roomID string, metadata Metadata)
