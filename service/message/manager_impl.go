@@ -18,6 +18,17 @@ import (
 	"github.com/traPtitech/traQ/utils/optional"
 )
 
+type DetailedMessage struct {
+	Message
+	Attachments []*FileMeta
+	Quotes      []*QuotedMessage
+}
+
+type QuotedMessage struct {
+	Message
+	Attachments []*FileMeta
+}
+
 const (
 	cacheSize = 512
 	cacheTTL  = time.Minute
