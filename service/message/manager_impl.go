@@ -19,14 +19,14 @@ import (
 )
 
 type DetailedMessage struct {
-	Message
-	Attachments []*FileMeta
+	Message     model.Message
+	Attachments []*model.FileMeta
 	Quotes      []*QuotedMessage
 }
 
 type QuotedMessage struct {
-	Message
-	Attachments []*FileMeta
+	Message     model.Message
+	Attachments []*model.FileMeta
 }
 
 const (
@@ -94,28 +94,28 @@ func (m *manager) resolveAttachments(ctx context.Context, fileIDs []uuid.UUID, u
 	return attachmentsResult
 }
 
-func (m *manager) buildQuotedMessage(ctx context.Context, mm *model.Message, includeAttachments bool, uid uuid.UUID) (*model.QuotedMessage, error) {
+func (m *manager) buildQuotedMessage(ctx context.Context, mm *model.Message, includeAttachments bool, uid uuid.UUID) (*QuotedMessage, error) {
 	attachmentsResult := []*model.FileMeta{}
 	if includeAttachments {
 		parseResult := messageParser.Parse(mm.Text)
 		attachmentsResult = m.resolveAttachments(ctx, parseResult.Attachments, uid)
 	}
-	return &model.QuotedMessage{
+	return &QuotedMessage{
 		Message:     *mm,
 		Attachments: attachmentsResult,
 	}, nil
 }
 
-func (m *manager) buildDetailedMessage(ctx context.Context, mm *model.Message, includeAttachments bool, includeQuotes bool, uid uuid.UUID) (*model.DetailedMessage, error) {
+func (m *manager) buildDetailedMessage(ctx context.Context, mm *model.Message, includeAttachments bool, includeQuotes bool, uid uuid.UUID) (*DetailedMessage, error) {
 	var attachmentsResult []*model.FileMeta
-	var citationResult []*model.QuotedMessage
+	var citationResult []*QuotedMessage
 	if includeAttachments || includeQuotes {
 		parseResult := messageParser.Parse(mm.Text)
 		if includeAttachments {
 			attachmentsResult = m.resolveAttachments(ctx, parseResult.Attachments, uid)
 		}
 		if includeQuotes {
-			citationResult = []*model.QuotedMessage{}
+			citationResult = []*QuotedMessage{}
 			citations := parseResult.Citation
 			for _, citation := range citations {
 				quote, err := m.R.GetMessageByID(ctx, citation)
@@ -137,7 +137,7 @@ func (m *manager) buildDetailedMessage(ctx context.Context, mm *model.Message, i
 			}
 		}
 	}
-	return &model.DetailedMessage{
+	return &DetailedMessage{
 		Message:     *mm,
 		Attachments: attachmentsResult,
 		Quotes:      citationResult,
@@ -168,14 +168,12 @@ func (m *manager) GetTimeline(ctx context.Context, query TimelineQuery, requeste
 		Asc:                      query.Asc,
 		ExcludeDMs:               query.ExcludeDMs,
 		DisablePreload:           query.DisablePreload,
-		IncludeAttachments:       query.IncludeAttachments,
-		IncludeQuotes:            query.IncludeQuotes,
 	}
 	messages, more, err := m.R.GetMessages(ctx, q)
 	if err != nil {
 		return nil, fmt.Errorf("failed to GetMessages: %w", err)
 	}
-	records := make([]*model.DetailedMessage, len(messages))
+	records := make([]*DetailedMessage, len(messages))
 	for i, mm := range messages {
 		mod, err := m.buildDetailedMessage(ctx, mm, query.IncludeAttachments, query.IncludeQuotes, requesterID)
 		if err != nil {

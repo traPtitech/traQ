@@ -12,7 +12,7 @@ import (
 
 type timeline struct {
 	query       TimelineQuery
-	records     []*model.DetailedMessage
+	records     []*DetailedMessage
 	more        bool
 	preloaded   bool
 	retrievedAt time.Time
@@ -68,47 +68,47 @@ func (t *timeline) RetrievedAt() time.Time {
 }
 
 type timelineMessage struct {
-	Model     *model.DetailedMessage
+	Model     *DetailedMessage
 	preloaded bool
 }
 
 func (m *timelineMessage) GetID() uuid.UUID {
-	return m.Model.ID
+	return m.Model.Message.ID
 }
 
 func (m *timelineMessage) GetUserID() uuid.UUID {
-	return m.Model.UserID
+	return m.Model.Message.UserID
 }
 
 func (m *timelineMessage) GetChannelID() uuid.UUID {
-	return m.Model.ChannelID
+	return m.Model.Message.ChannelID
 }
 
 func (m *timelineMessage) GetText() string {
-	return m.Model.Text
+	return m.Model.Message.Text
 }
 
 func (m *timelineMessage) GetCreatedAt() time.Time {
-	return m.Model.CreatedAt
+	return m.Model.Message.CreatedAt
 }
 
 func (m *timelineMessage) GetUpdatedAt() time.Time {
-	return m.Model.UpdatedAt
+	return m.Model.Message.UpdatedAt
 }
 
 func (m *timelineMessage) GetStamps() []model.MessageStamp {
-	return m.Model.Stamps
+	return m.Model.Message.Stamps
 }
 
 func (m *timelineMessage) GetPin() *model.Pin {
-	return m.Model.Pin
+	return m.Model.Message.Pin
 }
 
 func (m *timelineMessage) GetAttachments() []*model.FileMeta {
 	return m.Model.Attachments
 }
 
-func (m *timelineMessage) GetQuotes() []*model.QuotedMessage {
+func (m *timelineMessage) GetQuotes() []*QuotedMessage {
 	return m.Model.Quotes
 }
 
@@ -160,12 +160,12 @@ func (m *timelineMessage) MarshalJSON() ([]byte, error) {
 			}
 			quotes[i] = &objectWithPreload{
 				object: object{
-					ID:        m.Model.ID,
-					UserID:    m.Model.UserID,
-					ChannelID: m.Model.ChannelID,
-					Content:   m.Model.Text,
-					CreatedAt: m.Model.CreatedAt,
-					UpdatedAt: m.Model.UpdatedAt,
+					ID:        m.Model.Message.ID,
+					UserID:    m.Model.Message.UserID,
+					ChannelID: m.Model.Message.ChannelID,
+					Content:   m.Model.Message.Text,
+					CreatedAt: m.Model.Message.CreatedAt,
+					UpdatedAt: m.Model.Message.UpdatedAt,
 				},
 				Attachments: fairuinfo,
 			}
@@ -197,26 +197,26 @@ func (m *timelineMessage) MarshalJSON() ([]byte, error) {
 		}
 		v = &objectWithPreload{
 			object: object{
-				ID:        m.Model.ID,
-				UserID:    m.Model.UserID,
-				ChannelID: m.Model.ChannelID,
-				Content:   m.Model.Text,
-				CreatedAt: m.Model.CreatedAt,
-				UpdatedAt: m.Model.UpdatedAt,
+				ID:        m.Model.Message.ID,
+				UserID:    m.Model.Message.UserID,
+				ChannelID: m.Model.Message.ChannelID,
+				Content:   m.Model.Message.Text,
+				CreatedAt: m.Model.Message.CreatedAt,
+				UpdatedAt: m.Model.Message.UpdatedAt,
 			},
-			Pinned:      m.Model.Pin != nil,
-			Stamps:      m.Model.Stamps,
+			Pinned:      m.Model.Message.Pin != nil,
+			Stamps:      m.Model.Message.Stamps,
 			Attachments: fairuinfo,
 			Quotes:      quotes,
 		}
 	} else {
 		v = &object{
-			ID:        m.Model.ID,
-			UserID:    m.Model.UserID,
-			ChannelID: m.Model.ChannelID,
-			Content:   m.Model.Text,
-			CreatedAt: m.Model.CreatedAt,
-			UpdatedAt: m.Model.UpdatedAt,
+			ID:        m.Model.Message.ID,
+			UserID:    m.Model.Message.UserID,
+			ChannelID: m.Model.Message.ChannelID,
+			Content:   m.Model.Message.Text,
+			CreatedAt: m.Model.Message.CreatedAt,
+			UpdatedAt: m.Model.Message.UpdatedAt,
 		}
 	}
 	return jsonutil.Marshal(v)

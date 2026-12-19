@@ -1,5 +1,3 @@
-// atode fairu kuttsukeru
-
 package message
 
 import (
@@ -40,7 +38,7 @@ func TestManager_buildDetailedMessage(t *testing.T) {
 		}
 
 		result, _ := m.buildDetailedMessage(context.TODO(), mm, false, false, uuid.NewV3(uuid.Nil, "u1"))
-		assert.Equal(t, mm.ID, result.ID)
+		assert.Equal(t, mm.ID, result.Message.ID)
 		assert.Nil(t, result.Attachments)
 		assert.Nil(t, result.Quotes)
 	})
@@ -106,7 +104,7 @@ func TestManager_buildDetailedMessage(t *testing.T) {
 		result, _ := m.buildDetailedMessage(context.TODO(), mm, false, true, uuid.NewV3(uuid.Nil, "u1"))
 		assert.Nil(t, result.Attachments)
 		if assert.Len(t, result.Quotes, 1) {
-			assert.Equal(t, quoteID, result.Quotes[0].ID)
+			assert.Equal(t, quoteID, result.Quotes[0].Message.ID)
 			assert.Empty(t, result.Quotes[0].Attachments)
 		}
 	})
@@ -199,8 +197,6 @@ func TestManager_GetTimeline_IncludeFlags(t *testing.T) {
 
 		repo.MockMessageRepository.EXPECT().GetMessages(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, q repository.MessagesQuery) ([]*model.Message, bool, error) {
 			assert.Equal(t, cid, q.Channel)
-			assert.True(t, q.IncludeAttachments)
-			assert.False(t, q.IncludeQuotes)
 			return []*model.Message{msg1}, true, nil
 		}).Times(1)
 
@@ -216,7 +212,7 @@ func TestManager_GetTimeline_IncludeFlags(t *testing.T) {
 			assert.True(t, tl.HasMore())
 			records := tl.Records()
 			if assert.Len(t, records, 1) {
-				assert.Equal(t, msg1.ID, records[0].GetID())
+				assert.Equal(t, msg1.ID, records[0].Message.ID)
 			}
 		}
 	})
