@@ -73,16 +73,14 @@ func (m *manager) buildQuotedMessage(ctx context.Context, mm *model.Message, inc
 		for _, fid := range parseResult.Attachments {
 			auth, err := m.R.IsFileAccessible(ctx, fid, uid)
 			if err != nil {
-				return nil, err
+				continue
 			}
 			if auth {
 				attachment, err := m.R.GetFileMeta(ctx, fid)
 				if err != nil {
-					return nil, err
+					continue
 				}
 				attachmentsResult = append(attachmentsResult, attachment)
-			} else {
-				return nil, ErrNotFound
 			}
 		}
 	}
@@ -102,16 +100,14 @@ func (m *manager) buildDetailedMessage(ctx context.Context, mm *model.Message, i
 			for _, fid := range parseResult.Attachments {
 				auth, err := m.R.IsFileAccessible(ctx, fid, uid)
 				if err != nil {
-					return nil, err
+					continue
 				}
 				if auth {
 					attachment, err := m.R.GetFileMeta(ctx, fid)
 					if err != nil {
-						return nil, err
+						continue
 					}
 					attachmentsResult = append(attachmentsResult, attachment)
-				} else {
-					return nil, ErrNotFound
 				}
 			}
 		}
@@ -121,21 +117,19 @@ func (m *manager) buildDetailedMessage(ctx context.Context, mm *model.Message, i
 			for _, citation := range citations {
 				quote, err := m.R.GetMessageByID(ctx, citation)
 				if err != nil {
-					return nil, err
+					continue
 				}
 				cid := quote.ChannelID
 				auth, err := m.CM.IsChannelAccessibleToUser(ctx, uid, cid)
 				if err != nil {
-					return nil, err
+					continue
 				}
 				if auth {
 					qm, err := m.buildQuotedMessage(ctx, quote, includeAttachments, uid)
 					if err != nil {
-						return nil, err
+						continue
 					}
 					citationResult = append(citationResult, qm)
-				} else {
-					return nil, ErrNotFound
 				}
 			}
 		}
