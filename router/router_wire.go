@@ -26,6 +26,7 @@ func newRouter(hub *hub.Hub, db *gorm.DB, repo repository.Repository, ss *servic
 		message.NewReplacer,
 		message.NewNonceManager,
 		v1.NewEmojiCache,
+		provideSessionSecure,
 		provideOAuth2Config,
 		provideV3Config,
 		session.NewGormStore,
