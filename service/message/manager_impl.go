@@ -65,24 +65,29 @@ func (m *manager) get(ctx context.Context, id uuid.UUID) (*message, error) {
 	return m.cache.Get(ctx, id)
 }
 
+func (m *manager) resolveAttachments(ctx context.Context, fileIDs []uuid.UUID, uid uuid.UUID) []*model.FileMeta {
+	attachmentsResult := []*model.FileMeta{}
+	for _, fid := range fileIDs {
+		auth, err := m.R.IsFileAccessible(ctx, fid, uid)
+		if err != nil {
+			continue
+		}
+		if auth {
+			attachment, err := m.R.GetFileMeta(ctx, fid)
+			if err != nil {
+				continue
+			}
+			attachmentsResult = append(attachmentsResult, attachment)
+		}
+	}
+	return attachmentsResult
+}
+
 func (m *manager) buildQuotedMessage(ctx context.Context, mm *model.Message, includeAttachments bool, uid uuid.UUID) (*model.QuotedMessage, error) {
 	attachmentsResult := []*model.FileMeta{}
 	if includeAttachments {
 		parseResult := messageParser.Parse(mm.Text)
-		attachmentsResult = []*model.FileMeta{}
-		for _, fid := range parseResult.Attachments {
-			auth, err := m.R.IsFileAccessible(ctx, fid, uid)
-			if err != nil {
-				continue
-			}
-			if auth {
-				attachment, err := m.R.GetFileMeta(ctx, fid)
-				if err != nil {
-					continue
-				}
-				attachmentsResult = append(attachmentsResult, attachment)
-			}
-		}
+		attachmentsResult = m.resolveAttachments(ctx, parseResult.Attachments, uid)
 	}
 	return &model.QuotedMessage{
 		Message:     *mm,
@@ -96,20 +101,7 @@ func (m *manager) buildDetailedMessage(ctx context.Context, mm *model.Message, i
 	if includeAttachments || includeQuotes {
 		parseResult := messageParser.Parse(mm.Text)
 		if includeAttachments {
-			attachmentsResult = []*model.FileMeta{}
-			for _, fid := range parseResult.Attachments {
-				auth, err := m.R.IsFileAccessible(ctx, fid, uid)
-				if err != nil {
-					continue
-				}
-				if auth {
-					attachment, err := m.R.GetFileMeta(ctx, fid)
-					if err != nil {
-						continue
-					}
-					attachmentsResult = append(attachmentsResult, attachment)
-				}
-			}
+			attachmentsResult = m.resolveAttachments(ctx, parseResult.Attachments, uid)
 		}
 		if includeQuotes {
 			citationResult = []*model.QuotedMessage{}
