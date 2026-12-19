@@ -215,8 +215,9 @@ func TestHandlers_GetChannels(t *testing.T) {
 
 		public := obj.Value("public").Array()
 		public.Length().IsEqual(1)
-		channelEquals(t, subchannel, public.Value(0).Object())
-		public.Value(0).Object().Value("creatorId").IsNull()
+		channel := public.Value(0).Object()
+		channelEquals(t, subchannel, channel)
+		channel.NotContainsKey("parentMessageId").NotContainsKey("creatorId")
 	})
 
 	t.Run("invalid path", func(t *testing.T) {
@@ -387,7 +388,7 @@ func TestHandlers_CreateChannels(t *testing.T) {
 		obj.Value("topic").String().IsEmpty()
 		obj.Value("name").String().IsEqual(cname2)
 		obj.Value("children").Array().Length().IsEqual(0)
-		obj.Value("creatorId").IsNull()
+		obj.NotContainsKey("parentMessageId").NotContainsKey("creatorId")
 
 		ch, err := env.CM.GetChannel(context.TODO(), c1)
 		require.NoError(t, err)
@@ -637,8 +638,19 @@ func TestHandlers_GetChannel(t *testing.T) {
 			Object()
 
 		channelEquals(t, channel, obj)
-		obj.Value("parentMessageId").IsNull()
-		obj.Value("creatorId").IsNull()
+		obj.NotContainsKey("parentMessageId").NotContainsKey("creatorId")
+	})
+
+	t.Run("success (pretty)", func(t *testing.T) {
+		t.Parallel()
+		obj := env.R(t).GET(path, channel.ID.String()).
+			WithCookie(session.CookieName, commonSession).
+			WithQuery("pretty", true).
+			Expect().
+			Status(http.StatusOK).
+			JSON().
+			Object()
+		obj.NotContainsKey("parentMessageId").NotContainsKey("creatorId")
 	})
 
 	t.Run("success (dm)", func(t *testing.T) {
@@ -651,7 +663,7 @@ func TestHandlers_GetChannel(t *testing.T) {
 			Status(http.StatusOK).
 			JSON().
 			Object()
-		obj.Value("creatorId").IsNull()
+		obj.NotContainsKey("parentMessageId").NotContainsKey("creatorId")
 	})
 
 	for _, tt := range []struct {

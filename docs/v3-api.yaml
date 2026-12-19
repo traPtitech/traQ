@@ -5310,8 +5310,6 @@ components:
       required:
         - id
         - parentId
-        - parentMessageId
-        - creatorId
         - archived
         - force
         - topic
