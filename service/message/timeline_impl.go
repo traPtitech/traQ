@@ -12,19 +12,47 @@ import (
 
 type timeline struct {
 	query       TimelineQuery
-	records     []*model.Message
+	records     []*DetailedMessage
 	more        bool
 	preloaded   bool
 	retrievedAt time.Time
 	man         Manager
 }
 
+// FileInfoOldThumbnail deprecated
+type FileInfoOldThumbnail struct {
+	Mime   string `json:"mime"`
+	Width  int    `json:"width,omitempty"`
+	Height int    `json:"height,omitempty"`
+}
+
+type FileInfoThumbnail struct {
+	Type   string `json:"type"`
+	Mime   string `json:"mime"`
+	Width  int    `json:"width,omitempty"`
+	Height int    `json:"height,omitempty"`
+}
+
+type FileInfo struct {
+	ID              uuid.UUID              `json:"id"`
+	Name            string                 `json:"name"`
+	Mime            string                 `json:"mime"`
+	Size            int64                  `json:"size"`
+	MD5             string                 `json:"md5"`
+	IsAnimatedImage bool                   `json:"isAnimatedImage"`
+	CreatedAt       time.Time              `json:"createdAt"`
+	Thumbnail       *FileInfoOldThumbnail  `json:"thumbnail"` // deprecated
+	ChannelID       optional.Of[uuid.UUID] `json:"channelId"`
+	UploaderID      optional.Of[uuid.UUID] `json:"uploaderId"`
+	Thumbnails      []FileInfoThumbnail    `json:"thumbnails"`
+}
+
 func (t *timeline) Query() TimelineQuery {
 	return t.query
 }
 
-func (t *timeline) Records() []Message {
-	arr := make([]Message, len(t.records))
+func (t *timeline) Records() []DetailedMessage {
+	arr := make([]DetailedMessage, len(t.records))
 	for i, record := range t.records {
 		arr[i] = &timelineMessage{Model: record, preloaded: t.preloaded}
 	}
@@ -40,40 +68,48 @@ func (t *timeline) RetrievedAt() time.Time {
 }
 
 type timelineMessage struct {
-	Model     *model.Message
+	Model     *DetailedMessage
 	preloaded bool
 }
 
 func (m *timelineMessage) GetID() uuid.UUID {
-	return m.Model.ID
+	return m.Model.Message.ID
 }
 
 func (m *timelineMessage) GetUserID() uuid.UUID {
-	return m.Model.UserID
+	return m.Model.Message.UserID
 }
 
 func (m *timelineMessage) GetChannelID() uuid.UUID {
-	return m.Model.ChannelID
+	return m.Model.Message.ChannelID
 }
 
 func (m *timelineMessage) GetText() string {
-	return m.Model.Text
+	return m.Model.Message.Text
 }
 
 func (m *timelineMessage) GetCreatedAt() time.Time {
-	return m.Model.CreatedAt
+	return m.Model.Message.CreatedAt
 }
 
 func (m *timelineMessage) GetUpdatedAt() time.Time {
-	return m.Model.UpdatedAt
+	return m.Model.Message.UpdatedAt
 }
 
 func (m *timelineMessage) GetStamps() []model.MessageStamp {
-	return m.Model.Stamps
+	return m.Model.Message.Stamps
 }
 
 func (m *timelineMessage) GetPin() *model.Pin {
-	return m.Model.Pin
+	return m.Model.Message.Pin
+}
+
+func (m *timelineMessage) GetAttachments() []*model.FileMeta {
+	return m.Model.Attachments
+}
+
+func (m *timelineMessage) GetQuotes() []*QuotedMessage {
+	return m.Model.Quotes
 }
 
 func (m *timelineMessage) MarshalJSON() ([]byte, error) {
@@ -87,32 +123,100 @@ func (m *timelineMessage) MarshalJSON() ([]byte, error) {
 	}
 	type objectWithPreload struct {
 		object
-		Pinned   bool                   `json:"pinned"`
-		Stamps   []model.MessageStamp   `json:"stamps"`
-		ThreadID optional.Of[uuid.UUID] `json:"threadId"` // TODO
+		Pinned      bool                   `json:"pinned"`
+		Stamps      []model.MessageStamp   `json:"stamps"`
+		ThreadID    optional.Of[uuid.UUID] `json:"threadId"` // TODO
+		Attachments []*FileInfo            `json:"attachments"`
+		Quotes      []*objectWithPreload   `json:"quotes"`
 	}
 	var v interface{}
 	if m.preloaded {
+		quotes := make([]*objectWithPreload, len(m.Model.Quotes))
+		for i, q := range m.Model.Quotes {
+			tmp := q.Attachments
+			fairuinfo := make([]*FileInfo, len(tmp))
+			for i, tempu := range tmp {
+				samuneiru := make([]FileInfoThumbnail, len(tempu.Thumbnails))
+				for j, tn := range tempu.Thumbnails {
+					samuneiru[j] = FileInfoThumbnail{
+						Type:   tn.Type.String(),
+						Mime:   tn.Mime,
+						Width:  tn.Width,
+						Height: tn.Height,
+					}
+				}
+				fairuinfo[i] = &FileInfo{
+					ID:              tempu.ID,
+					Name:            tempu.Name,
+					Mime:            tempu.Mime,
+					Size:            tempu.Size,
+					MD5:             tempu.Hash,
+					IsAnimatedImage: tempu.IsAnimatedImage,
+					CreatedAt:       tempu.CreatedAt,
+					ChannelID:       tempu.ChannelID,
+					UploaderID:      tempu.CreatorID,
+					Thumbnails:      samuneiru,
+				}
+			}
+			quotes[i] = &objectWithPreload{
+				object: object{
+					ID:        m.Model.Message.ID,
+					UserID:    m.Model.Message.UserID,
+					ChannelID: m.Model.Message.ChannelID,
+					Content:   m.Model.Message.Text,
+					CreatedAt: m.Model.Message.CreatedAt,
+					UpdatedAt: m.Model.Message.UpdatedAt,
+				},
+				Attachments: fairuinfo,
+			}
+		}
+		tmp := m.Model.Attachments
+		fairuinfo := make([]*FileInfo, len(tmp))
+		for i, tempu := range tmp {
+			samuneiru := make([]FileInfoThumbnail, len(tempu.Thumbnails))
+			for j, tn := range tempu.Thumbnails {
+				samuneiru[j] = FileInfoThumbnail{
+					Type:   tn.Type.String(),
+					Mime:   tn.Mime,
+					Width:  tn.Width,
+					Height: tn.Height,
+				}
+			}
+			fairuinfo[i] = &FileInfo{
+				ID:              tempu.ID,
+				Name:            tempu.Name,
+				Mime:            tempu.Mime,
+				Size:            tempu.Size,
+				MD5:             tempu.Hash,
+				IsAnimatedImage: tempu.IsAnimatedImage,
+				CreatedAt:       tempu.CreatedAt,
+				ChannelID:       tempu.ChannelID,
+				UploaderID:      tempu.CreatorID,
+				Thumbnails:      samuneiru,
+			}
+		}
 		v = &objectWithPreload{
 			object: object{
-				ID:        m.Model.ID,
-				UserID:    m.Model.UserID,
-				ChannelID: m.Model.ChannelID,
-				Content:   m.Model.Text,
-				CreatedAt: m.Model.CreatedAt,
-				UpdatedAt: m.Model.UpdatedAt,
+				ID:        m.Model.Message.ID,
+				UserID:    m.Model.Message.UserID,
+				ChannelID: m.Model.Message.ChannelID,
+				Content:   m.Model.Message.Text,
+				CreatedAt: m.Model.Message.CreatedAt,
+				UpdatedAt: m.Model.Message.UpdatedAt,
 			},
-			Pinned: m.Model.Pin != nil,
-			Stamps: m.Model.Stamps,
+			Pinned:      m.Model.Message.Pin != nil,
+			Stamps:      m.Model.Message.Stamps,
+			Attachments: fairuinfo,
+			Quotes:      quotes,
 		}
 	} else {
 		v = &object{
-			ID:        m.Model.ID,
-			UserID:    m.Model.UserID,
-			ChannelID: m.Model.ChannelID,
-			Content:   m.Model.Text,
-			CreatedAt: m.Model.CreatedAt,
-			UpdatedAt: m.Model.UpdatedAt,
+			ID:        m.Model.Message.ID,
+			UserID:    m.Model.Message.UserID,
+			ChannelID: m.Model.Message.ChannelID,
+			Content:   m.Model.Message.Text,
+			CreatedAt: m.Model.Message.CreatedAt,
+			UpdatedAt: m.Model.Message.UpdatedAt,
 		}
 	}
 	return jsonutil.Marshal(v)

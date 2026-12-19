@@ -14,8 +14,20 @@ import (
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/service/channel"
 	"github.com/traPtitech/traQ/utils"
+	messageParser "github.com/traPtitech/traQ/utils/message"
 	"github.com/traPtitech/traQ/utils/optional"
 )
+
+type DetailedMessage struct {
+	Message     model.Message
+	Attachments []*model.FileMeta
+	Quotes      []*QuotedMessage
+}
+
+type QuotedMessage struct {
+	Message     model.Message
+	Attachments []*model.FileMeta
+}
 
 const (
 	cacheSize = 512
@@ -64,18 +76,86 @@ func (m *manager) get(ctx context.Context, id uuid.UUID) (*message, error) {
 	return m.cache.Get(ctx, id)
 }
 
+func (m *manager) resolveAttachments(ctx context.Context, fileIDs []uuid.UUID, uid uuid.UUID) []*model.FileMeta {
+	attachmentsResult := []*model.FileMeta{}
+	for _, fid := range fileIDs {
+		auth, err := m.R.IsFileAccessible(ctx, fid, uid)
+		if err != nil {
+			continue
+		}
+		if auth {
+			attachment, err := m.R.GetFileMeta(ctx, fid)
+			if err != nil {
+				continue
+			}
+			attachmentsResult = append(attachmentsResult, attachment)
+		}
+	}
+	return attachmentsResult
+}
+
+func (m *manager) buildQuotedMessage(ctx context.Context, mm *model.Message, includeAttachments bool, uid uuid.UUID) (*QuotedMessage, error) {
+	attachmentsResult := []*model.FileMeta{}
+	if includeAttachments {
+		parseResult := messageParser.Parse(mm.Text)
+		attachmentsResult = m.resolveAttachments(ctx, parseResult.Attachments, uid)
+	}
+	return &QuotedMessage{
+		Message:     *mm,
+		Attachments: attachmentsResult,
+	}, nil
+}
+
+func (m *manager) buildDetailedMessage(ctx context.Context, mm *model.Message, includeAttachments bool, includeQuotes bool, uid uuid.UUID) (*DetailedMessage, error) {
+	var attachmentsResult []*model.FileMeta
+	var citationResult []*QuotedMessage
+	if includeAttachments || includeQuotes {
+		parseResult := messageParser.Parse(mm.Text)
+		if includeAttachments {
+			attachmentsResult = m.resolveAttachments(ctx, parseResult.Attachments, uid)
+		}
+		if includeQuotes {
+			citationResult = []*QuotedMessage{}
+			citations := parseResult.Citation
+			for _, citation := range citations {
+				quote, err := m.R.GetMessageByID(ctx, citation)
+				if err != nil {
+					continue
+				}
+				cid := quote.ChannelID
+				auth, err := m.CM.IsChannelAccessibleToUser(ctx, uid, cid)
+				if err != nil {
+					continue
+				}
+				if auth {
+					qm, err := m.buildQuotedMessage(ctx, quote, includeAttachments, uid)
+					if err != nil {
+						continue
+					}
+					citationResult = append(citationResult, qm)
+				}
+			}
+		}
+	}
+	return &DetailedMessage{
+		Message:     *mm,
+		Attachments: attachmentsResult,
+		Quotes:      citationResult,
+	}, nil
+}
+
 func (m *manager) GetIn(ctx context.Context, ids []uuid.UUID) ([]Message, error) {
 	messages, _, err := m.R.GetMessages(ctx, repository.MessagesQuery{IDIn: optional.From(ids)})
 	if err != nil {
 		return nil, err
 	}
-	ret := utils.Map(messages, func(m *model.Message) Message {
-		return &message{Model: m}
+	ret := utils.Map(messages, func(mm *model.Message) Message {
+		return &message{Model: mm}
 	})
 	return ret, nil
 }
 
-func (m *manager) GetTimeline(ctx context.Context, query TimelineQuery) (Timeline, error) {
+func (m *manager) GetTimeline(ctx context.Context, query TimelineQuery, requesterID uuid.UUID) (Timeline, error) {
 	q := repository.MessagesQuery{
 		User:                     query.User,
 		Channel:                  query.Channel,
@@ -93,10 +173,17 @@ func (m *manager) GetTimeline(ctx context.Context, query TimelineQuery) (Timelin
 	if err != nil {
 		return nil, fmt.Errorf("failed to GetMessages: %w", err)
 	}
-
+	records := make([]*DetailedMessage, len(messages))
+	for i, mm := range messages {
+		mod, err := m.buildDetailedMessage(ctx, mm, query.IncludeAttachments, query.IncludeQuotes, requesterID)
+		if err != nil {
+			return nil, err
+		}
+		records[i] = mod
+	}
 	return &timeline{
 		query:       query,
-		records:     messages,
+		records:     records,
 		more:        more,
 		preloaded:   !q.DisablePreload,
 		retrievedAt: time.Now(),
