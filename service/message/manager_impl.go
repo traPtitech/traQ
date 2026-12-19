@@ -12,7 +12,7 @@ import (
 
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
-	channel "github.com/traPtitech/traQ/service/channel"
+	"github.com/traPtitech/traQ/service/channel"
 	"github.com/traPtitech/traQ/utils"
 	messageParser "github.com/traPtitech/traQ/utils/message"
 	"github.com/traPtitech/traQ/utils/optional"
