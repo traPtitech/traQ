@@ -174,6 +174,35 @@ func (m *manager) GetTimeline(ctx context.Context, query TimelineQuery, requeste
 		return nil, fmt.Errorf("failed to GetMessages: %w", err)
 	}
 	records := make([]*DetailedMessage, len(messages))
+	attachments := []uuid.UUID{}
+	citations := []uuid.UUID{}
+	for _, mm := range messages {
+		result := messageParser.Parse(mm.Text)
+		if query.IncludeAttachments {
+			attachments = append(attachments, result.Attachments...)
+		}
+		if query.IncludeQuotes {
+			citations = append(citations, result.Citation...)
+		}
+	}
+	var fileMetas []*model.FileMeta
+	var quotes []*model.Message
+	if query.IncludeAttachments {
+		fileMetas, _, err = m.R.GetFileMetas(ctx, repository.FilesQuery{
+			IDIn: optional.From(attachments),
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	if query.IncludeQuotes {
+		quotes, _, err = m.R.GetMessages(ctx, repository.MessagesQuery{
+			IDIn: optional.From(citations),
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
 	for i, mm := range messages {
 		mod, err := m.buildDetailedMessage(ctx, mm, query.IncludeAttachments, query.IncludeQuotes, requesterID)
 		if err != nil {
