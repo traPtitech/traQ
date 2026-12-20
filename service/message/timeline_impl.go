@@ -112,6 +112,34 @@ func (m *timelineMessage) GetQuotes() []*QuotedMessage {
 	return m.Model.Quotes
 }
 
+func (m *timelineMessage) ConvModelFileMetaToFileInfo(src []*model.FileMeta) []*FileInfo {
+	dst := make([]*FileInfo, len(src))
+	for i, attachment := range src {
+		thumbnails := make([]FileInfoThumbnail, len(attachment.Thumbnails))
+		for j, tn := range attachment.Thumbnails {
+			thumbnails[j] = FileInfoThumbnail{
+				Type:   tn.Type.String(),
+				Mime:   tn.Mime,
+				Width:  tn.Width,
+				Height: tn.Height,
+			}
+		}
+		dst[i] = &FileInfo{
+			ID:              attachment.ID,
+			Name:            attachment.Name,
+			Mime:            attachment.Mime,
+			Size:            attachment.Size,
+			MD5:             attachment.Hash,
+			IsAnimatedImage: attachment.IsAnimatedImage,
+			CreatedAt:       attachment.CreatedAt,
+			ChannelID:       attachment.ChannelID,
+			UploaderID:      attachment.CreatorID,
+			Thumbnails:      thumbnails,
+		}
+	}
+	return dst
+}
+
 func (m *timelineMessage) MarshalJSON() ([]byte, error) {
 	type object struct {
 		ID        uuid.UUID `json:"id"`
@@ -138,30 +166,7 @@ func (m *timelineMessage) MarshalJSON() ([]byte, error) {
 		quotes := make([]*quoteObjectWithPreload, len(m.Model.Quotes))
 		for i, q := range m.Model.Quotes {
 			tmp := q.Attachments
-			fairuinfo := make([]*FileInfo, len(tmp))
-			for i, tempu := range tmp {
-				samuneiru := make([]FileInfoThumbnail, len(tempu.Thumbnails))
-				for j, tn := range tempu.Thumbnails {
-					samuneiru[j] = FileInfoThumbnail{
-						Type:   tn.Type.String(),
-						Mime:   tn.Mime,
-						Width:  tn.Width,
-						Height: tn.Height,
-					}
-				}
-				fairuinfo[i] = &FileInfo{
-					ID:              tempu.ID,
-					Name:            tempu.Name,
-					Mime:            tempu.Mime,
-					Size:            tempu.Size,
-					MD5:             tempu.Hash,
-					IsAnimatedImage: tempu.IsAnimatedImage,
-					CreatedAt:       tempu.CreatedAt,
-					ChannelID:       tempu.ChannelID,
-					UploaderID:      tempu.CreatorID,
-					Thumbnails:      samuneiru,
-				}
-			}
+			fairuinfo := m.ConvModelFileMetaToFileInfo(tmp)
 			quotes[i] = &quoteObjectWithPreload{
 				object: object{
 					ID:        q.Message.ID,
@@ -175,30 +180,7 @@ func (m *timelineMessage) MarshalJSON() ([]byte, error) {
 			}
 		}
 		tmp := m.Model.Attachments
-		fairuinfo := make([]*FileInfo, len(tmp))
-		for i, tempu := range tmp {
-			samuneiru := make([]FileInfoThumbnail, len(tempu.Thumbnails))
-			for j, tn := range tempu.Thumbnails {
-				samuneiru[j] = FileInfoThumbnail{
-					Type:   tn.Type.String(),
-					Mime:   tn.Mime,
-					Width:  tn.Width,
-					Height: tn.Height,
-				}
-			}
-			fairuinfo[i] = &FileInfo{
-				ID:              tempu.ID,
-				Name:            tempu.Name,
-				Mime:            tempu.Mime,
-				Size:            tempu.Size,
-				MD5:             tempu.Hash,
-				IsAnimatedImage: tempu.IsAnimatedImage,
-				CreatedAt:       tempu.CreatedAt,
-				ChannelID:       tempu.ChannelID,
-				UploaderID:      tempu.CreatorID,
-				Thumbnails:      samuneiru,
-			}
-		}
+		fairuinfo := m.ConvModelFileMetaToFileInfo(tmp)
 		v = &objectWithPreload{
 			object: object{
 				ID:        m.Model.Message.ID,

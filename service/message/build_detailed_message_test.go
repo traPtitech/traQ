@@ -37,7 +37,8 @@ func TestManager_buildDetailedMessage(t *testing.T) {
 			Text: fileEmbed(fileID),
 		}
 
-		result, _ := m.buildDetailedMessage(context.TODO(), mm, false, false, uuid.NewV3(uuid.Nil, "u1"))
+		result, err := m.buildDetailedMessage(context.TODO(), mm, false, false, uuid.NewV3(uuid.Nil, "u1"))
+		assert.NoError(t, err)
 		assert.Equal(t, mm.ID, result.Message.ID)
 		assert.Nil(t, result.Attachments)
 		assert.Nil(t, result.Quotes)
@@ -57,7 +58,8 @@ func TestManager_buildDetailedMessage(t *testing.T) {
 		repo.MockFileRepository.EXPECT().IsFileAccessible(gomock.Any(), fileID, userID).Return(true, nil).Times(1)
 		repo.MockFileRepository.EXPECT().GetFileMeta(gomock.Any(), fileID).Return(&model.FileMeta{ID: fileID}, nil).Times(1)
 
-		result, _ := m.buildDetailedMessage(context.TODO(), mm, true, false, uuid.NewV3(uuid.Nil, "u1"))
+		result, err := m.buildDetailedMessage(context.TODO(), mm, true, false, uuid.NewV3(uuid.Nil, "u1"))
+		assert.NoError(t, err)
 		if assert.Len(t, result.Attachments, 1) {
 			assert.Equal(t, fileID, result.Attachments[0].ID)
 		}
@@ -82,6 +84,7 @@ func TestManager_buildDetailedMessage(t *testing.T) {
 		repo.MockFileRepository.EXPECT().GetFileMeta(gomock.Any(), fileID1).Return(nil, repository.ErrNotFound).Times(1)
 
 		result, _ := m.buildDetailedMessage(context.TODO(), mm, true, false, uuid.NewV3(uuid.Nil, "u1"))
+
 		assert.Nil(t, result)
 	})
 
@@ -212,7 +215,7 @@ func TestManager_GetTimeline_IncludeFlags(t *testing.T) {
 			assert.True(t, tl.HasMore())
 			records := tl.Records()
 			if assert.Len(t, records, 1) {
-				assert.Equal(t, msg1.ID, records[0].Message.ID)
+				assert.Equal(t, msg1.ID, records[0].Model.Message.ID)
 			}
 		}
 	})
