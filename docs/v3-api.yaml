@@ -4957,6 +4957,11 @@ components:
           items:
             type: string
             format: uuid
+        creatorId:
+          type: string
+          format: uuid
+          description: チャンネル作成者のUUID
+          nullable: true
       required:
         - id
         - parentId
@@ -4965,6 +4970,7 @@ components:
         - topic
         - name
         - children
+        - creatorId
     PostMessageRequest:
       title: PostMessageRequest
       type: object

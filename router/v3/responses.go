@@ -11,24 +11,26 @@ import (
 )
 
 type Channel struct {
-	ID       uuid.UUID              `json:"id"`
-	Name     string                 `json:"name"`
-	ParentID optional.Of[uuid.UUID] `json:"parentId"`
-	Topic    string                 `json:"topic"`
-	Children []uuid.UUID            `json:"children"`
-	Archived bool                   `json:"archived"`
-	Force    bool                   `json:"force"`
+	ID        uuid.UUID              `json:"id"`
+	Name      string                 `json:"name"`
+	ParentID  optional.Of[uuid.UUID] `json:"parentId"`
+	Topic     string                 `json:"topic"`
+	Children  []uuid.UUID            `json:"children"`
+	Archived  bool                   `json:"archived"`
+	Force     bool                   `json:"force"`
+	CreatorID optional.Of[uuid.UUID] `json:"creatorId"`
 }
 
 func formatChannel(channel *model.Channel, childrenID []uuid.UUID) *Channel {
 	return &Channel{
-		ID:       channel.ID,
-		Name:     channel.Name,
-		ParentID: optional.New(channel.ParentID, channel.ParentID != uuid.Nil),
-		Topic:    channel.Topic,
-		Children: childrenID,
-		Archived: channel.IsArchived(),
-		Force:    channel.IsForced,
+		ID:        channel.ID,
+		Name:      channel.Name,
+		ParentID:  optional.New(channel.ParentID, channel.ParentID != uuid.Nil),
+		Topic:     channel.Topic,
+		Children:  childrenID,
+		Archived:  channel.IsArchived(),
+		Force:     channel.IsForced,
+		CreatorID: optional.New(channel.CreatorID, channel.CreatorID != uuid.Nil),
 	}
 }
 

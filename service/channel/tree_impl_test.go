@@ -216,3 +216,18 @@ func TestChannelTreeImpl_IsArchivedChannel(t *testing.T) {
 	assert.False(t, tree.IsArchivedChannel(cA))
 	assert.False(t, tree.IsArchivedChannel(uuid.Nil))
 }
+
+func TestChannelNode_MarshalJSON_CreatorID(t *testing.T) {
+	t.Parallel()
+	creatorID := uuid.Must(uuid.NewV4())
+
+	withCreator := &channelNode{id: cA, creatorID: creatorID, children: map[uuid.UUID]*channelNode{}}
+	b, err := withCreator.MarshalJSON()
+	assert.NoError(t, err)
+	assert.Contains(t, string(b), `"creatorId":"`+creatorID.String()+`"`)
+
+	withoutCreator := &channelNode{id: cA, creatorID: uuid.Nil, children: map[uuid.UUID]*channelNode{}}
+	b, err = withoutCreator.MarshalJSON()
+	assert.NoError(t, err)
+	assert.Contains(t, string(b), `"creatorId":null`)
+}

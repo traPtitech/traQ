@@ -53,6 +53,11 @@ func (n *channelNode) MarshalJSON() ([]byte, error) {
 	} else {
 		v["parentId"] = n.parent.id
 	}
+	if n.creatorID == uuid.Nil {
+		v["creatorId"] = nil
+	} else {
+		v["creatorId"] = n.creatorID
+	}
 	return jsonutil.Marshal(v)
 }
 
