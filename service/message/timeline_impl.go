@@ -51,8 +51,8 @@ func (t *timeline) Query() TimelineQuery {
 	return t.query
 }
 
-func (t *timeline) Records() []DetailedMessage {
-	arr := make([]DetailedMessage, len(t.records))
+func (t *timeline) Records() []*timelineMessage {
+	arr := make([]*timelineMessage, len(t.records))
 	for i, record := range t.records {
 		arr[i] = &timelineMessage{Model: record, preloaded: t.preloaded}
 	}
