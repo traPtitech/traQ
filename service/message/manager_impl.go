@@ -76,7 +76,7 @@ func (m *manager) get(ctx context.Context, id uuid.UUID) (*message, error) {
 	return m.cache.Get(ctx, id)
 }
 
-func (m *manager) resolveAttachments(ctx context.Context, fileIDs []uuid.UUID, attachmentMap map[uuid.UUID]*model.FileMeta) []*model.FileMeta {
+func (m *manager) resolveAttachments(fileIDs []uuid.UUID, attachmentMap map[uuid.UUID]*model.FileMeta) []*model.FileMeta {
 	attachmentsResult := []*model.FileMeta{}
 	for _, fid := range fileIDs {
 		res, ok := attachmentMap[fid]
@@ -87,11 +87,11 @@ func (m *manager) resolveAttachments(ctx context.Context, fileIDs []uuid.UUID, a
 	return attachmentsResult
 }
 
-func (m *manager) buildQuotedMessage(ctx context.Context, mm *model.Message, attachmentMap map[uuid.UUID]*model.FileMeta, uid uuid.UUID) (*QuotedMessage, error) {
+func (m *manager) buildQuotedMessage(mm *model.Message, attachmentMap map[uuid.UUID]*model.FileMeta) (*QuotedMessage, error) {
 	attachmentsResult := []*model.FileMeta{}
 	if attachmentMap != nil {
 		parseResult := messageParser.Parse(mm.Text)
-		attachmentsResult = m.resolveAttachments(ctx, parseResult.Attachments, attachmentMap)
+		attachmentsResult = m.resolveAttachments(parseResult.Attachments, attachmentMap)
 	}
 	return &QuotedMessage{
 		Message:     *mm,
@@ -99,13 +99,13 @@ func (m *manager) buildQuotedMessage(ctx context.Context, mm *model.Message, att
 	}, nil
 }
 
-func (m *manager) buildDetailedMessage(ctx context.Context, mm *model.Message, attachmentMap map[uuid.UUID]*model.FileMeta, quoteMap map[uuid.UUID]*model.Message, uid uuid.UUID) (*DetailedMessage, error) {
+func (m *manager) buildDetailedMessage(mm *model.Message, attachmentMap map[uuid.UUID]*model.FileMeta, quoteMap map[uuid.UUID]*model.Message, uid uuid.UUID) (*DetailedMessage, error) {
 	var attachmentsResult []*model.FileMeta
 	var citationResult []*QuotedMessage
 	if attachmentMap != nil || quoteMap != nil {
 		parseResult := messageParser.Parse(mm.Text)
 		if attachmentMap != nil {
-			attachmentsResult = m.resolveAttachments(ctx, parseResult.Attachments, attachmentMap)
+			attachmentsResult = m.resolveAttachments(parseResult.Attachments, attachmentMap)
 		}
 		if quoteMap != nil {
 			citationResult = []*QuotedMessage{}
@@ -113,7 +113,7 @@ func (m *manager) buildDetailedMessage(ctx context.Context, mm *model.Message, a
 			for _, citation := range citations {
 				res, ok := quoteMap[citation]
 				if ok {
-					qm, err := m.buildQuotedMessage(ctx, res, attachmentMap, uid)
+					qm, err := m.buildQuotedMessage(res, attachmentMap)
 					if err != nil {
 						continue
 					}
@@ -197,7 +197,7 @@ func (m *manager) GetTimeline(ctx context.Context, query TimelineQuery, requeste
 		}
 	}
 
-	attachments_auth := []uuid.UUID{}
+	attachmentsAuth := []uuid.UUID{}
 	var fileMetaMap map[uuid.UUID]*model.FileMeta
 
 	if query.IncludeAttachments {
@@ -208,11 +208,11 @@ func (m *manager) GetTimeline(ctx context.Context, query TimelineQuery, requeste
 				continue
 			}
 			if auth {
-				attachments_auth = append(attachments_auth, fid)
+				attachmentsAuth = append(attachmentsAuth, fid)
 			}
 		}
 		fileMetas, _, err := m.R.GetFileMetas(ctx, repository.FilesQuery{
-			IDIn: optional.From(attachments_auth),
+			IDIn: optional.From(attachmentsAuth),
 		})
 		if err != nil {
 			return nil, err
@@ -223,7 +223,7 @@ func (m *manager) GetTimeline(ctx context.Context, query TimelineQuery, requeste
 	}
 
 	for i, mm := range messages {
-		mod, err := m.buildDetailedMessage(ctx, mm, fileMetaMap, quoteMap, requesterID)
+		mod, err := m.buildDetailedMessage(mm, fileMetaMap, quoteMap, requesterID)
 		if err != nil {
 			return nil, err
 		}
