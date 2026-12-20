@@ -185,11 +185,21 @@ func (m *manager) GetTimeline(ctx context.Context, query TimelineQuery, requeste
 			citations = append(citations, result.Citation...)
 		}
 	}
+	attachments_auth := []uuid.UUID{}
 	var fileMetas []*model.FileMeta
 	var quotes []*model.Message
 	if query.IncludeAttachments {
+		for _, fid := range attachments {
+			auth, err := m.R.IsFileAccessible(ctx, fid, requesterID)
+			if err != nil {
+				continue
+			}
+			if auth {
+				attachments_auth = append(attachments_auth, fid)
+			}
+		}
 		fileMetas, _, err = m.R.GetFileMetas(ctx, repository.FilesQuery{
-			IDIn: optional.From(attachments),
+			IDIn: optional.From(attachments_auth),
 		})
 		if err != nil {
 			return nil, err
