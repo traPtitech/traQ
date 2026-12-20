@@ -164,6 +164,56 @@ func TestManager_Create(t *testing.T) {
 	})
 }
 
+func TestManager_GetTimeline(t *testing.T) {
+	t.Parallel()
+	const content = "content"
+
+	t.Run("without attachments and quotes", func(t *testing.T) {
+		t.Parallel()
+		ctrl := gomock.NewController(t)
+		m, _, repo, _ := setupM(ctrl)
+
+		cid := uuid.NewV3(uuid.Nil, "c1")
+		uid := uuid.NewV3(uuid.Nil, "u1")
+		mid := uuid.NewV3(uuid.Nil, "m1")
+
+		msg := &model.Message{
+			ID:        mid,
+			ChannelID: cid,
+			Text:      content,
+			User: &model.User{
+				ID: uid,
+			},
+		}
+
+		q := repository.MessagesQuery{
+			User:    uid,
+			Channel: cid,
+		}
+
+		repo.MockMessageRepository.EXPECT().GetMessages(gomock.Any(), q).DoAndReturn(func(_ context.Context, mq repository.MessagesQuery) ([]*model.Message, bool, error) {
+			assert.Equal(t, cid, q.Channel)
+			return []*model.Message{msg}, true, nil
+		}).Times(1)
+
+		tl, err := m.GetTimeline(context.TODO(), TimelineQuery{
+			User:               uid,
+			Channel:            cid,
+			IncludeAttachments: false,
+			IncludeQuotes:      false,
+		}, uid)
+
+		if assert.NoError(t, err) {
+			assert.True(t, tl.HasMore())
+			records := tl.Records()
+			if assert.Len(t, records, 1) {
+				assert.Equal(t, msg.ID, records[0].Model.Message.ID)
+				assert.Equal(t, msg.Text, records[0].Model.Message.Text)
+			}
+		}
+	})
+}
+
 func TestManager_CreateDM(t *testing.T) {
 	t.Parallel()
 	const content = "content"

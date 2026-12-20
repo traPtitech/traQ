@@ -99,7 +99,7 @@ func (m *manager) buildQuotedMessage(mm *model.Message, attachmentMap map[uuid.U
 	}, nil
 }
 
-func (m *manager) buildDetailedMessage(mm *model.Message, attachmentMap map[uuid.UUID]*model.FileMeta, quoteMap map[uuid.UUID]*model.Message, uid uuid.UUID) (*DetailedMessage, error) {
+func (m *manager) buildDetailedMessage(mm *model.Message, attachmentMap map[uuid.UUID]*model.FileMeta, quoteMap map[uuid.UUID]*model.Message) (*DetailedMessage, error) {
 	var attachmentsResult []*model.FileMeta
 	var citationResult []*QuotedMessage
 	if attachmentMap != nil || quoteMap != nil {
@@ -223,7 +223,7 @@ func (m *manager) GetTimeline(ctx context.Context, query TimelineQuery, requeste
 	}
 
 	for i, mm := range messages {
-		mod, err := m.buildDetailedMessage(mm, fileMetaMap, quoteMap, requesterID)
+		mod, err := m.buildDetailedMessage(mm, fileMetaMap, quoteMap)
 		if err != nil {
 			return nil, err
 		}
