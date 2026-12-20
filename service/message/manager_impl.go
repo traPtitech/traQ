@@ -172,11 +172,36 @@ func (m *manager) GetTimeline(ctx context.Context, query TimelineQuery, requeste
 		}
 	}
 
+	var quoteMap map[uuid.UUID]*model.Message
+
+	if query.IncludeQuotes {
+		quoteMap = make(map[uuid.UUID]*model.Message)
+		quotes, _, err := m.R.GetMessages(ctx, repository.MessagesQuery{
+			IDIn: optional.From(citations),
+		})
+		if err != nil {
+			return nil, err
+		}
+		for _, quote := range quotes {
+			auth, err := m.CM.IsChannelAccessibleToUser(ctx, requesterID, quote.ChannelID)
+			if err != nil {
+				continue
+			}
+			if auth {
+				quoteMap[quote.ID] = quote
+				result := messageParser.Parse(quote.Text)
+				if query.IncludeAttachments {
+					attachments = append(attachments, result.Attachments...)
+				}
+			}
+		}
+	}
+
 	attachments_auth := []uuid.UUID{}
-	fileMetaMap := make(map[uuid.UUID]*model.FileMeta)
-	quoteMap := make(map[uuid.UUID]*model.Message)
+	var fileMetaMap map[uuid.UUID]*model.FileMeta
 
 	if query.IncludeAttachments {
+		fileMetaMap := make(map[uuid.UUID]*model.FileMeta)
 		for _, fid := range attachments {
 			auth, err := m.R.IsFileAccessible(ctx, fid, requesterID)
 			if err != nil {
@@ -194,24 +219,6 @@ func (m *manager) GetTimeline(ctx context.Context, query TimelineQuery, requeste
 		}
 		for _, fileMeta := range fileMetas {
 			fileMetaMap[fileMeta.ID] = fileMeta
-		}
-	}
-
-	if query.IncludeQuotes {
-		quotes, _, err := m.R.GetMessages(ctx, repository.MessagesQuery{
-			IDIn: optional.From(citations),
-		})
-		if err != nil {
-			return nil, err
-		}
-		for _, quote := range quotes {
-			auth, err := m.CM.IsChannelAccessibleToUser(ctx, requesterID, quote.ChannelID)
-			if err != nil {
-				continue
-			}
-			if auth {
-				quoteMap[quote.ID] = quote
-			}
 		}
 	}
 
