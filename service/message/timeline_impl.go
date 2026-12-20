@@ -121,17 +121,21 @@ func (m *timelineMessage) MarshalJSON() ([]byte, error) {
 		CreatedAt time.Time `json:"createdAt"`
 		UpdatedAt time.Time `json:"updatedAt"`
 	}
+	type quoteObjectWithPreload struct {
+		object
+		Attachments []*FileInfo `json:"attachments"`
+	}
 	type objectWithPreload struct {
 		object
-		Pinned      bool                   `json:"pinned"`
-		Stamps      []model.MessageStamp   `json:"stamps"`
-		ThreadID    optional.Of[uuid.UUID] `json:"threadId"` // TODO
-		Attachments []*FileInfo            `json:"attachments"`
-		Quotes      []*objectWithPreload   `json:"quotes"`
+		Pinned      bool                      `json:"pinned"`
+		Stamps      []model.MessageStamp      `json:"stamps"`
+		ThreadID    optional.Of[uuid.UUID]    `json:"threadId"` // TODO
+		Attachments []*FileInfo               `json:"attachments"`
+		Quotes      []*quoteObjectWithPreload `json:"quotes"`
 	}
 	var v interface{}
 	if m.preloaded {
-		quotes := make([]*objectWithPreload, len(m.Model.Quotes))
+		quotes := make([]*quoteObjectWithPreload, len(m.Model.Quotes))
 		for i, q := range m.Model.Quotes {
 			tmp := q.Attachments
 			fairuinfo := make([]*FileInfo, len(tmp))
@@ -158,14 +162,14 @@ func (m *timelineMessage) MarshalJSON() ([]byte, error) {
 					Thumbnails:      samuneiru,
 				}
 			}
-			quotes[i] = &objectWithPreload{
+			quotes[i] = &quoteObjectWithPreload{
 				object: object{
-					ID:        m.Model.Message.ID,
-					UserID:    m.Model.Message.UserID,
-					ChannelID: m.Model.Message.ChannelID,
-					Content:   m.Model.Message.Text,
-					CreatedAt: m.Model.Message.CreatedAt,
-					UpdatedAt: m.Model.Message.UpdatedAt,
+					ID:        q.Message.ID,
+					UserID:    q.Message.UserID,
+					ChannelID: q.Message.ChannelID,
+					Content:   q.Message.Text,
+					CreatedAt: q.Message.CreatedAt,
+					UpdatedAt: q.Message.UpdatedAt,
 				},
 				Attachments: fairuinfo,
 			}
