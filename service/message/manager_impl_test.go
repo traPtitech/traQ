@@ -383,6 +383,55 @@ func TestManager_GetTimeline(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("quotes not found", func(t *testing.T) {
+		t.Parallel()
+		ctrl := gomock.NewController(t)
+		m, _, repo, _ := setupM(ctrl)
+
+		cid := uuid.NewV3(uuid.Nil, "c1")
+		uid := uuid.NewV3(uuid.Nil, "u1")
+		mid := uuid.NewV3(uuid.Nil, "m1")
+		qid := uuid.NewV3(uuid.Nil, "m2")
+
+		msg := &model.Message{
+			ID:        mid,
+			ChannelID: cid,
+			Text:      citationEmbed(qid),
+		}
+
+		q1 := repository.MessagesQuery{
+			User:    uid,
+			Channel: cid,
+		}
+
+		q2 := repository.MessagesQuery{
+			IDIn: optional.From([]uuid.UUID{qid}),
+			User: uid,
+		}
+
+		repo.MockMessageRepository.EXPECT().GetMessages(gomock.Any(), q1).DoAndReturn(func(_ context.Context, mq repository.MessagesQuery) ([]*model.Message, bool, error) {
+			assert.Equal(t, cid, mq.Channel)
+			return []*model.Message{msg}, true, nil
+		}).Times(1)
+
+		repo.MockMessageRepository.EXPECT().GetMessages(gomock.Any(), q2).Return([]*model.Message{}, true, nil).Times(1)
+
+		tl, err := m.GetTimeline(context.TODO(), TimelineQuery{
+			User:               uid,
+			Channel:            cid,
+			IncludeAttachments: false,
+			IncludeQuotes:      true,
+		}, uid)
+
+		if assert.NoError(t, err) {
+			assert.True(t, tl.HasMore())
+			records := tl.Records()
+			if assert.Len(t, records, 1) {
+				assert.Len(t, records[0].Model.Quotes, 0)
+			}
+		}
+	})
 }
 
 func TestManager_CreateDM(t *testing.T) {
