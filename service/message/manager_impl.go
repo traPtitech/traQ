@@ -88,7 +88,7 @@ func (m *manager) resolveAttachments(fileIDs []uuid.UUID, attachmentMap map[uuid
 }
 
 func (m *manager) buildQuotedMessage(mm *model.Message, attachmentMap map[uuid.UUID]*model.FileMeta) (*QuotedMessage, error) {
-	attachmentsResult := []*model.FileMeta{}
+	var attachmentsResult []*model.FileMeta
 	if attachmentMap != nil {
 		parseResult := messageParser.Parse(mm.Text)
 		attachmentsResult = m.resolveAttachments(parseResult.Attachments, attachmentMap)
@@ -178,6 +178,7 @@ func (m *manager) GetTimeline(ctx context.Context, query TimelineQuery, requeste
 		quoteMap = make(map[uuid.UUID]*model.Message)
 		quotes, _, err := m.R.GetMessages(ctx, repository.MessagesQuery{
 			IDIn: optional.From(citations),
+			User: requesterID,
 		})
 		if err != nil {
 			return nil, err
