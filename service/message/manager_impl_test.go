@@ -2,6 +2,7 @@ package message
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/service/channel/mock_channel"
+	"github.com/traPtitech/traQ/utils/optional"
 )
 
 func setupM(ctrl *gomock.Controller) (Manager, *mock_channel.MockManager, *Repo, *mock_channel.MockTree) {
@@ -164,6 +166,14 @@ func TestManager_Create(t *testing.T) {
 	})
 }
 
+func fileEmbed(id uuid.UUID) string {
+	return fmt.Sprintf(`!{"raw":"file","type":"file","id":"%s"}`, id.String())
+}
+
+func citationEmbed(id uuid.UUID) string {
+	return fmt.Sprintf(`!{"raw":"message","type":"message","id":"%s"}`, id.String())
+}
+
 func TestManager_GetTimeline(t *testing.T) {
 	t.Parallel()
 	const content = "content"
@@ -181,9 +191,6 @@ func TestManager_GetTimeline(t *testing.T) {
 			ID:        mid,
 			ChannelID: cid,
 			Text:      content,
-			User: &model.User{
-				ID: uid,
-			},
 		}
 
 		q := repository.MessagesQuery{
@@ -192,7 +199,7 @@ func TestManager_GetTimeline(t *testing.T) {
 		}
 
 		repo.MockMessageRepository.EXPECT().GetMessages(gomock.Any(), q).DoAndReturn(func(_ context.Context, mq repository.MessagesQuery) ([]*model.Message, bool, error) {
-			assert.Equal(t, cid, q.Channel)
+			assert.Equal(t, cid, mq.Channel)
 			return []*model.Message{msg}, true, nil
 		}).Times(1)
 
@@ -209,6 +216,62 @@ func TestManager_GetTimeline(t *testing.T) {
 			if assert.Len(t, records, 1) {
 				assert.Equal(t, msg.ID, records[0].Model.Message.ID)
 				assert.Equal(t, msg.Text, records[0].Model.Message.Text)
+			}
+		}
+	})
+
+	t.Run("attachments only", func(t *testing.T) {
+		t.Parallel()
+		ctrl := gomock.NewController(t)
+		m, _, repo, _ := setupM(ctrl)
+
+		cid := uuid.NewV3(uuid.Nil, "c1")
+		uid := uuid.NewV3(uuid.Nil, "u1")
+		mid := uuid.NewV3(uuid.Nil, "m1")
+		fid := uuid.NewV3(uuid.Nil, "f1")
+
+		fm := &model.FileMeta{
+			ID: fid,
+		}
+
+		msg := &model.Message{
+			ID:        mid,
+			ChannelID: cid,
+			Text:      fileEmbed(fid),
+		}
+
+		q1 := repository.MessagesQuery{
+			User:    uid,
+			Channel: cid,
+		}
+
+		q2 := repository.FilesQuery{
+			IDIn: optional.From([]uuid.UUID{fid}),
+		}
+
+		repo.MockMessageRepository.EXPECT().GetMessages(gomock.Any(), q1).DoAndReturn(func(_ context.Context, mq repository.MessagesQuery) ([]*model.Message, bool, error) {
+			assert.Equal(t, cid, mq.Channel)
+			return []*model.Message{msg}, true, nil
+		}).Times(1)
+
+		repo.MockFileRepository.EXPECT().IsFileAccessible(gomock.Any(), fid, uid).Return(true, nil).Times(1)
+
+		repo.MockFileRepository.EXPECT().GetFileMetas(gomock.Any(), q2).Return([]*model.FileMeta{fm}, true, nil).Times(1)
+
+		tl, err := m.GetTimeline(context.TODO(), TimelineQuery{
+			User:               uid,
+			Channel:            cid,
+			IncludeAttachments: true,
+			IncludeQuotes:      false,
+		}, uid)
+
+		if assert.NoError(t, err) {
+			assert.True(t, tl.HasMore())
+			records := tl.Records()
+			if assert.Len(t, records, 1) {
+				if assert.Len(t, records[0].Model.Attachments, 1) {
+					assert.Equal(t, fm, records[0].Model.Attachments[0])
+				}
 			}
 		}
 	})

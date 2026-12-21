@@ -201,7 +201,7 @@ func (m *manager) GetTimeline(ctx context.Context, query TimelineQuery, requeste
 	var fileMetaMap map[uuid.UUID]*model.FileMeta
 
 	if query.IncludeAttachments {
-		fileMetaMap := make(map[uuid.UUID]*model.FileMeta)
+		fileMetaMap = make(map[uuid.UUID]*model.FileMeta)
 		for _, fid := range attachments {
 			auth, err := m.R.IsFileAccessible(ctx, fid, requesterID)
 			if err != nil {
