@@ -432,6 +432,88 @@ func TestManager_GetTimeline(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("attachments and quotes", func(t *testing.T) {
+		t.Parallel()
+		ctrl := gomock.NewController(t)
+		m, cm, repo, _ := setupM(ctrl)
+
+		cid := uuid.NewV3(uuid.Nil, "c1")
+		qcid := uuid.NewV3(uuid.Nil, "c2")
+		uid := uuid.NewV3(uuid.Nil, "u1")
+		mid := uuid.NewV3(uuid.Nil, "m1")
+		qid := uuid.NewV3(uuid.Nil, "m2")
+		fid := uuid.NewV3(uuid.Nil, "f1")
+
+		fm := &model.FileMeta{
+			ID: fid,
+		}
+
+		quote := &model.Message{
+			ID:        qid,
+			ChannelID: qcid,
+			Text:      content,
+		}
+
+		qm := &QuotedMessage{
+			Message:     *quote,
+			Attachments: []*model.FileMeta{},
+		}
+
+		msg := &model.Message{
+			ID:        mid,
+			ChannelID: cid,
+			Text:      fileEmbed(fid) + citationEmbed(qid),
+		}
+
+		q1 := repository.MessagesQuery{
+			User:    uid,
+			Channel: cid,
+		}
+
+		q2 := repository.MessagesQuery{
+			IDIn: optional.From([]uuid.UUID{qid}),
+			User: uid,
+		}
+
+		q3 := repository.FilesQuery{
+			IDIn: optional.From([]uuid.UUID{fid}),
+		}
+
+		repo.MockMessageRepository.EXPECT().GetMessages(gomock.Any(), q1).DoAndReturn(func(_ context.Context, mq repository.MessagesQuery) ([]*model.Message, bool, error) {
+			assert.Equal(t, cid, mq.Channel)
+			return []*model.Message{msg}, true, nil
+		}).Times(1)
+
+		repo.MockMessageRepository.EXPECT().GetMessages(gomock.Any(), q2).Return([]*model.Message{quote}, true, nil).Times(1)
+
+		cm.EXPECT().IsChannelAccessibleToUser(gomock.Any(), uid, qcid).Return(true, nil).Times(1)
+
+		repo.MockFileRepository.EXPECT().IsFileAccessible(gomock.Any(), fid, uid).Return(true, nil).Times(1)
+
+		repo.MockFileRepository.EXPECT().GetFileMetas(gomock.Any(), q3).Return([]*model.FileMeta{fm}, true, nil).Times(1)
+
+		tl, err := m.GetTimeline(context.TODO(), TimelineQuery{
+			User:               uid,
+			Channel:            cid,
+			IncludeAttachments: true,
+			IncludeQuotes:      true,
+		}, uid)
+
+		if assert.NoError(t, err) {
+			assert.True(t, tl.HasMore())
+			records := tl.Records()
+			if assert.Len(t, records, 1) {
+				if assert.Len(t, records[0].Model.Attachments, 1) {
+					assert.Equal(t, fm, records[0].Model.Attachments[0])
+				}
+				if assert.Len(t, records[0].Model.Quotes, 1) {
+					assert.Equal(t, qm, records[0].Model.Quotes[0])
+				}
+			}
+		}
+
+	})
 }
 
 func TestManager_CreateDM(t *testing.T) {
