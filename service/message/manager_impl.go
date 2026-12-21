@@ -211,14 +211,16 @@ func (m *manager) GetTimeline(ctx context.Context, query TimelineQuery, requeste
 				attachmentsAuth = append(attachmentsAuth, fid)
 			}
 		}
-		fileMetas, _, err := m.R.GetFileMetas(ctx, repository.FilesQuery{
-			IDIn: optional.From(attachmentsAuth),
-		})
-		if err != nil {
-			return nil, err
-		}
-		for _, fileMeta := range fileMetas {
-			fileMetaMap[fileMeta.ID] = fileMeta
+		if len(attachmentsAuth) > 0 {
+			fileMetas, _, err := m.R.GetFileMetas(ctx, repository.FilesQuery{
+				IDIn: optional.From(attachmentsAuth),
+			})
+			if err != nil {
+				return nil, err
+			}
+			for _, fileMeta := range fileMetas {
+				fileMetaMap[fileMeta.ID] = fileMeta
+			}
 		}
 	}
 
