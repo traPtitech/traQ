@@ -1459,10 +1459,14 @@ func TestHandlers_MessageNonce(t *testing.T) {
 	env := Setup(t, common1)
 	e := env.R(t)
 	user := env.CreateUser(t, rand)
+	other := env.CreateUser(t, rand)
 	s := env.S(t, user.GetID())
 	ch := env.CreateChannel(t, rand)
+	archived := env.CreateChannel(t, rand)
+	require.NoError(t, env.CM.ArchiveChannel(t.Context(), archived.ID, user.GetID()))
 
 	const channelPath = "/api/v3/channels/{channelId}/messages"
+	const dmPath = "/api/v3/users/{userId}/messages"
 	const messagePath = "/api/v3/messages/{messageId}"
 	for _, nonce := range []string{"", "a b", "あ", strings.Repeat("a", 33)} {
 		e.POST(channelPath, ch.ID).WithCookie(session.CookieName, s).
@@ -1470,12 +1474,32 @@ func TestHandlers_MessageNonce(t *testing.T) {
 			Expect().Status(http.StatusBadRequest)
 	}
 
+	// 投稿に失敗した場合は同じ nonce で再送できる。
 	nonce := strings.Repeat("aB0_", 8)
 	req := map[string]string{"content": "test", "nonce": nonce}
+	e.POST(channelPath, archived.ID).WithCookie(session.CookieName, s).
+		WithJSON(req).Expect().Status(http.StatusBadRequest)
 	obj := e.POST(channelPath, ch.ID).WithCookie(session.CookieName, s).
 		WithJSON(req).Expect().Status(http.StatusCreated).JSON().Object()
 	obj.Value("content").String().IsEqual("test")
 	id := obj.Value("id").String().Raw()
+	e.POST(channelPath, ch.ID).WithCookie(session.CookieName, s).
+		WithJSON(req).Expect().Status(http.StatusBadRequest)
+
+	// 別の投稿者は同じ nonce を使える。編集や取得には nonce を使わない。
+	e.POST(channelPath, ch.ID).WithCookie(session.CookieName, env.S(t, other.GetID())).
+		WithJSON(req).Expect().Status(http.StatusCreated)
 	e.PUT(messagePath, id).WithCookie(session.CookieName, s).
 		WithJSON(req).Expect().Status(http.StatusNoContent)
+	e.GET(messagePath, id).WithCookie(session.CookieName, s).
+		Expect().Status(http.StatusOK).JSON().Object().NotContainsKey("nonce")
+
+	// DM も同じ送信者の投稿として判定する。
+	e.POST(dmPath, other.GetID()).WithCookie(session.CookieName, s).
+		WithJSON(req).Expect().Status(http.StatusBadRequest)
+	req["nonce"] = "-"
+	e.POST(dmPath, other.GetID()).WithCookie(session.CookieName, s).
+		WithJSON(req).Expect().Status(http.StatusCreated)
+	e.POST(dmPath, other.GetID()).WithCookie(session.CookieName, s).
+		WithJSON(req).Expect().Status(http.StatusBadRequest)
 }

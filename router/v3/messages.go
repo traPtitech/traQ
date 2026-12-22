@@ -17,6 +17,7 @@ import (
 	"github.com/traPtitech/traQ/router/extension/herror"
 	"github.com/traPtitech/traQ/service/message"
 	"github.com/traPtitech/traQ/service/search"
+	mutil "github.com/traPtitech/traQ/utils/message"
 	"github.com/traPtitech/traQ/utils/optional"
 	"github.com/traPtitech/traQ/utils/validator"
 )
@@ -419,31 +420,9 @@ func (h *Handlers) PostMessage(c *echo.Context) error {
 	userID := getRequestUserID(c)
 	ch := getParamChannel(c)
 
-	var req PostMessageRequest
-	if err := bindAndValidate(c, &req); err != nil {
-		return err
-	}
-
-	if req.Nonce != nil {
-		if !h.NonceManager.NonceChecker(*req.Nonce) {
-			return herror.BadRequest("this nonce is duplicated")
-		}
-	}
-
-	if req.Embed {
-		req.Content = h.Replacer.Replace(req.Content)
-	}
-
-	m, err := h.MessageManager.Create(ctx, ch.ID, userID, req.Content)
-	if err != nil {
-		switch err {
-		case message.ErrChannelArchived:
-			return herror.BadRequest("this channel has been archived")
-		default:
-			return herror.InternalServerError(err)
-		}
-	}
-	return c.JSON(http.StatusCreated, m)
+	return h.postMessage(c, userID, func(content string) (message.Message, error) {
+		return h.MessageManager.Create(ctx, ch.ID, userID, content)
+	})
 }
 
 // GetDirectMessages GET /users/:userId/messages
@@ -472,24 +451,40 @@ func (h *Handlers) PostDirectMessage(c *echo.Context) error {
 	myID := getRequestUserID(c)
 	targetID := getParamAsUUID(c, consts.ParamUserID)
 
+	return h.postMessage(c, myID, func(content string) (message.Message, error) {
+		return h.MessageManager.CreateDM(ctx, myID, targetID, content)
+	})
+}
+
+func (h *Handlers) postMessage(c *echo.Context, userID uuid.UUID, create func(string) (message.Message, error)) error {
 	var req PostMessageRequest
 	if err := bindAndValidate(c, &req); err != nil {
 		return err
 	}
 
+	var nonce string
 	if req.Nonce != nil {
-		if !h.NonceManager.NonceChecker(*req.Nonce) {
-			return herror.BadRequest("this nonce is duplicated")
+		nonce = *req.Nonce
+	}
+	var m message.Message
+	err := h.NonceManager.Do(userID, nonce, func() error {
+		if req.Embed {
+			req.Content = h.Replacer.Replace(req.Content)
 		}
-	}
-
-	if req.Embed {
-		req.Content = h.Replacer.Replace(req.Content)
-	}
-
-	m, err := h.MessageManager.CreateDM(ctx, myID, targetID, req.Content)
-	if err != nil {
+		var err error
+		m, err = create(req.Content)
+		return err
+	})
+	switch err {
+	case nil:
+		return c.JSON(http.StatusCreated, m)
+	case mutil.ErrDuplicateNonce:
+		return herror.BadRequest(err.Error())
+	case mutil.ErrNonceCapacity:
+		return herror.HTTPError(http.StatusServiceUnavailable, err.Error())
+	case message.ErrChannelArchived:
+		return herror.BadRequest("this channel has been archived")
+	default:
 		return herror.InternalServerError(err)
 	}
-	return c.JSON(http.StatusCreated, m)
 }
