@@ -477,7 +477,7 @@ func (h *Handlers) postMessage(c *echo.Context, userID uuid.UUID, create func(st
 	})
 	switch err {
 	case nil:
-		return c.JSON(http.StatusCreated, m)
+		return c.JSON(http.StatusCreated, message.NewResponse(m, nonce))
 	case mutil.ErrDuplicateNonce:
 		return herror.BadRequest(err.Error())
 	case mutil.ErrNonceCapacity:

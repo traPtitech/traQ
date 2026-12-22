@@ -1481,6 +1481,7 @@ func TestHandlers_MessageNonce(t *testing.T) {
 		WithJSON(req).Expect().Status(http.StatusBadRequest)
 	obj := e.POST(channelPath, ch.ID).WithCookie(session.CookieName, s).
 		WithJSON(req).Expect().Status(http.StatusCreated).JSON().Object()
+	obj.Value("nonce").String().IsEqual(nonce)
 	obj.Value("content").String().IsEqual("test")
 	id := obj.Value("id").String().Raw()
 	e.POST(channelPath, ch.ID).WithCookie(session.CookieName, s).
@@ -1499,7 +1500,7 @@ func TestHandlers_MessageNonce(t *testing.T) {
 		WithJSON(req).Expect().Status(http.StatusBadRequest)
 	req["nonce"] = "-"
 	e.POST(dmPath, other.GetID()).WithCookie(session.CookieName, s).
-		WithJSON(req).Expect().Status(http.StatusCreated)
+		WithJSON(req).Expect().Status(http.StatusCreated).JSON().Object().Value("nonce").String().IsEqual("-")
 	e.POST(dmPath, other.GetID()).WithCookie(session.CookieName, s).
 		WithJSON(req).Expect().Status(http.StatusBadRequest)
 }

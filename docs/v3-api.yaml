@@ -4851,7 +4851,7 @@ components:
         nonce:
           type: string
           pattern: "^[a-zA-Z0-9_-]{1,32}$"
-          description: メッセージ送信の確認に使うことができる任意の識別子(投稿でのみ使用可)
+          description: 投稿時に指定された識別子。チャンネル投稿・DM送信の成功レスポンスにのみ含まれます。
       required:
         - id
         - userId

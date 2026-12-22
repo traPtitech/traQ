@@ -125,29 +125,33 @@ func (m *message) GetPin() *model.Pin {
 }
 
 func (m *message) MarshalJSON() ([]byte, error) {
-	type obj struct {
-		ID        uuid.UUID              `json:"id"`
-		UserID    uuid.UUID              `json:"userId"`
-		ChannelID uuid.UUID              `json:"channelId"`
-		Content   string                 `json:"content"`
-		CreatedAt time.Time              `json:"createdAt"`
-		UpdatedAt time.Time              `json:"updatedAt"`
-		Pinned    bool                   `json:"pinned"`
-		Stamps    []model.MessageStamp   `json:"stamps"`
-		ThreadID  optional.Of[uuid.UUID] `json:"threadId"` // TODO
+	return jsonutil.Marshal(NewResponse(m, ""))
+}
+
+type Response struct {
+	ID        uuid.UUID              `json:"id"`
+	UserID    uuid.UUID              `json:"userId"`
+	ChannelID uuid.UUID              `json:"channelId"`
+	Content   string                 `json:"content"`
+	CreatedAt time.Time              `json:"createdAt"`
+	UpdatedAt time.Time              `json:"updatedAt"`
+	Pinned    bool                   `json:"pinned"`
+	Stamps    []model.MessageStamp   `json:"stamps"`
+	ThreadID  optional.Of[uuid.UUID] `json:"threadId"` // TODO
+	Nonce     string                 `json:"nonce,omitempty"`
+}
+
+// NewResponse は投稿者への応答にのみ nonce を付与し、元のメッセージには保存しない。
+func NewResponse(m Message, nonce string) Response {
+	return Response{
+		ID:        m.GetID(),
+		UserID:    m.GetUserID(),
+		ChannelID: m.GetChannelID(),
+		Content:   m.GetText(),
+		CreatedAt: m.GetCreatedAt(),
+		UpdatedAt: m.GetUpdatedAt(),
+		Pinned:    m.GetPin() != nil,
+		Stamps:    m.GetStamps(),
+		Nonce:     nonce,
 	}
-	stamps := m.GetStamps()
-	m.RLock()
-	v := &obj{
-		ID:        m.Model.ID,
-		UserID:    m.Model.UserID,
-		ChannelID: m.Model.ChannelID,
-		Content:   m.Model.Text,
-		CreatedAt: m.Model.CreatedAt,
-		UpdatedAt: m.Model.UpdatedAt,
-		Pinned:    m.Model.Pin != nil,
-		Stamps:    stamps,
-	}
-	m.RUnlock()
-	return jsonutil.Marshal(v)
 }
