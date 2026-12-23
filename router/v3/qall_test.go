@@ -8,7 +8,6 @@ import (
 	"encoding/binary"
 	"encoding/json/v2"
 	"net/http"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -458,21 +457,43 @@ func TestHandlers_PlaySoundboardItem_RoomFinishedDuringTheCheck(t *testing.T) {
 	}
 }
 
-func TestHandlers_LoadRoomState_KeepsAJoinReceivedDuringTheLoad(t *testing.T) {
+func TestHandlers_LoadRoomState_JoinReceivedDuringTheLookup(t *testing.T) {
 	t.Parallel()
 
 	env := Setup(t, common1)
-	roomID := uuid.Must(uuid.NewV4())
-	owner := uuid.Must(uuid.NewV7())
-	room := &livekit.Room{Name: roomID.String(), Metadata: webinarMetadata(t, owner)}
-	env.QallRepo.AddParticipantToRoomState(room, participantInfo(owner, true))
-	joined := participantInfo(owner, true)
-	env.LiveKit.finishRoomOnList(roomID.String(), func() { env.QallRepo.AddParticipantToRoomState(room, joined) })
 
-	state, err := newQallHandlers(context.Background(), env).loadRoomState(context.Background(), roomID)
-	require.NoError(t, err)
-	require.NotNil(t, state)
-	assert.True(t, slices.ContainsFunc(state.Participants, func(p qall.Participant) bool { return p.Identity == joined.Identity }))
+	t.Run("the room was opened again", func(t *testing.T) {
+		t.Parallel()
+		roomID := uuid.Must(uuid.NewV4())
+		owner := uuid.Must(uuid.NewV7())
+		joined, other := participantInfo(owner, true), participantInfo(uuid.Must(uuid.NewV7()), false)
+		env.LiveKit.finishRoomOnList(roomID.String(), func() {
+			env.LiveKit.addRoom(roomID.String(), webinarMetadata(t, owner), joined, other)
+			env.QallRepo.AddParticipantToRoomState(&livekit.Room{Name: roomID.String()}, joined)
+		})
+
+		state, err := newQallHandlers(context.Background(), env).loadRoomState(context.Background(), roomID)
+		require.NoError(t, err)
+		require.NotNil(t, state)
+		assert.False(t, state.Partial)
+		assert.True(t, state.IsWebinar)
+		assert.Equal(t, []uuid.UUID{owner}, state.Publishers)
+		assert.Len(t, state.Participants, 2)
+	})
+
+	t.Run("the room is still missing", func(t *testing.T) {
+		t.Parallel()
+		roomID := uuid.Must(uuid.NewV4())
+		owner := uuid.Must(uuid.NewV7())
+		env.LiveKit.finishRoomOnList(roomID.String(), func() {
+			env.QallRepo.AddParticipantToRoomState(&livekit.Room{Name: roomID.String(), Metadata: webinarMetadata(t, owner)}, participantInfo(owner, true))
+		})
+
+		state, err := newQallHandlers(context.Background(), env).loadRoomState(context.Background(), roomID)
+		require.NoError(t, err)
+		assert.Nil(t, state)
+		assert.Nil(t, env.QallRepo.GetRoomState(roomID.String()))
+	})
 }
 
 func TestHandlers_LeavesWebinarsWithoutASavedListUnchanged(t *testing.T) {
@@ -776,6 +797,22 @@ func TestHandlers_RetrySpeakingPermission_ContinuesUntilItSucceeds(t *testing.T)
 	newQallHandlers(ctx, env).retrySpeakingPermission(ctx, roomID.String(), removedInfo.Identity, []time.Duration{time.Millisecond, 2 * time.Millisecond})
 
 	assert.Len(t, env.LiveKit.updatesFor(roomID.String()), 6)
+	assert.False(t, env.LiveKit.canPublish(roomID.String(), removedInfo.Identity))
+}
+
+func TestHandlers_RetrySpeakingPermission_DoesNotTrustTheKnownPermission(t *testing.T) {
+	t.Parallel()
+
+	env := Setup(t, common1)
+	roomID := uuid.Must(uuid.NewV4())
+	metadata := webinarMetadata(t, uuid.Must(uuid.NewV7()))
+	removedInfo := participantInfo(uuid.Must(uuid.NewV7()), true)
+	env.LiveKit.addRoom(roomID.String(), metadata, removedInfo)
+	env.QallRepo.AddParticipantToRoomState(&livekit.Room{Name: roomID.String(), Metadata: metadata}, removedInfo)
+	env.QallRepo.UpdateParticipantCanPublish(roomID.String(), removedInfo.Identity, false)
+
+	ctx := context.Background()
+	newQallHandlers(ctx, env).retrySpeakingPermission(ctx, roomID.String(), removedInfo.Identity, []time.Duration{time.Millisecond})
 	assert.False(t, env.LiveKit.canPublish(roomID.String(), removedInfo.Identity))
 }
 

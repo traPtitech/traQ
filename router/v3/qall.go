@@ -379,22 +379,43 @@ func (h *Handlers) loadRoomState(ctx context.Context, roomID uuid.UUID) (*qall.R
 		return cached, nil
 	}
 
-	startedAt := time.Now()
+	for range 3 {
+		startedAt := time.Now()
+		room, err := h.fetchRoomState(ctx, roomID)
+		if err != nil {
+			return nil, err
+		}
+		if room == nil {
+			if h.QallRepo.RemoveMissingRoomState(roomID.String(), startedAt) {
+				return nil, nil
+			}
+			// 問い合わせ中に参加者が入ったので、読み込み直す
+			continue
+		}
+		h.QallRepo.AddLoadedRoomState(*room, startedAt)
+		for _, p := range room.Participants {
+			h.enforceSpeakingPermission(ctx, roomID.String(), p.Identity)
+		}
+		return h.QallRepo.GetRoomState(roomID.String()), nil
+	}
+	return nil, errors.New("failed to load the room state")
+}
+
+// fetchRoomState はLiveKitからルームを読み込む。ルームがなければnilを返す
+func (h *Handlers) fetchRoomState(ctx context.Context, roomID uuid.UUID) (*qall.RoomWithParticipants, error) {
 	client := lksdk.NewRoomServiceClient(h.LiveKitHost, h.LiveKitAPIKey, h.LiveKitAPISecret)
 	rooms, err := client.ListRooms(ctx, &livekit.ListRoomsRequest{Names: []string{roomID.String()}})
 	if err != nil {
 		return nil, err
 	}
 	if len(rooms.Rooms) == 0 {
-		h.QallRepo.RemoveMissingRoomState(roomID.String(), startedAt)
-		return h.QallRepo.GetRoomState(roomID.String()), nil
+		return nil, nil
 	}
 	participants, err := client.ListParticipants(ctx, &livekit.ListParticipantsRequest{Room: roomID.String()})
 	if err != nil {
 		var twErr twirp.Error
 		if errors.As(err, &twErr) && twErr.Code() == twirp.NotFound {
-			h.QallRepo.RemoveMissingRoomState(roomID.String(), startedAt)
-			return h.QallRepo.GetRoomState(roomID.String()), nil
+			return nil, nil
 		}
 		return nil, err
 	}
@@ -402,11 +423,7 @@ func (h *Handlers) loadRoomState(ctx context.Context, roomID uuid.UUID) (*qall.R
 	for _, p := range participants.Participants {
 		room.Participants = append(room.Participants, qall.ParticipantFromLiveKit(p))
 	}
-	h.QallRepo.AddLoadedRoomState(room, startedAt)
-	for _, p := range participants.Participants {
-		h.enforceSpeakingPermission(ctx, roomID.String(), p.GetIdentity())
-	}
-	return h.QallRepo.GetRoomState(roomID.String()), nil
+	return &room, nil
 }
 
 func fullParticipantPermission(canPublish bool) *livekit.ParticipantPermission {
@@ -737,7 +754,7 @@ var speakingPermissionRetryDelays = []time.Duration{time.Second, 5 * time.Second
 
 // enforceSpeakingPermission はルームのロックを持った状態で呼ぶ
 func (h *Handlers) enforceSpeakingPermission(ctx context.Context, roomName string, identity string) {
-	err := h.correctSpeakingPermission(ctx, roomName, identity)
+	err := h.correctSpeakingPermission(ctx, roomName, identity, false)
 	if err == nil {
 		return
 	}
@@ -790,7 +807,7 @@ func (h *Handlers) retrySpeakingPermission(ctx context.Context, roomName string,
 				return err
 			}
 			defer unlock()
-			return h.correctSpeakingPermission(ctx, roomName, identity)
+			return h.correctSpeakingPermission(ctx, roomName, identity, true)
 		}()
 		cancel()
 		if err == nil {
@@ -800,7 +817,9 @@ func (h *Handlers) retrySpeakingPermission(ctx context.Context, roomName string,
 	}
 }
 
-func (h *Handlers) correctSpeakingPermission(ctx context.Context, roomName string, identity string) error {
+// correctSpeakingPermission は発言権限を保存済みの一覧に合わせる。
+// 更新に失敗したあとは手元の権限が正しいとは限らないので、forceで必ず送る
+func (h *Handlers) correctSpeakingPermission(ctx context.Context, roomName string, identity string, force bool) error {
 	userID, ok := qall.UserIDFromIdentity(identity)
 	if !ok {
 		return nil
@@ -814,7 +833,7 @@ func (h *Handlers) correctSpeakingPermission(ctx context.Context, roomName strin
 		return nil
 	}
 	canPublish := roomState.CanPublish(userID)
-	if roomState.Participants[i].CanPublish == canPublish {
+	if !force && roomState.Participants[i].CanPublish == canPublish {
 		return nil
 	}
 

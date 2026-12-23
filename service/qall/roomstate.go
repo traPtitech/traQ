@@ -142,8 +142,8 @@ type RoomStateManager interface {
 	// RemoveRoomState ルーム状態を削除
 	RemoveRoomState(roomID string)
 
-	// RemoveMissingRoomState startedAt以降の問い合わせでLiveKitになかったルームを、その間に参加者が入っていなければ削除
-	RemoveMissingRoomState(roomID string, startedAt time.Time)
+	// RemoveMissingRoomState startedAt以降の問い合わせでLiveKitになかったルームを削除。その間に参加者が入っていれば、削除せずにfalseを返す
+	RemoveMissingRoomState(roomID string, startedAt time.Time) bool
 
 	// GetRoomsByLiveKitServer LiveKitサーバーからルーム一覧を取得
 	GetRoomsByLiveKitServer(ctx context.Context) (*livekit.ListRoomsResponse, error)

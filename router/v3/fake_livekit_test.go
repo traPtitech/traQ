@@ -56,7 +56,7 @@ func (f *fakeLiveKit) failUpdates(room string, count int) {
 	f.failingUpdates[room] = count
 }
 
-// finishRoomOnList は次にルーム一覧を取得したときにルームが終了しているようにし、応答の前にthenを呼ぶ
+// finishRoomOnList は次にルーム一覧を取得したときにルームが終了しているようにし、応答を返す直前にthenを呼ぶ
 func (f *fakeLiveKit) finishRoomOnList(room string, then func()) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -111,14 +111,15 @@ func (f *fakeLiveKit) CreateRoom(_ context.Context, req *livekit.CreateRoomReque
 
 func (f *fakeLiveKit) ListRooms(_ context.Context, req *livekit.ListRoomsRequest) (*livekit.ListRoomsResponse, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	for _, name := range req.Names {
 		if then, ok := f.roomsFinishedOnList[name]; ok {
+			delete(f.roomsFinishedOnList, name)
 			delete(f.rooms, name)
 			delete(f.participants, name)
-			then()
+			defer then()
 		}
 	}
+	defer f.mu.Unlock()
 	res := &livekit.ListRoomsResponse{}
 	for name, r := range f.rooms {
 		if len(req.Names) == 0 || containsString(req.Names, name) {

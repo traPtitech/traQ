@@ -296,17 +296,25 @@ func (r *Repository) RemoveRoomState(roomID string) {
 	})
 }
 
-// RemoveMissingRoomState startedAt以降の問い合わせでLiveKitになかったルームを、その間に参加者が入っていなければ削除
-func (r *Repository) RemoveMissingRoomState(roomID string, startedAt time.Time) {
+// RemoveMissingRoomState startedAt以降の問い合わせでLiveKitになかったルームを削除。その間に参加者が入っていれば、削除せずにfalseを返す
+func (r *Repository) RemoveMissingRoomState(roomID string, startedAt time.Time) bool {
+	joined := false
 	r.update(func() bool {
 		i := r.indexOfRoom(roomID)
-		if i < 0 || r.RoomState[i].LastJoinedAt.After(startedAt) {
+		if i >= 0 && r.RoomState[i].LastJoinedAt.After(startedAt) {
+			joined = true
 			return false
 		}
-		r.recordRemoval(&r.RoomState[i].RoomID, "")
+		if id, err := uuid.FromString(roomID); err == nil {
+			r.recordRemoval(&id, "")
+		}
+		if i < 0 {
+			return false
+		}
 		r.RoomState = slices.Delete(r.RoomState, i, i+1)
 		return true
 	})
+	return !joined
 }
 
 // NewLiveKitRoomServiceClient LiveKitルームサービスクライアントを作成

@@ -396,6 +396,41 @@ func TestRepository_AddLoadedRoomStateCompletesRoomsKnownOnlyFromWebhooks(t *tes
 	assert.Equal(t, "current", *r.GetRoomState(roomID.String()).Metadata, "a complete room must keep its own metadata")
 }
 
+func TestRepository_RemoveMissingRoomState(t *testing.T) {
+	t.Parallel()
+
+	roomID := uuid.Must(uuid.NewV4())
+	join := func(r *Repository) {
+		r.AddParticipantToRoomState(&livekit.Room{Name: roomID.String()}, &livekit.ParticipantInfo{Identity: "joined"})
+	}
+
+	t.Run("a load started before the lookup does not restore the room", func(t *testing.T) {
+		t.Parallel()
+		r := newTestRepository()
+		loadStartedAt := time.Now()
+		assert.True(t, r.RemoveMissingRoomState(roomID.String(), time.Now()))
+		r.AddLoadedRoomState(RoomWithParticipants{RoomID: roomID}, loadStartedAt)
+		assert.Nil(t, r.GetRoomState(roomID.String()))
+	})
+
+	t.Run("a room joined before the lookup is removed", func(t *testing.T) {
+		t.Parallel()
+		r := newTestRepository()
+		join(r)
+		assert.True(t, r.RemoveMissingRoomState(roomID.String(), time.Now()))
+		assert.Nil(t, r.GetRoomState(roomID.String()))
+	})
+
+	t.Run("a room joined during the lookup is kept", func(t *testing.T) {
+		t.Parallel()
+		r := newTestRepository()
+		startedAt := time.Now()
+		join(r)
+		assert.False(t, r.RemoveMissingRoomState(roomID.String(), startedAt))
+		assert.NotNil(t, r.GetRoomState(roomID.String()))
+	})
+}
+
 func TestRepository_InitializeRoomStateSkipsRemovalsDuringTheLoad(t *testing.T) {
 	t.Parallel()
 
