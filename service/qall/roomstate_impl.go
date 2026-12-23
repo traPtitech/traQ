@@ -179,6 +179,7 @@ func (r *Repository) AddParticipantToRoomState(room *livekit.Room, participant *
 		} else {
 			r.RoomState[i].Participants = append(participants, p)
 		}
+		r.RoomState[i].LastJoinedAt = time.Now()
 		return true
 	})
 }
@@ -290,6 +291,19 @@ func (r *Repository) RemoveRoomState(roomID string) {
 		if i < 0 {
 			return false
 		}
+		r.RoomState = slices.Delete(r.RoomState, i, i+1)
+		return true
+	})
+}
+
+// RemoveMissingRoomState startedAt以降の問い合わせでLiveKitになかったルームを、その間に参加者が入っていなければ削除
+func (r *Repository) RemoveMissingRoomState(roomID string, startedAt time.Time) {
+	r.update(func() bool {
+		i := r.indexOfRoom(roomID)
+		if i < 0 || r.RoomState[i].LastJoinedAt.After(startedAt) {
+			return false
+		}
+		r.recordRemoval(&r.RoomState[i].RoomID, "")
 		r.RoomState = slices.Delete(r.RoomState, i, i+1)
 		return true
 	})

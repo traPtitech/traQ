@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"encoding/json/v2"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -445,7 +446,7 @@ func TestHandlers_PlaySoundboardItem_RoomFinishedDuringTheCheck(t *testing.T) {
 			if knownFromWebhook {
 				postParticipantJoined(t, env, roomID, metadata, ownerInfo)
 			}
-			env.LiveKit.finishRoomOnList(roomID.String())
+			env.LiveKit.finishRoomOnList(roomID.String(), func() {})
 
 			env.R(t).POST("/api/v3/qall/soundboard/play").
 				WithCookie(session.CookieName, env.S(t, owner.GetID())).
@@ -455,6 +456,51 @@ func TestHandlers_PlaySoundboardItem_RoomFinishedDuringTheCheck(t *testing.T) {
 			assert.Nil(t, env.QallRepo.GetRoomState(roomID.String()))
 		})
 	}
+}
+
+func TestHandlers_LoadRoomState_KeepsAJoinReceivedDuringTheLoad(t *testing.T) {
+	t.Parallel()
+
+	env := Setup(t, common1)
+	roomID := uuid.Must(uuid.NewV4())
+	owner := uuid.Must(uuid.NewV7())
+	room := &livekit.Room{Name: roomID.String(), Metadata: webinarMetadata(t, owner)}
+	env.QallRepo.AddParticipantToRoomState(room, participantInfo(owner, true))
+	joined := participantInfo(owner, true)
+	env.LiveKit.finishRoomOnList(roomID.String(), func() { env.QallRepo.AddParticipantToRoomState(room, joined) })
+
+	state, err := newQallHandlers(context.Background(), env).loadRoomState(context.Background(), roomID)
+	require.NoError(t, err)
+	require.NotNil(t, state)
+	assert.True(t, slices.ContainsFunc(state.Participants, func(p qall.Participant) bool { return p.Identity == joined.Identity }))
+}
+
+func TestHandlers_LeavesWebinarsWithoutASavedListUnchanged(t *testing.T) {
+	t.Parallel()
+
+	env := Setup(t, common1)
+	owner := env.CreateUser(t, rand)
+
+	t.Run("join webhook", func(t *testing.T) {
+		t.Parallel()
+		speaking, silent := participantInfo(owner.GetID(), true), participantInfo(owner.GetID(), false)
+		roomID := uuid.Must(uuid.NewV4())
+		env.LiveKit.addRoom(roomID.String(), webinarMetadata(t), speaking, silent)
+		postParticipantJoined(t, env, roomID, webinarMetadata(t), speaking)
+		postParticipantJoined(t, env, roomID, webinarMetadata(t), silent)
+		assert.Empty(t, env.LiveKit.updatesFor(roomID.String()))
+	})
+
+	t.Run("loading the room", func(t *testing.T) {
+		t.Parallel()
+		speaking, silent := participantInfo(owner.GetID(), true), participantInfo(owner.GetID(), false)
+		roomID := uuid.Must(uuid.NewV4())
+		env.LiveKit.addRoom(roomID.String(), webinarMetadata(t), speaking, silent)
+		state, err := newQallHandlers(context.Background(), env).loadRoomState(context.Background(), roomID)
+		require.NoError(t, err)
+		assert.True(t, state.CanPublish(owner.GetID()))
+		assert.Empty(t, env.LiveKit.updatesFor(roomID.String()))
+	})
 }
 
 func tokenCanPublish(t *testing.T, token string) bool {

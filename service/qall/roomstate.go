@@ -100,6 +100,9 @@ type RoomWithParticipants struct {
 	// Partial Webhookだけで作られ、参加者がそろっていない可能性があるかどうか
 	Partial bool `json:"-"`
 
+	// LastJoinedAt 参加のWebhookを最後に受け取った時刻
+	LastJoinedAt time.Time `json:"-"`
+
 	// RoomID ルームのID
 	RoomID uuid.UUID `json:"roomId"`
 }
@@ -138,6 +141,9 @@ type RoomStateManager interface {
 
 	// RemoveRoomState ルーム状態を削除
 	RemoveRoomState(roomID string)
+
+	// RemoveMissingRoomState startedAt以降の問い合わせでLiveKitになかったルームを、その間に参加者が入っていなければ削除
+	RemoveMissingRoomState(roomID string, startedAt time.Time)
 
 	// GetRoomsByLiveKitServer LiveKitサーバーからルーム一覧を取得
 	GetRoomsByLiveKitServer(ctx context.Context) (*livekit.ListRoomsResponse, error)

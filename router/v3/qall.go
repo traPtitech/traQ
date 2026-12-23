@@ -386,15 +386,15 @@ func (h *Handlers) loadRoomState(ctx context.Context, roomID uuid.UUID) (*qall.R
 		return nil, err
 	}
 	if len(rooms.Rooms) == 0 {
-		h.QallRepo.RemoveRoomState(roomID.String())
-		return nil, nil
+		h.QallRepo.RemoveMissingRoomState(roomID.String(), startedAt)
+		return h.QallRepo.GetRoomState(roomID.String()), nil
 	}
 	participants, err := client.ListParticipants(ctx, &livekit.ListParticipantsRequest{Room: roomID.String()})
 	if err != nil {
 		var twErr twirp.Error
 		if errors.As(err, &twErr) && twErr.Code() == twirp.NotFound {
-			h.QallRepo.RemoveRoomState(roomID.String())
-			return nil, nil
+			h.QallRepo.RemoveMissingRoomState(roomID.String(), startedAt)
+			return h.QallRepo.GetRoomState(roomID.String()), nil
 		}
 		return nil, err
 	}
@@ -751,7 +751,7 @@ func (h *Handlers) enforceSpeakingPermissions(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		if room.IsWebinar && len(room.Publishers) > 0 {
+		if room.IsWebinar {
 			h.enforceRoomSpeakingPermissions(ctx, room.RoomID.String())
 		}
 	}
@@ -806,7 +806,7 @@ func (h *Handlers) correctSpeakingPermission(ctx context.Context, roomName strin
 		return nil
 	}
 	roomState := h.QallRepo.GetRoomState(roomName)
-	if roomState == nil || !roomState.IsWebinar {
+	if roomState == nil || !roomState.IsWebinar || len(roomState.Publishers) == 0 {
 		return nil
 	}
 	i := slices.IndexFunc(roomState.Participants, func(p qall.Participant) bool { return p.Identity == identity })

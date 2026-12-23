@@ -20,7 +20,7 @@ type fakeLiveKit struct {
 
 	beforeUpdateRoomMetadata map[string]func()
 	failingUpdates           map[string]int
-	roomsFinishedOnList      map[string]bool
+	roomsFinishedOnList      map[string]func()
 }
 
 func newFakeLiveKit() (*fakeLiveKit, *httptest.Server) {
@@ -29,7 +29,7 @@ func newFakeLiveKit() (*fakeLiveKit, *httptest.Server) {
 		participants: map[string][]*livekit.ParticipantInfo{},
 
 		failingUpdates:      map[string]int{},
-		roomsFinishedOnList: map[string]bool{},
+		roomsFinishedOnList: map[string]func(){},
 	}
 	return f, httptest.NewServer(livekit.NewRoomServiceServer(f))
 }
@@ -56,11 +56,11 @@ func (f *fakeLiveKit) failUpdates(room string, count int) {
 	f.failingUpdates[room] = count
 }
 
-// finishRoomOnList は次にルーム一覧を取得したときにルームが終了しているようにする
-func (f *fakeLiveKit) finishRoomOnList(room string) {
+// finishRoomOnList は次にルーム一覧を取得したときにルームが終了しているようにし、応答の前にthenを呼ぶ
+func (f *fakeLiveKit) finishRoomOnList(room string, then func()) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.roomsFinishedOnList[room] = true
+	f.roomsFinishedOnList[room] = then
 }
 
 func (f *fakeLiveKit) canPublish(room, identity string) bool {
@@ -113,9 +113,10 @@ func (f *fakeLiveKit) ListRooms(_ context.Context, req *livekit.ListRoomsRequest
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, name := range req.Names {
-		if f.roomsFinishedOnList[name] {
+		if then, ok := f.roomsFinishedOnList[name]; ok {
 			delete(f.rooms, name)
 			delete(f.participants, name)
+			then()
 		}
 	}
 	res := &livekit.ListRoomsResponse{}
