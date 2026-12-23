@@ -25,7 +25,7 @@ type fetchResult struct {
 }
 
 type ServiceImpl struct {
-	config Config
+	parser *ogpparser.Parser
 	repo   repository.Repository
 	logger *zap.Logger
 
@@ -37,7 +37,7 @@ type ServiceImpl struct {
 
 func NewServiceImpl(repo repository.Repository, logger *zap.Logger, config Config) (Service, error) {
 	s := &ServiceImpl{
-		config: config,
+		parser: ogpparser.NewParser(config.YouTubeAPIKey, logger),
 		repo:   repo,
 		logger: logger,
 
@@ -122,7 +122,7 @@ func (s *ServiceImpl) getMetaOrCreate(ctx context.Context, urlStr string) (res f
 		return fetchResult{}, err
 	}
 
-	og, meta, err := ogpparser.ParseMetaForURL(u, s.config.YouTubeAPIKey)
+	og, meta, err := s.parser.ParseMetaForURL(u)
 	if err != nil {
 		switch err {
 		case ogpparser.ErrClient, ogpparser.ErrParse, ogpparser.ErrNetwork, ogpparser.ErrContentTypeNotSupported, ogpparser.ErrNotAllowed:

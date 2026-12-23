@@ -2,13 +2,17 @@ package ogpparser
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 )
 
 type youtubeTransport func(*http.Request) (*http.Response, error)
@@ -49,6 +53,20 @@ func TestExtractYouTubeVideoID(t *testing.T) {
 	}
 
 	for _, s := range []string{
+		"youtu.be/" + id + "/",
+		"youtube.com/shorts/" + id + "/",
+		"youtube.com/watch/?v=" + id,
+	} {
+		u, err := url.Parse("https://" + s)
+		require.NoError(t, err)
+
+		require.Equal(t, id, extractYouTubeVideoID(u), s)
+	}
+
+	for _, s := range []string{
+		"youtube.com:8443/watch?v=" + id,
+		"youtu.be:443/" + id,
+		"youtube-nocookie.com/other/" + id,
 		"youtube.com.evil.org/watch?v=" + id,
 		"youtube.com@evil.org/watch?v=" + id,
 		"youtu.be/" + id + "/x",
@@ -83,8 +101,9 @@ func TestYouTubeMetadata(t *testing.T) {
 	u, err := url.Parse("https://youtu.be/abc_DEF-123?t=10")
 	require.NoError(t, err)
 
-	newClient := func(t *testing.T, body string) http.Client {
-		return http.Client{
+	newParser := func(t *testing.T, body string) *Parser {
+		p := NewParser("test-key", nil)
+		p.client = &http.Client{
 			Transport: youtubeTransport(func(r *http.Request) (*http.Response, error) {
 				require.Equal(t, http.MethodGet, r.Method)
 				require.Equal(t, "https://youtube.googleapis.com/youtube/v3/videos?id=abc_DEF-123&part=snippet%2Cstatus", r.URL.String())
@@ -94,6 +113,7 @@ func TestYouTubeMetadata(t *testing.T) {
 				return youtubeResponse(http.StatusOK, body), nil
 			}),
 		}
+		return p
 	}
 
 	t.Run("embeddable video", func(t *testing.T) {
@@ -121,7 +141,7 @@ func TestYouTubeMetadata(t *testing.T) {
 		  ]
 		}`
 
-		og, meta, err := parseMetaForURL(u, "test-key", newClient(t, body))
+		og, meta, err := newParser(t, body).ParseMetaForURL(u)
 		require.NoError(t, err)
 
 		require.Equal(t, "YouTube", og.SiteName)
@@ -175,7 +195,7 @@ func TestYouTubeMetadata(t *testing.T) {
 		  ]
 		}`
 
-		og, meta, err := parseMetaForURL(u, "test-key", newClient(t, body))
+		og, meta, err := newParser(t, body).ParseMetaForURL(u)
 		require.NoError(t, err)
 
 		require.Equal(t, "high", og.Images[0].URL)
@@ -197,29 +217,46 @@ func TestYouTubeMetadata(t *testing.T) {
 		  ]
 		}`
 
-		og, _, err := parseMetaForURL(u, "test-key", newClient(t, body))
+		og, _, err := newParser(t, body).ParseMetaForURL(u)
 		require.NoError(t, err)
 
 		require.Empty(t, og.Images)
 		require.Equal(t, uint64(1280), og.Videos[0].Width)
 		require.Equal(t, uint64(720), og.Videos[0].Height)
-
 	})
 }
 
+func TestTruncateYouTubeDescription(t *testing.T) {
+	description := strings.Repeat("動画", 250)
+	require.Equal(t, description, truncateYouTubeDescription(description))
+
+	got := truncateYouTubeDescription(description + "の説明")
+	require.True(t, utf8.ValidString(got))
+	require.Equal(t, description+"...", got)
+}
+
 func TestYouTubeFallback(t *testing.T) {
-	u, err := url.Parse("https://youtube.com/watch?v=abc_DEF-123")
-	require.NoError(t, err)
+	const videoURL = "https://youtube.com/watch?v=abc_DEF-123"
 
 	tests := []struct {
-		name string
-		code int
-		body string
+		rawURL      string
+		disabled    bool
+		name        string
+		code        int
+		unavailable bool
+		body        string
 	}{
 		{
-			name: "disabled",
-			code: 0,
-			body: "",
+			name:     "disabled",
+			disabled: true,
+		},
+		{
+			name:   "channel",
+			rawURL: "https://www.youtube.com/channel/abc_DEF-123",
+		},
+		{
+			name:   "explicit port",
+			rawURL: "https://youtube.com:8443/watch?v=abc_DEF-123",
 		},
 		{
 			name: "timeout",
@@ -252,13 +289,15 @@ func TestYouTubeFallback(t *testing.T) {
 			body: "{",
 		},
 		{
-			name: "empty",
-			code: 200,
-			body: `{"items":[]}`,
+			name:        "empty",
+			unavailable: true,
+			code:        200,
+			body:        `{"items":[]}`,
 		},
 		{
-			name: "private",
-			code: http.StatusOK,
+			name:        "private",
+			unavailable: true,
+			code:        http.StatusOK,
 			body: `{
 			  "items": [
 			    {
@@ -273,8 +312,9 @@ func TestYouTubeFallback(t *testing.T) {
 			}`,
 		},
 		{
-			name: "deleted",
-			code: http.StatusOK,
+			name:        "deleted",
+			unavailable: true,
+			code:        http.StatusOK,
 			body: `{
 			  "items": [
 			    {
@@ -297,13 +337,22 @@ func TestYouTubeFallback(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			rawURL := tc.rawURL
+			if rawURL == "" {
+				rawURL = videoURL
+			}
+			u, err := url.Parse(rawURL)
+			require.NoError(t, err)
+
 			key := "test-key"
-			if tc.code == 0 {
+			if tc.disabled {
 				key = ""
 			}
 
 			calls := 0
-			c := http.Client{
+			core, logs := observer.New(zap.WarnLevel)
+			p := NewParser(key, zap.New(core))
+			p.client = &http.Client{
 				Transport: youtubeTransport(func(r *http.Request) (*http.Response, error) {
 					calls++
 
@@ -324,14 +373,33 @@ func TestYouTubeFallback(t *testing.T) {
 				}),
 			}
 
-			og, _, err := parseMetaForURL(u, key, c)
+			og, _, err := p.ParseMetaForURL(u)
 			require.NoError(t, err)
 
 			require.Equal(t, "HTML", og.Title)
-			if key == "" {
+			require.Nil(t, p.client.CheckRedirect)
+			if tc.code == 0 {
 				require.Equal(t, 1, calls)
-			} else {
-				require.Equal(t, 2, calls)
+				require.Zero(t, logs.Len())
+				return
+			}
+
+			require.Equal(t, 2, calls)
+			if tc.unavailable {
+				require.Zero(t, logs.Len())
+				return
+			}
+
+			require.Equal(t, 1, logs.Len())
+			entry := logs.All()[0]
+			require.Equal(t, zap.WarnLevel, entry.Level)
+			require.NotContains(t, entry.Message, key)
+			fields := entry.ContextMap()
+			require.NotContains(t, fmt.Sprint(fields), key)
+			require.Equal(t, "abc_DEF-123", fields["videoID"])
+			require.NotEmpty(t, fields["error"])
+			if tc.code > 0 {
+				require.EqualValues(t, tc.code, fields["status"])
 			}
 		})
 	}

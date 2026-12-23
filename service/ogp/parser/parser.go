@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/dyatlov/go-opengraph/opengraph"
+	"go.uber.org/zap"
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
 	"golang.org/x/net/html/charset"
@@ -29,16 +30,31 @@ type DefaultPageMeta struct {
 	Title, Description, URL, Image string
 }
 
-// ParseMetaForURL 指定したURLのメタタグをパースした結果を返します。
-func ParseMetaForURL(u *url.URL, youtubeAPIKey string) (*opengraph.OpenGraph, *DefaultPageMeta, error) {
-	return parseMetaForURL(u, youtubeAPIKey, client)
+// Parser URLからOGPとページのメタデータを取得する。
+type Parser struct {
+	client        *http.Client
+	youtubeAPIKey string
+	logger        *zap.Logger
 }
 
-func parseMetaForURL(u *url.URL, youtubeAPIKey string, client http.Client) (*opengraph.OpenGraph, *DefaultPageMeta, error) {
+func NewParser(youtubeAPIKey string, logger *zap.Logger) *Parser {
+	if logger == nil {
+		logger = zap.NewNop()
+	}
+
+	return &Parser{
+		client:        &client,
+		youtubeAPIKey: youtubeAPIKey,
+		logger:        logger,
+	}
+}
+
+// ParseMetaForURL 指定したURLのメタタグをパースした結果を返します。
+func (p *Parser) ParseMetaForURL(u *url.URL) (*opengraph.OpenGraph, *DefaultPageMeta, error) {
 	_ = requestLimiter.Acquire(context.Background(), 1)
 	defer requestLimiter.Release(1)
 
-	og, meta, isSpecialDomain, err := FetchSpecialDomainInfo(u, youtubeAPIKey, client)
+	og, meta, isSpecialDomain, err := p.FetchSpecialDomainInfo(u)
 	if isSpecialDomain && err == nil {
 		return og, meta, nil
 	}
@@ -50,7 +66,7 @@ func parseMetaForURL(u *url.URL, youtubeAPIKey string, client http.Client) (*ope
 
 	req.Header.Add("user-agent", userAgent)
 
-	resp, err := client.Do(req)
+	resp, err := p.client.Do(req)
 	if err != nil {
 		return nil, nil, ErrNetwork
 	}
