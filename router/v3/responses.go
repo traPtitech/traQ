@@ -14,7 +14,8 @@ type Channel struct {
 	ID              uuid.UUID              `json:"id"`
 	Name            string                 `json:"name"`
 	ParentID        optional.Of[uuid.UUID] `json:"parentId"`
-	ParentMessageID optional.Of[uuid.UUID] `json:"parentMessageId"`
+	ParentMessageID *uuid.UUID             `json:"parentMessageId,omitempty"`
+	CreatorID       *uuid.UUID             `json:"creatorId,omitempty"`
 	Topic           string                 `json:"topic"`
 	Children        []uuid.UUID            `json:"children"`
 	Archived        bool                   `json:"archived"`
