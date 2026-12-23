@@ -4,7 +4,7 @@ import (
 	"context"
 
 	"github.com/gofrs/uuid"
-	traqruntime "github.com/traPtitech/traq-flavored-markdown/packages/runtimes/traq/go"
+	"github.com/traPtitech/traq-flavored-markdown"
 )
 
 // ReplaceMapper resolves application identities for the Rust embedding plan.
@@ -29,21 +29,21 @@ func (re *Replacer) Replace(ctx context.Context, source string) (string, error) 
 		return "", err
 	}
 
-	return traqruntime.EmbedReferences(source, plan, re.resolve)
+	return plan.Apply(re.resolve)
 }
 
-func (re *Replacer) resolve(kind traqruntime.ReferenceKind, name string) (string, bool) {
+func (re *Replacer) resolve(kind tfm.ReferenceKind, name string) (string, bool) {
 	var id uuid.UUID
 	var found bool
 
 	switch kind {
-	case traqruntime.ReferenceKindUser:
+	case tfm.ReferenceKindUser:
 		id, found = re.mapper.User(name)
 
-	case traqruntime.ReferenceKindGroup:
+	case tfm.ReferenceKindGroup:
 		id, found = re.mapper.Group(name)
 
-	case traqruntime.ReferenceKindChannel:
+	case tfm.ReferenceKindChannel:
 		id, found = re.mapper.Channel(name)
 	}
 

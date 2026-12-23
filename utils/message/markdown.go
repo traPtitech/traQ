@@ -7,18 +7,15 @@ import (
 	"time"
 
 	"github.com/gofrs/uuid"
-	traqprofile "github.com/traPtitech/traq-flavored-markdown/packages/profiles/traq/go"
-	traqruntime "github.com/traPtitech/traq-flavored-markdown/packages/runtimes/traq/go"
-	markdown "github.com/traPtitech/traq-flavored-markdown/packages/sdk/go"
+	"github.com/traPtitech/traq-flavored-markdown"
 )
 
 type markdownRuntime struct {
-	mu        sync.RWMutex
-	origin    string
-	runtime   *traqruntime.Runtime
-	parser    *markdown.Parser
-	extractor *traqruntime.Extractor
-	renderer  *traqruntime.PlainTextRenderer
+	mu         sync.RWMutex
+	origin     string
+	runtime    *tfm.Runtime
+	messages   *tfm.Parser[*ParseResult]
+	references *tfm.Parser[tfm.ReferenceEmbeddingPlan]
 }
 
 var markdownState = markdownRuntime{origin: "http://localhost:3000"}
@@ -28,67 +25,71 @@ func SetOrigin(origin string) {
 	markdownState.mu.Lock()
 	defer markdownState.mu.Unlock()
 
-	markdownState.origin = origin
-	markdownState.closeInstancesLocked()
-}
-
-func (state *markdownRuntime) initializedLocked() bool {
-	return state.runtime != nil && state.parser != nil && state.extractor != nil && state.renderer != nil
+	if markdownState.origin != origin {
+		markdownState.origin = origin
+		_ = markdownState.closeLocked()
+	}
 }
 
 func (state *markdownRuntime) initializeLocked(ctx context.Context) error {
-	if state.runtime == nil {
-		runtime, err := traqruntime.NewRuntime(ctx)
-		if err != nil {
-			return err
-		}
-
-		state.runtime = runtime
+	if state.runtime != nil {
+		return nil
 	}
 
-	var err error
-	if state.parser == nil {
-		state.parser, err = state.runtime.NewParser(ctx, traqprofile.V1())
-		if err != nil {
-			return err
+	runtime, err := tfm.NewRuntime(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if state.runtime == nil {
+			_ = runtime.Close()
 		}
+	}()
+
+	grammar, err := runtime.Compile(ctx, tfm.V1())
+	if err != nil {
+		return err
 	}
 
-	if state.extractor == nil {
-		state.extractor, err = state.runtime.NewExtractor(ctx, traqruntime.ExtractorOptions{Origin: state.origin})
-		if err != nil {
-			return err
-		}
+	extractor, err := runtime.NewMessageExtractor(ctx, tfm.MessageExtractorOptions{Origin: state.origin})
+	if err != nil {
+		return err
 	}
 
-	if state.renderer == nil {
-		state.renderer, err = state.runtime.NewPlainTextRenderer(ctx, traqruntime.PlainTextOptions{Origin: state.origin})
-		if err != nil {
-			return err
-		}
+	renderer, err := runtime.NewPlainTextRenderer(ctx, tfm.PlainTextRendererOptions{Origin: state.origin})
+	if err != nil {
+		return err
 	}
+
+	messages, err := grammar.WithOutput(ctx, tfm.Combine(extractor, renderer, adaptExtraction))
+	if err != nil {
+		return err
+	}
+
+	references, err := grammar.WithOutput(ctx, tfm.PlanReferenceEmbedding())
+	if err != nil {
+		return err
+	}
+
+	state.runtime = runtime
+	state.messages = messages
+	state.references = references
 
 	return nil
 }
 
-func (state *markdownRuntime) closeInstancesLocked() {
-	if state.parser != nil {
-		_ = state.parser.Close()
-		state.parser = nil
+func (state *markdownRuntime) closeLocked() error {
+	if state.runtime == nil {
+		return nil
 	}
 
-	if state.extractor != nil {
-		_ = state.extractor.Close()
-		state.extractor = nil
-	}
-
-	if state.renderer != nil {
-		_ = state.renderer.Close()
-		state.renderer = nil
-	}
+	err := state.runtime.Close()
+	state.runtime = nil
+	state.messages = nil
+	state.references = nil
+	return err
 }
 
-// InitializeMarkdown compiles and checks the embedded parser before startup.
 func InitializeMarkdown(ctx context.Context) error {
 	markdownState.mu.Lock()
 	defer markdownState.mu.Unlock()
@@ -96,127 +97,68 @@ func InitializeMarkdown(ctx context.Context) error {
 	return markdownState.initializeLocked(ctx)
 }
 
-// CloseMarkdown releases the compiled module and its instances.
 func CloseMarkdown() error {
 	markdownState.mu.Lock()
 	defer markdownState.mu.Unlock()
 
-	if markdownState.runtime == nil {
-		return nil
-	}
-
-	err := markdownState.runtime.Close()
-	markdownState.runtime = nil
-	markdownState.parser = nil
-	markdownState.extractor = nil
-	markdownState.renderer = nil
-	return err
+	return markdownState.closeLocked()
 }
 
-// Parse collects extraction and notification text in a single Wasm call.
 func Parse(ctx context.Context, text string) (*ParseResult, error) {
-	var result *ParseResult
-	err := markdownState.withDocument(ctx, text, func(ctx context.Context, document *markdown.DocumentBuilder, extractor *traqruntime.Extractor, renderer *traqruntime.PlainTextRenderer) error {
-		extractionRef := extractor.Extract(document)
-		notificationRef := renderer.Render(document)
-		results, err := document.Collect(ctx)
-		if err != nil {
-			return err
-		}
-
-		extraction, err := extractionRef.Get(results)
-		if err != nil {
-			return err
-		}
-
-		notification, err := notificationRef.Get(results)
-		if err != nil {
-			return err
-		}
-
-		result = adaptExtraction(extraction, notification)
-		return nil
-	})
-
-	return result, err
+	return parseWith(ctx, text, &markdownState.messages)
 }
 
-func planReferenceEmbedding(ctx context.Context, text string) (traqruntime.ReferenceEmbeddingPlan, error) {
-	var plan traqruntime.ReferenceEmbeddingPlan
-	err := markdownState.withDocument(ctx, text, func(ctx context.Context, document *markdown.DocumentBuilder, _ *traqruntime.Extractor, _ *traqruntime.PlainTextRenderer) error {
-		ref := traqruntime.PlanReferenceEmbedding(document)
-		results, err := document.Collect(ctx)
-		if err != nil {
-			return err
-		}
-
-		plan, err = ref.Get(results)
-		return err
-	})
-
-	return plan, err
+func planReferenceEmbedding(ctx context.Context, text string) (tfm.ReferenceEmbeddingPlan, error) {
+	return parseWith(ctx, text, &markdownState.references)
 }
 
-func (state *markdownRuntime) withDocument(ctx context.Context, text string, consume func(context.Context, *markdown.DocumentBuilder, *traqruntime.Extractor, *traqruntime.PlainTextRenderer) error) error {
+func parseWith[T any](ctx context.Context, text string, parser **tfm.Parser[T]) (T, error) {
+	var zero T
 	if err := ctx.Err(); err != nil {
-		return err
+		return zero, err
 	}
 
-	for {
-		state.mu.RLock()
-		if !state.initializedLocked() {
-			state.mu.RUnlock()
-
-			state.mu.Lock()
-			var err error
-			if !state.initializedLocked() {
-				err = state.initializeLocked(ctx)
-			}
-			state.mu.Unlock()
-			if err != nil {
-				return fmt.Errorf("initialize Markdown: %w", err)
-			}
-			continue
+	markdownState.mu.RLock()
+	for markdownState.runtime == nil {
+		markdownState.mu.RUnlock()
+		if err := InitializeMarkdown(ctx); err != nil {
+			return zero, fmt.Errorf("initialize Markdown: %w", err)
 		}
-
-		parser := state.parser
-		operationCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		err := consume(operationCtx, parser.Parse(text), state.extractor, state.renderer)
-		cancel()
-		state.mu.RUnlock()
-
-		if err == nil {
-			return nil
-		}
-
-		// Cancellation may close an instance. Recreate instances on the next request.
-		state.mu.Lock()
-		if state.parser == parser {
-			state.closeInstancesLocked()
-		}
-		state.mu.Unlock()
-		return fmt.Errorf("process Markdown: %w", err)
+		markdownState.mu.RLock()
 	}
+	defer markdownState.mu.RUnlock()
+
+	operationCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+
+	result, err := (*parser).Parse(operationCtx, text)
+	if err != nil {
+		return zero, fmt.Errorf("process Markdown: %w", err)
+	}
+
+	return result, nil
 }
 
-func adaptExtraction(result traqruntime.Extraction, notification string) *ParseResult {
+func adaptExtraction(result tfm.MessageExtraction, notification string) (*ParseResult, error) {
 	return &ParseResult{
 		Embeddings:       embeddedInfos(result.References.Embeddings),
-		PlainText:        result.MessageText,
+		PlainText:        result.MessageMarkdown,
 		notificationText: notification,
 		Mentions:         referenceIDs(result.References.Mentions),
 		GroupMentions:    referenceIDs(result.References.GroupMentions),
 		ChannelLink:      referenceIDs(result.References.ChannelLinks),
 		Attachments:      referenceIDs(result.Attachments),
 		Citation:         referenceIDs(result.Citations),
-	}
+	}, nil
 }
 
-func embeddedInfos(values []traqruntime.EmbeddedInfo) []*EmbeddedInfo {
+func embeddedInfos(values []EmbeddedInfo) []*EmbeddedInfo {
 	infos := make([]*EmbeddedInfo, len(values))
+
 	for i := range values {
 		infos[i] = &values[i]
 	}
+
 	return infos
 }
 
@@ -224,9 +166,12 @@ func referenceIDs(values []string) []uuid.UUID {
 	if len(values) == 0 {
 		return nil
 	}
+
 	ids := make([]uuid.UUID, len(values))
+
 	for i, value := range values {
 		ids[i] = uuid.Must(uuid.FromString(value))
 	}
+
 	return ids
 }
