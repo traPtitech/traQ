@@ -1,6 +1,7 @@
 package v3
 
 import (
+	"context"
 	"time"
 
 	"github.com/labstack/echo/v5"
@@ -52,6 +53,8 @@ type Handlers struct {
 	NonceManager   *mutil.NonceManager
 	Soundboard     qall.Soundboard
 	QallRepo       qall.RoomStateManager
+	// Lifetime サーバーの停止が始まるとキャンセルされる
+	Lifetime context.Context
 	Config
 }
 
@@ -82,6 +85,8 @@ type Config struct {
 
 // Setup APIルーティングを行います
 func (h *Handlers) Setup(e *echo.Group) {
+	h.QallRepo.OnRoomStateInitialized(func() { go h.enforceSpeakingPermissions(h.Lifetime) })
+
 	// middleware preparation
 	requires := middlewares.AccessControlMiddlewareGenerator(h.RBAC)
 	bodyLimit := middlewares.RequestBodyLengthLimit

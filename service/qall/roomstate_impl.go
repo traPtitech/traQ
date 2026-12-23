@@ -37,6 +37,8 @@ type Repository struct {
 
 	publishMu        sync.Mutex
 	publishedVersion uint64
+
+	onInitialized func()
 }
 
 // GetState 現在のルーム状態を取得
@@ -63,7 +65,21 @@ func (r *Repository) InitializeRoomState(ctx context.Context) error {
 		}
 		return changed
 	})
+
+	r.mu.RLock()
+	onInitialized := r.onInitialized
+	r.mu.RUnlock()
+	if onInitialized != nil {
+		onInitialized()
+	}
 	return nil
+}
+
+// OnRoomStateInitialized InitializeRoomStateが成功したときに呼ぶ関数を登録
+func (r *Repository) OnRoomStateInitialized(fn func()) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.onInitialized = fn
 }
 
 // AddLoadedRoomState startedAt以降にLiveKitから読み込んだルームを、その間に届いたイベントを上書きせずに追加
@@ -94,7 +110,13 @@ func (r *Repository) mergeLoadedRoom(room RoomWithParticipants, startedAt time.T
 		return true
 	}
 
-	changed := false
+	changed := r.RoomState[i].Partial
+	if changed {
+		r.RoomState[i].Partial = false
+		r.RoomState[i].IsWebinar = room.IsWebinar
+		r.RoomState[i].Metadata = room.Metadata
+		r.RoomState[i].Publishers = room.Publishers
+	}
 	for _, p := range room.Participants {
 		if r.removedSince(p.Identity, startedAt) {
 			continue
@@ -145,7 +167,9 @@ func (r *Repository) AddParticipantToRoomState(room *livekit.Room, participant *
 			if err != nil {
 				return false
 			}
-			r.RoomState = append(r.RoomState, RoomStateFromLiveKit(roomID, room.Metadata))
+			state := RoomStateFromLiveKit(roomID, room.Metadata)
+			state.Partial = true
+			r.RoomState = append(r.RoomState, state)
 			i = len(r.RoomState) - 1
 		}
 

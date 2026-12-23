@@ -20,12 +20,14 @@ import (
 	"github.com/livekit/protocol/webhook"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
 	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/session"
 	"github.com/traPtitech/traQ/service/qall"
+	"github.com/traPtitech/traQ/utils/optional"
 )
 
 func TestHandlers_GetQallEndpoints(t *testing.T) {
@@ -419,6 +421,28 @@ func TestHandlers_PlaySoundboardItem_Webinar(t *testing.T) {
 		Status(http.StatusForbidden)
 }
 
+func TestHandlers_PlaySoundboardItem_RoomFinishedDuringTheCheck(t *testing.T) {
+	t.Parallel()
+
+	env := Setup(t, common1)
+	owner := env.CreateUser(t, rand)
+	soundID := uuid.Must(uuid.NewV7())
+	require.NoError(t, env.Repository.CreateSoundboardItem(context.TODO(), repository.CreateSoundboardItemArgs{
+		SoundID:   soundID,
+		SoundName: "finished",
+		CreatorID: owner.GetID(),
+	}))
+	roomID := uuid.Must(uuid.NewV4())
+	env.LiveKit.addRoom(roomID.String(), webinarMetadata(t, owner.GetID()), participantInfo(owner.GetID(), true))
+	env.LiveKit.finishRoomOnList(roomID.String())
+
+	env.R(t).POST("/api/v3/qall/soundboard/play").
+		WithCookie(session.CookieName, env.S(t, owner.GetID())).
+		WithJSON(map[string]string{"soundId": soundID.String(), "roomName": roomID.String()}).
+		Expect().
+		Status(http.StatusNotFound)
+}
+
 func tokenCanPublish(t *testing.T, token string) bool {
 	t.Helper()
 	v, err := auth.ParseAPIToken(token)
@@ -521,6 +545,168 @@ func TestHandlers_PatchRoomParticipants_Success(t *testing.T) {
 	metadata := qall.ParseMetadata(env.LiveKit.room(roomID.String()).Metadata)
 	assert.ElementsMatch(t, []uuid.UUID{owner.GetID(), listener.GetID()}, metadata.Publishers)
 	assert.True(t, metadata.IsWebinar)
+}
+
+func patchParticipants(t *testing.T, env *Env, userID uuid.UUID, roomID uuid.UUID, updates ...roomParticipantUpdate) *httpexpect.Response {
+	t.Helper()
+	return env.R(t).PATCH("/api/v3/qall/rooms/"+roomID.String()+"/participants").
+		WithCookie(session.CookieName, env.S(t, userID)).
+		WithJSON(map[string]any{"users": updates}).
+		Expect()
+}
+
+func TestHandlers_PatchRoomParticipants_RetriesFailedUpdates(t *testing.T) {
+	t.Parallel()
+
+	env := Setup(t, common1)
+	owner := env.CreateUser(t, rand)
+	next := env.CreateUser(t, rand)
+	roomID := uuid.Must(uuid.NewV4())
+	ownerInfo := participantInfo(owner.GetID(), true)
+	env.LiveKit.addRoom(roomID.String(), webinarMetadata(t, owner.GetID(), next.GetID()), ownerInfo, participantInfo(next.GetID(), true))
+	env.LiveKit.failUpdates(roomID.String(), 1)
+
+	patchParticipants(t, env, owner.GetID(), roomID, roomParticipantUpdate{UserID: owner.GetID().String(), CanPublish: new(false)}).
+		Status(http.StatusOK).
+		JSON().Object().Value("results").Array().Value(0).Object().Value("status").IsEqual("error")
+	require.True(t, env.LiveKit.canPublish(roomID.String(), ownerInfo.Identity))
+
+	require.Eventually(t, func() bool { return !env.LiveKit.canPublish(roomID.String(), ownerInfo.Identity) }, 10*time.Second, 50*time.Millisecond,
+		"the failed revocation must be retried")
+}
+
+func TestHandlers_PatchRoomParticipants_LoadsRoomsKnownOnlyFromWebhooks(t *testing.T) {
+	t.Parallel()
+
+	env := Setup(t, common1)
+	owner := env.CreateUser(t, rand)
+	speaker := env.CreateUser(t, rand)
+	roomID := uuid.Must(uuid.NewV4())
+	metadata := webinarMetadata(t, owner.GetID(), speaker.GetID())
+	ownerInfo := participantInfo(owner.GetID(), true)
+	speakerInfo := participantInfo(speaker.GetID(), true)
+	env.LiveKit.addRoom(roomID.String(), metadata, speakerInfo, ownerInfo)
+	postParticipantJoined(t, env, roomID, metadata, ownerInfo)
+	require.Len(t, env.QallRepo.GetRoomState(roomID.String()).Participants, 1)
+
+	patchParticipants(t, env, owner.GetID(), roomID, roomParticipantUpdate{UserID: speaker.GetID().String(), CanPublish: new(false)}).
+		Status(http.StatusOK)
+
+	assert.False(t, env.LiveKit.canPublish(roomID.String(), speakerInfo.Identity))
+	assert.True(t, env.LiveKit.canPublish(roomID.String(), ownerInfo.Identity))
+	assert.Len(t, env.QallRepo.GetRoomState(roomID.String()).Participants, 2)
+}
+
+func TestHandlers_PatchRoomParticipants_KeepsAnActivePublisher(t *testing.T) {
+	t.Parallel()
+
+	env := Setup(t, common1)
+	owner := env.CreateUser(t, rand)
+	suspended := env.CreateUser(t, rand)
+	offline := env.CreateUser(t, rand)
+	require.NoError(t, env.Repository.UpdateUser(context.TODO(), suspended.GetID(), repository.UpdateUserArgs{
+		UserState: optional.From(model.UserAccountStatusSuspended),
+	}))
+
+	patch := func(t *testing.T, publishers ...uuid.UUID) (*httpexpect.Response, uuid.UUID) {
+		t.Helper()
+		roomID := uuid.Must(uuid.NewV4())
+		env.LiveKit.addRoom(roomID.String(), webinarMetadata(t, publishers...), participantInfo(owner.GetID(), true))
+		return patchParticipants(t, env, owner.GetID(), roomID, roomParticipantUpdate{UserID: owner.GetID().String(), CanPublish: new(false)}), roomID
+	}
+
+	t.Run("bad request (only a suspended user is left)", func(t *testing.T) {
+		t.Parallel()
+		res, roomID := patch(t, owner.GetID(), suspended.GetID())
+		res.Status(http.StatusBadRequest)
+		assert.Equal(t, []uuid.UUID{owner.GetID(), suspended.GetID()}, qall.ParseMetadata(env.LiveKit.room(roomID.String()).Metadata).Publishers)
+	})
+
+	t.Run("an active user who is offline counts", func(t *testing.T) {
+		t.Parallel()
+		res, roomID := patch(t, owner.GetID(), suspended.GetID(), offline.GetID())
+		res.Status(http.StatusOK)
+		assert.Equal(t, []uuid.UUID{suspended.GetID(), offline.GetID()}, qall.ParseMetadata(env.LiveKit.room(roomID.String()).Metadata).Publishers)
+	})
+}
+
+func TestHandlers_PatchRoomParticipants_AppliesTheFinalValueOnce(t *testing.T) {
+	t.Parallel()
+
+	env := Setup(t, common1)
+	owner := env.CreateUser(t, rand)
+	listener := env.CreateUser(t, rand)
+	roomID := uuid.Must(uuid.NewV4())
+	listenerInfo := participantInfo(listener.GetID(), false)
+	env.LiveKit.addRoom(roomID.String(), webinarMetadata(t, owner.GetID()), participantInfo(owner.GetID(), true), listenerInfo)
+
+	id := listener.GetID().String()
+	results := patchParticipants(t, env, owner.GetID(), roomID,
+		roomParticipantUpdate{UserID: id, CanPublish: new(true)},
+		roomParticipantUpdate{UserID: id, CanPublish: new(false)},
+		roomParticipantUpdate{UserID: strings.ToUpper(id), CanPublish: new(true)},
+	).Status(http.StatusOK).JSON().Object().Value("results").Array()
+	results.Length().IsEqual(3)
+	for _, result := range results.Iter() {
+		result.Object().Value("participantId").IsEqual(id)
+		result.Object().Value("status").IsEqual("success")
+	}
+
+	updates := env.LiveKit.updatesFor(roomID.String())
+	require.Len(t, updates, 1)
+	assert.True(t, updates[0].Permission.CanPublish)
+}
+
+func TestHandlers_EnforcesSpeakingPermissionsOfRoomsLoadedAtStartup(t *testing.T) {
+	t.Parallel()
+
+	env := Setup(t, s3)
+	owner := uuid.Must(uuid.NewV7())
+	removedInfo := participantInfo(uuid.Must(uuid.NewV7()), true)
+	ownerInfo := participantInfo(owner, true)
+	roomID := uuid.Must(uuid.NewV4())
+	env.LiveKit.addRoom(roomID.String(), webinarMetadata(t, owner), ownerInfo, removedInfo)
+	legacyID := uuid.Must(uuid.NewV4())
+	legacyInfo := participantInfo(owner, true)
+	env.LiveKit.addRoom(legacyID.String(), webinarMetadata(t), legacyInfo)
+
+	require.NoError(t, env.QallRepo.InitializeRoomState(context.Background()))
+
+	require.Eventually(t, func() bool { return !env.LiveKit.canPublish(roomID.String(), removedInfo.Identity) }, 10*time.Second, 20*time.Millisecond,
+		"a session that is not in the saved list must lose the speaking permission")
+	assert.True(t, env.LiveKit.canPublish(roomID.String(), ownerInfo.Identity))
+	assert.True(t, env.LiveKit.canPublish(legacyID.String(), legacyInfo.Identity))
+}
+
+func TestHandlers_RetrySpeakingPermission_StopsWithTheServer(t *testing.T) {
+	t.Parallel()
+
+	env := Setup(t, common1)
+	owner := env.CreateUser(t, rand)
+	removed := env.CreateUser(t, rand)
+	roomID := uuid.Must(uuid.NewV4())
+	metadata := webinarMetadata(t, owner.GetID())
+	removedInfo := participantInfo(removed.GetID(), true)
+	env.LiveKit.addRoom(roomID.String(), metadata, removedInfo)
+	env.QallRepo.AddParticipantToRoomState(&livekit.Room{Name: roomID.String(), Metadata: metadata}, removedInfo)
+	env.LiveKit.failUpdates(roomID.String(), 1)
+
+	lifetime, stop := context.WithCancel(context.Background())
+	h := &Handlers{
+		QallRepo: env.QallRepo,
+		Logger:   zap.NewNop(),
+		Lifetime: lifetime,
+		Config: Config{
+			LiveKitHost:      env.liveKitServer.URL,
+			LiveKitAPIKey:    "key",
+			LiveKitAPISecret: "secret-secret-secret-secret-secret",
+		},
+	}
+	h.enforceSpeakingPermission(context.Background(), roomID.String(), removedInfo.Identity)
+	stop()
+
+	time.Sleep(speakingPermissionRetryDelays[0] + 500*time.Millisecond)
+	assert.Len(t, env.LiveKit.updatesFor(roomID.String()), 1)
 }
 
 func TestHandlers_PatchRoomMetadata_Webinar(t *testing.T) {

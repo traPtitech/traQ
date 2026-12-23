@@ -258,11 +258,15 @@ func (h *Handlers) PlaySoundboardItem(c *echo.Context) error {
 		return herror.InternalServerError(err)
 	}
 	roomState, err := h.loadRoomState(ctx, roomID)
+	canPublish := roomState != nil && roomState.CanPublish(userID)
 	unlock()
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
-	if roomState != nil && !roomState.CanPublish(userID) {
+	if roomState == nil {
+		return herror.NotFound("room not found")
+	}
+	if !canPublish {
 		return herror.Forbidden("you are not allowed to speak in this webinar")
 	}
 
@@ -367,11 +371,12 @@ func (k *keyedMutex) lock(ctx context.Context, key string) (func(), error) {
 var qallRoomLocks keyedMutex
 
 func (h *Handlers) loadRoomState(ctx context.Context, roomID uuid.UUID) (*qall.RoomWithParticipants, error) {
-	if roomState := h.QallRepo.GetRoomState(roomID.String()); roomState != nil {
-		return roomState, nil
+	cached := h.QallRepo.GetRoomState(roomID.String())
+	if cached != nil && !cached.Partial {
+		return cached, nil
 	}
 	if h.LiveKitHost == "" {
-		return nil, nil
+		return cached, nil
 	}
 
 	startedAt := time.Now()
@@ -381,13 +386,13 @@ func (h *Handlers) loadRoomState(ctx context.Context, roomID uuid.UUID) (*qall.R
 		return nil, err
 	}
 	if len(rooms.Rooms) == 0 {
-		return nil, nil
+		return cached, nil
 	}
 	participants, err := client.ListParticipants(ctx, &livekit.ListParticipantsRequest{Room: roomID.String()})
 	if err != nil {
 		var twErr twirp.Error
 		if errors.As(err, &twErr) && twErr.Code() == twirp.NotFound {
-			return nil, nil
+			return cached, nil
 		}
 		return nil, err
 	}
@@ -504,6 +509,22 @@ type roomParticipantResult struct {
 
 const roomParticipantsUpdateMaxBytes = 64 << 10
 
+func (h *Handlers) hasActiveUser(ctx context.Context, userIDs ...uuid.UUID) (bool, error) {
+	for _, userID := range userIDs {
+		user, err := h.Repo.GetUser(ctx, userID, false)
+		if errors.Is(err, repository.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		if user.IsActive() {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // PatchRoomParticipants PATCH /qall/rooms/:roomID/participants
 func (h *Handlers) PatchRoomParticipants(c *echo.Context) error {
 	body, err := io.ReadAll(http.MaxBytesReader(c.Response(), c.Request().Body, roomParticipantsUpdateMaxBytes))
@@ -569,12 +590,12 @@ func (h *Handlers) PatchRoomParticipants(c *echo.Context) error {
 		targets = append(targets, target)
 		if *u.CanPublish {
 			if !slices.Contains(publishers, target) {
-				user, err := h.Repo.GetUser(ctx, target, false)
-				if errors.Is(err, repository.ErrNotFound) || (err == nil && !user.IsActive()) {
-					return herror.BadRequest("user not found")
-				}
+				active, err := h.hasActiveUser(ctx, target)
 				if err != nil {
 					return herror.InternalServerError(err)
+				}
+				if !active {
+					return herror.BadRequest("user not found")
 				}
 				publishers = append(publishers, target)
 			}
@@ -582,8 +603,12 @@ func (h *Handlers) PatchRoomParticipants(c *echo.Context) error {
 			publishers = slices.DeleteFunc(publishers, func(id uuid.UUID) bool { return id == target })
 		}
 	}
-	if len(publishers) == 0 {
-		return herror.BadRequest("at least one user must keep the speaking permission")
+	active, err := h.hasActiveUser(ctx, publishers...)
+	if err != nil {
+		return herror.InternalServerError(err)
+	}
+	if !active {
+		return herror.BadRequest("at least one active user must keep the speaking permission")
 	}
 
 	metadata := roomState.RoomMetadata()
@@ -595,7 +620,11 @@ func (h *Handlers) PatchRoomParticipants(c *echo.Context) error {
 
 	livekitClient := lksdk.NewRoomServiceClient(h.LiveKitHost, h.LiveKitAPIKey, h.LiveKitAPISecret)
 	results := make([]roomParticipantResult, 0, len(targets))
-	for _, target := range targets {
+	for i, target := range targets {
+		if first := slices.Index(targets, target); first < i {
+			results = append(results, results[first])
+			continue
+		}
 		canPublish := metadata.IsPublisher(target)
 		result := roomParticipantResult{ParticipantID: target.String(), Status: "success"}
 		for _, p := range roomState.Participants {
@@ -610,6 +639,7 @@ func (h *Handlers) PatchRoomParticipants(c *echo.Context) error {
 			if err != nil {
 				result.Status = "error"
 				result.ErrorMessage = err.Error()
+				go h.retrySpeakingPermission(h.Lifetime, roomID.String(), p.Identity)
 				continue
 			}
 			h.QallRepo.UpdateParticipantCanPublish(roomID.String(), p.Identity, canPublish)
@@ -710,13 +740,46 @@ func (h *Handlers) enforceSpeakingPermission(ctx context.Context, roomName strin
 		return
 	}
 	h.Logger.Error("failed to correct the speaking permission", zap.String("room", roomName), zap.String("participant", identity), zap.Error(err))
-	go h.retrySpeakingPermission(roomName, identity)
+	go h.retrySpeakingPermission(h.Lifetime, roomName, identity)
 }
 
-func (h *Handlers) retrySpeakingPermission(roomName string, identity string) {
+// enforceSpeakingPermissions は起動時に読み込んだすべてのルームの発言権限を、保存されている一覧に合わせる
+func (h *Handlers) enforceSpeakingPermissions(ctx context.Context) {
+	for _, room := range h.QallRepo.GetState() {
+		if ctx.Err() != nil {
+			return
+		}
+		if room.IsWebinar {
+			h.enforceRoomSpeakingPermissions(ctx, room.RoomID.String())
+		}
+	}
+}
+
+func (h *Handlers) enforceRoomSpeakingPermissions(ctx context.Context, roomName string) {
+	unlock, err := qallRoomLocks.lock(ctx, roomName)
+	if err != nil {
+		return
+	}
+	defer unlock()
+	room := h.QallRepo.GetRoomState(roomName)
+	if room == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	for _, p := range room.Participants {
+		h.enforceSpeakingPermission(ctx, roomName, p.Identity)
+	}
+}
+
+func (h *Handlers) retrySpeakingPermission(ctx context.Context, roomName string, identity string) {
 	for _, delay := range speakingPermissionRetryDelays {
-		time.Sleep(delay)
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(delay):
+		}
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		err := func() error {
 			unlock, err := qallRoomLocks.lock(ctx, roomName)
 			if err != nil {

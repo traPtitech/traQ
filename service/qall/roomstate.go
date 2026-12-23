@@ -97,6 +97,9 @@ type RoomWithParticipants struct {
 
 	Publishers []uuid.UUID `json:"-"`
 
+	// Partial Webhookだけで作られ、参加者がそろっていない可能性があるかどうか
+	Partial bool `json:"-"`
+
 	// RoomID ルームのID
 	RoomID uuid.UUID `json:"roomId"`
 }
@@ -105,6 +108,9 @@ type RoomWithParticipants struct {
 type RoomStateManager interface {
 	// InitializeRoomState LiveKit APIから現在のルーム状態を取得 (初期化時に利用)
 	InitializeRoomState(ctx context.Context) error
+
+	// OnRoomStateInitialized InitializeRoomStateが成功したときに呼ぶ関数を登録
+	OnRoomStateInitialized(fn func())
 
 	// AddParticipantToRoomState ルーム状態に参加者を追加
 	AddParticipantToRoomState(room *livekit.Room, participant *livekit.ParticipantInfo)

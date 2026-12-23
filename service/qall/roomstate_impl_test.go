@@ -2,6 +2,7 @@ package qall
 
 import (
 	"context"
+	"encoding/json/v2"
 	"net/http/httptest"
 	"strings"
 	"sync"
@@ -279,9 +280,14 @@ func TestRepository_PublishesOutsideTheLock(t *testing.T) {
 		close(added)
 	}()
 
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
 	read := make(chan struct{})
 	go func() {
 		for len(r.GetState()) == 0 {
+			if ctx.Err() != nil {
+				return
+			}
 			time.Sleep(time.Millisecond)
 		}
 		close(read)
@@ -297,9 +303,17 @@ func TestRepository_PublishesOutsideTheLock(t *testing.T) {
 	default:
 	}
 
-	msg := <-sub.Receiver
-	assert.Len(t, msg.Fields["roomStates"], 1)
-	<-added
+	select {
+	case msg := <-sub.Receiver:
+		assert.Len(t, msg.Fields["roomStates"], 1)
+	case <-ctx.Done():
+		t.Fatal("the change was not published")
+	}
+	select {
+	case <-added:
+	case <-ctx.Done():
+		t.Fatal("adding the room did not finish")
+	}
 }
 
 func TestRepository_InitializeRoomStateMergesKnownRooms(t *testing.T) {
@@ -351,6 +365,35 @@ func (f *fakeRoomService) ListParticipants(_ context.Context, req *livekit.ListP
 		f.onListParticipants(req.Room)
 	}
 	return &livekit.ListParticipantsResponse{Participants: f.rooms[req.Room]}, nil
+}
+
+func TestRepository_AddLoadedRoomStateCompletesRoomsKnownOnlyFromWebhooks(t *testing.T) {
+	t.Parallel()
+
+	roomID := uuid.Must(uuid.NewV4())
+	publisher := uuid.Must(uuid.NewV4())
+	r := NewRoomStateManager("", "", "", nil).(*Repository)
+	r.AddParticipantToRoomState(&livekit.Room{Name: roomID.String(), Metadata: `{"status":"old","isWebinar":true}`}, &livekit.ParticipantInfo{Identity: "joined"})
+	require.True(t, r.GetRoomState(roomID.String()).Partial)
+
+	load := func(status string) {
+		metadata := Metadata{Status: status, IsWebinar: true, Publishers: []uuid.UUID{publisher}}
+		raw, err := json.Marshal(metadata)
+		require.NoError(t, err)
+		room := RoomStateFromLiveKit(roomID, string(raw))
+		room.Participants = []Participant{{Identity: "joined"}, {Identity: "connected"}}
+		r.AddLoadedRoomState(room, time.Now())
+	}
+
+	load("current")
+	room := r.GetRoomState(roomID.String())
+	assert.False(t, room.Partial)
+	assert.Equal(t, "current", *room.Metadata)
+	assert.Equal(t, []uuid.UUID{publisher}, room.Publishers)
+	assert.Len(t, room.Participants, 2)
+
+	load("stale")
+	assert.Equal(t, "current", *r.GetRoomState(roomID.String()).Metadata, "a complete room must keep its own metadata")
 }
 
 func TestRepository_InitializeRoomStateSkipsRemovalsDuringTheLoad(t *testing.T) {

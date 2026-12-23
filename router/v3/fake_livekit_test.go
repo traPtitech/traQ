@@ -19,12 +19,17 @@ type fakeLiveKit struct {
 	updates      []*livekit.UpdateParticipantRequest
 
 	beforeUpdateRoomMetadata map[string]func()
+	failingUpdates           map[string]int
+	roomsFinishedOnList      map[string]bool
 }
 
 func newFakeLiveKit() (*fakeLiveKit, *httptest.Server) {
 	f := &fakeLiveKit{
 		rooms:        map[string]*livekit.Room{},
 		participants: map[string][]*livekit.ParticipantInfo{},
+
+		failingUpdates:      map[string]int{},
+		roomsFinishedOnList: map[string]bool{},
 	}
 	return f, httptest.NewServer(livekit.NewRoomServiceServer(f))
 }
@@ -43,6 +48,30 @@ func (f *fakeLiveKit) onUpdateRoomMetadata(room string, hook func()) {
 		f.beforeUpdateRoomMetadata = map[string]func(){}
 	}
 	f.beforeUpdateRoomMetadata[room] = hook
+}
+
+func (f *fakeLiveKit) failUpdates(room string, count int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.failingUpdates[room] = count
+}
+
+// finishRoomOnList は次にルーム一覧を取得したときにルームが終了しているようにする
+func (f *fakeLiveKit) finishRoomOnList(room string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.roomsFinishedOnList[room] = true
+}
+
+func (f *fakeLiveKit) canPublish(room, identity string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, p := range f.participants[room] {
+		if p.Identity == identity {
+			return p.Permission.GetCanPublish()
+		}
+	}
+	return false
 }
 
 func (f *fakeLiveKit) room(name string) *livekit.Room {
@@ -83,6 +112,12 @@ func (f *fakeLiveKit) CreateRoom(_ context.Context, req *livekit.CreateRoomReque
 func (f *fakeLiveKit) ListRooms(_ context.Context, req *livekit.ListRoomsRequest) (*livekit.ListRoomsResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	for _, name := range req.Names {
+		if f.roomsFinishedOnList[name] {
+			delete(f.rooms, name)
+			delete(f.participants, name)
+		}
+	}
 	res := &livekit.ListRoomsResponse{}
 	for name, r := range f.rooms {
 		if len(req.Names) == 0 || containsString(req.Names, name) {
@@ -126,6 +161,10 @@ func (f *fakeLiveKit) UpdateParticipant(_ context.Context, req *livekit.UpdatePa
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.updates = append(f.updates, proto.Clone(req).(*livekit.UpdateParticipantRequest))
+	if f.failingUpdates[req.Room] > 0 {
+		f.failingUpdates[req.Room]--
+		return nil, twirp.InternalError("failed to update the participant")
+	}
 	for _, p := range f.participants[req.Room] {
 		if p.Identity == req.Identity {
 			p.Permission = req.Permission
