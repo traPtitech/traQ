@@ -29,6 +29,7 @@ import (
 	"github.com/traPtitech/traQ/service/ws"
 	"github.com/traPtitech/traQ/testutils"
 	"github.com/traPtitech/traQ/utils/message"
+	"github.com/traPtitech/traQ/utils/optional"
 	"github.com/traPtitech/traQ/utils/set"
 )
 
@@ -99,6 +100,7 @@ func channelUserEvent(topic string, userID, channelID uuid.UUID) hub.Message {
 	}
 	if topic == event.ChannelRead {
 		f["read_messages_num"] = 1
+		f["until"] = optional.Of[event.ReadBoundary]{}
 	}
 	return hub.Message{Name: topic, Fields: f}
 }
@@ -782,6 +784,28 @@ func TestChannelUserNotification(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestMessageReadUntil(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h, writer := startService(notificationDeps{})
+		defer h.Close()
+
+		userID, chID, messageID := newID(), newID(), newID()
+		createdAt := time.Date(2026, 1, 1, 0, 0, 0, 123456000, time.UTC)
+		event.Publish(h, event.ChannelReadPayload{
+			UserID:          userID,
+			ChannelID:       chID,
+			ReadMessagesNum: 2,
+			Until:           optional.From(event.ReadBoundary{ID: messageID, CreatedAt: createdAt}),
+		})
+		synctest.Wait()
+
+		messages := writer.snapshot()
+		require.Len(t, messages, 1)
+		assert.Equal(t, "MESSAGE_READ", messages[0].typeName)
+		assert.JSONEq(t, `{"id":"`+chID.String()+`","until":{"id":"`+messageID.String()+`","createdAt":"2026-01-01T00:00:00.123456Z"}}`, messages[0].body)
+	})
 }
 
 // ---- CHANNEL_SUBSCRIBERS_CHANGED ----
