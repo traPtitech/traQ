@@ -30,16 +30,20 @@ type DefaultPageMeta struct {
 }
 
 // ParseMetaForURL 指定したURLのメタタグをパースした結果を返します。
-func ParseMetaForURL(url *url.URL) (*opengraph.OpenGraph, *DefaultPageMeta, error) {
+func ParseMetaForURL(u *url.URL, youtubeAPIKey string) (*opengraph.OpenGraph, *DefaultPageMeta, error) {
+	return parseMetaForURL(u, youtubeAPIKey, client)
+}
+
+func parseMetaForURL(u *url.URL, youtubeAPIKey string, client http.Client) (*opengraph.OpenGraph, *DefaultPageMeta, error) {
 	_ = requestLimiter.Acquire(context.Background(), 1)
 	defer requestLimiter.Release(1)
 
-	og, meta, isSpecialDomain, err := FetchSpecialDomainInfo(url)
-	if isSpecialDomain && (err == nil) {
+	og, meta, isSpecialDomain, err := FetchSpecialDomainInfo(u, youtubeAPIKey, client)
+	if isSpecialDomain && err == nil {
 		return og, meta, nil
 	}
 
-	req, err := http.NewRequest("GET", url.String(), nil)
+	req, err := http.NewRequest("GET", u.String(), nil)
 	if err != nil {
 		return nil, nil, ErrNetwork
 	}
@@ -68,7 +72,7 @@ func ParseMetaForURL(url *url.URL) (*opengraph.OpenGraph, *DefaultPageMeta, erro
 		return nil, nil, err
 	}
 	if len(meta.URL) == 0 {
-		meta.URL = url.String()
+		meta.URL = u.String()
 	}
 	return og, meta, nil
 }
