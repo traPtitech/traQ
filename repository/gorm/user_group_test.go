@@ -91,6 +91,23 @@ func TestRepositoryImpl_UpdateUserGroup(t *testing.T) {
 	})
 }
 
+func TestRepositoryImpl_UpdateUserGroupConcurrently(t *testing.T) {
+	t.Parallel()
+	repo, assert, require, user := setupWithUser(t, common3, false)
+	g := mustMakeUserGroup(t, repo, rand, user.GetID())
+	args := []repository.UpdateUserGroupArgs{
+		{Description: optional.From("updated")},
+		{Type: optional.From("group")},
+	}
+	runConcurrently(len(args), func(i int) {
+		assert.NoError(repo.UpdateUserGroup(t.Context(), g.ID, args[i]))
+	})
+	group, err := repo.GetUserGroup(t.Context(), g.ID)
+	require.NoError(err)
+	assert.Equal("updated", group.Description)
+	assert.Equal("group", group.Type)
+}
+
 func TestRepositoryImpl_DeleteUserGroup(t *testing.T) {
 	t.Parallel()
 	repo, _, _, user := setupWithUser(t, common3, false)
@@ -362,6 +379,21 @@ func TestRepositoryImpl_RemoveUserFromGroup(t *testing.T) {
 	})
 }
 
+func TestRepositoryImpl_RemoveUsersFromGroupConcurrently(t *testing.T) {
+	t.Parallel()
+	repo, assert, require, user := setupWithUser(t, common3, false)
+	g := mustMakeUserGroup(t, repo, rand, user.GetID())
+	mustAddUserToGroup(t, repo, user.GetID(), g.ID)
+
+	runConcurrently(2, func(_ int) {
+		assert.NoError(repo.RemoveUsersFromGroup(t.Context(), g.ID))
+	})
+
+	group, err := repo.GetUserGroup(t.Context(), g.ID)
+	require.NoError(err)
+	assert.Empty(group.Members)
+}
+
 func TestRepositoryImpl_AddUserToGroupAdmin(t *testing.T) {
 	t.Parallel()
 	repo, _, _, user := setupWithUser(t, common3, false)
@@ -399,6 +431,24 @@ func TestRepositoryImpl_AddUserToGroupAdmin(t *testing.T) {
 
 		assert.NoError(t, repo.AddUserToGroupAdmin(context.TODO(), user2.GetID(), g.ID))
 	})
+}
+
+func TestRepositoryImpl_RemoveUserFromGroupAdminConcurrently(t *testing.T) {
+	t.Parallel()
+	repo, assert, require, user := setupWithUser(t, common3, false)
+	group := mustMakeUserGroup(t, repo, rand, user.GetID())
+	admins := []uuid.UUID{user.GetID(), mustMakeUser(t, repo, rand, false).GetID()}
+	require.NoError(repo.AddUserToGroupAdmin(t.Context(), admins[1], group.ID))
+
+	errs := make([]error, len(admins))
+	runConcurrently(len(admins), func(i int) {
+		errs[i] = repo.RemoveUserFromGroupAdmin(t.Context(), admins[i], group.ID)
+	})
+
+	assert.ElementsMatch([]error{nil, repository.ErrForbidden}, errs)
+	updated, err := repo.GetUserGroup(t.Context(), group.ID)
+	require.NoError(err)
+	assert.Len(updated.Admins, 1)
 }
 
 func TestRepositoryImpl_RemoveUserFromGroupAdmin(t *testing.T) {

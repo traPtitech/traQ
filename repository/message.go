@@ -37,6 +37,13 @@ type ChannelLatestMessagesQuery struct {
 	Since            optional.Of[time.Time]
 }
 
+// ReadChannelQuery は Until に指定したメッセージを既読範囲に含める。
+type ReadChannelQuery struct {
+	ChannelID uuid.UUID
+	UserID    uuid.UUID
+	Until     optional.Of[uuid.UUID]
+}
+
 // MessageRepository メッセージリポジトリ
 type MessageRepository interface {
 	// CreateMessage メッセージを作成します
@@ -96,12 +103,9 @@ type MessageRepository interface {
 	// 存在しないユーザーを指定した場合、空配列とnilを返します。
 	// DBによるエラーを返すことがあります。
 	GetUnreadMessagesByUserID(ctx context.Context, userID uuid.UUID) ([]*model.Message, error)
-	// DeleteUnreadsByChannelID 指定したチャンネルに存在する、指定したユーザーの未読レコードをすべて削除します
-	//
-	// 成功した場合、nilを返します。
-	// 引数にuuid.Nilを指定するとErrNilIDを返します。
-	// DBによるエラーを返すことがあります。
-	DeleteUnreadsByChannelID(ctx context.Context, channelID, userID uuid.UUID) error
+	// ReadChannel は指定した範囲の未読を削除します。Until の省略時はチャンネル全体が対象です。
+	// 指定した境界が対象チャンネルに存在しない場合は ErrNotFound を返します。
+	ReadChannel(ctx context.Context, query ReadChannelQuery) error
 	// GetUserUnreadChannels 指定したユーザーの未読チャンネル一覧を取得します
 	//
 	// 成功した場合、UserUnreadChannelの配列とnilを返します。

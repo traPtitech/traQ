@@ -62,7 +62,7 @@ func (repo *Repository) UpdateClipFolder(ctx context.Context, folderID uuid.UUID
 	)
 
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.First(&oldFolder, &model.ClipFolder{ID: folderID}).Error; err != nil {
+		if err := forUpdate(tx).First(&oldFolder, &model.ClipFolder{ID: folderID}).Error; err != nil {
 			return convertError(err)
 		}
 
@@ -96,7 +96,7 @@ func (repo *Repository) DeleteClipFolder(ctx context.Context, folderID uuid.UUID
 	}
 	var cf model.ClipFolder
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.First(&cf, &model.ClipFolder{ID: folderID}).Error; err != nil {
+		if err := forUpdate(tx).First(&cf, &model.ClipFolder{ID: folderID}).Error; err != nil {
 			return convertError(err)
 		}
 
@@ -127,12 +127,12 @@ func (repo *Repository) DeleteClipFolderMessage(ctx context.Context, folderID, m
 	)
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// フォルダ存在チェック
-		if err := tx.First(&cf, &model.ClipFolder{ID: folderID}).Error; err != nil {
+		if err := forUpdate(tx).First(&cf, &model.ClipFolder{ID: folderID}).Error; err != nil {
 			return convertError(err)
 		}
 
 		// クリップメッセージ存在チェック
-		if err := tx.First(&cfm, &model.ClipFolderMessage{MessageID: messageID, FolderID: folderID}).Error; err != nil && err != gorm.ErrRecordNotFound {
+		if err := forUpdate(tx).First(&cfm, &model.ClipFolderMessage{MessageID: messageID, FolderID: folderID}).Error; err != nil && err != gorm.ErrRecordNotFound {
 			return err
 		}
 		return tx.Delete(&model.ClipFolderMessage{}, &model.ClipFolderMessage{MessageID: messageID, FolderID: folderID}).Error
@@ -163,8 +163,16 @@ func (repo *Repository) AddClipFolderMessage(ctx context.Context, folderID, mess
 
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// フォルダ存在チェック
-		if err := tx.First(&cf, &model.ClipFolder{ID: folderID}).Error; err != nil {
+		if err := forUpdate(tx).First(&cf, &model.ClipFolder{ID: folderID}).Error; err != nil {
 			return convertError(err)
+		}
+
+		// 重複確認の前にメッセージ削除と直列化する。
+		if err := forUpdate(tx).Select("id").First(&model.Message{ID: messageID}).Error; err != nil {
+			if err == gorm.ErrRecordNotFound {
+				return repository.ArgError("messageID", "invalid messageId")
+			}
+			return err
 		}
 
 		// 名前重複チェック

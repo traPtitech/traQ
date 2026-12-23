@@ -94,7 +94,7 @@ func (repo *Repository) UpdateChannel(ctx context.Context, channelID uuid.UUID, 
 
 	var ch model.Channel
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.First(&ch, &model.Channel{ID: channelID}).Error; err != nil {
+		if err := forUpdate(tx).First(&ch, &model.Channel{ID: channelID}).Error; err != nil {
 			return convertError(err)
 		}
 
@@ -142,23 +142,33 @@ func (repo *Repository) UpdateChannel(ctx context.Context, channelID uuid.UUID, 
 func (repo *Repository) ArchiveChannels(ctx context.Context, ids []uuid.UUID) ([]*model.Channel, error) {
 	var changed []*model.Channel
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// 対象が重なる一括更新でもロック順を揃え、結果は指定順で返す。
+		var channels []*model.Channel
+		if err := forUpdate(tx).Where("id IN ?", ids).Order("id").Find(&channels).Error; err != nil {
+			return err
+		}
+		byID := make(map[uuid.UUID]*model.Channel, len(channels))
+		for _, ch := range channels {
+			byID[ch.ID] = ch
+		}
 		for _, id := range ids {
-			if id != uuid.Nil {
-				var ch model.Channel
-				if err := tx.First(&ch, &model.Channel{ID: id}).Error; err != nil {
-					return err
-				}
-				if !ch.IsVisible {
-					continue
-				}
-				if err := tx.Model(&ch).Updates(map[string]interface{}{"is_visible": false}).Error; err != nil {
-					return err
-				}
-				if err := tx.First(&ch, &model.Channel{ID: id}).Error; err != nil {
-					return err
-				}
-				changed = append(changed, &ch)
+			if id == uuid.Nil {
+				continue
 			}
+			ch := byID[id]
+			if ch == nil {
+				return gorm.ErrRecordNotFound
+			}
+			if !ch.IsVisible {
+				continue
+			}
+			if err := tx.Model(ch).Update("is_visible", false).Error; err != nil {
+				return err
+			}
+			if err := tx.First(ch).Error; err != nil {
+				return err
+			}
+			changed = append(changed, ch)
 		}
 		return nil
 	})
@@ -260,6 +270,13 @@ func (repo *Repository) ChangeChannelSubscription(ctx context.Context, channelID
 	}
 
 	err = repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// 未登録の購読設定も含め、同じチャンネルの購読変更を親行で直列化する。
+		if err := forUpdate(tx).Select("id").First(&model.Channel{ID: channelID}).Error; err != nil {
+			if err == gorm.ErrRecordNotFound {
+				return nil
+			}
+			return err
+		}
 		// 指定された各ユーザーの現在のチャンネルの購読設定を取得
 		var _current []*model.UserSubscribeChannel
 		if err := tx.
