@@ -97,16 +97,30 @@ func TestMakeChannelTree(t *testing.T) {
 				Name:               "a",
 				Type:               model.ChannelTypePublic,
 				IsVisible:          true,
+				Topic:              "<a&b>",
 				VisibleThreadCount: 2,
 				TotalThreadCount:   3,
 			},
 		})
 		if assert.NoError(t, err) {
 			assertCachedThreadCounts(t, tree, cA, 2, 3)
+			for _, all := range []bool{false, true} {
+				assert.Contains(t, string(tree.CachedJSON(all)), `"topic":"<a&b>"`)
+			}
 			assert.Contains(t, string(tree.CachedJSON(false)), `"threadCount":2`)
 			assert.Contains(t, string(tree.CachedJSON(true)), `"threadCount":3`)
 		}
 	})
+}
+
+func TestTreeImpl_missingThreadParent(t *testing.T) {
+	t.Parallel()
+	tree := makeTestChannelTree(t)
+	before := tree.CachedJSON(false)
+	tree.addThread(uuid.Nil)
+	tree.updateThreadVisibility(uuid.Nil, false)
+	tree.archiveChannels([]*model.Channel{{Type: model.ChannelTypeThread, ParentID: uuid.Nil}})
+	assert.Equal(t, before, tree.CachedJSON(false))
 }
 
 func TestTreeImpl_move(t *testing.T) {

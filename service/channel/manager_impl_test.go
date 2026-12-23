@@ -1764,14 +1764,6 @@ func TestManagerImpl_UpdateThread(t *testing.T) {
 		cm := initCM(t, repo)
 		args := repository.UpdateThreadArgs{Name: optional.From("a/b")}
 
-		repo.EXPECT().
-			GetChannel(gomock.Any(), cEKL).
-			Return(&model.Channel{
-				ID:        cEKL,
-				ParentID:  cEK,
-				Type:      model.ChannelTypeThread,
-				IsVisible: true,
-			}, nil)
 		err := cm.UpdateThread(context.Background(), cEKL, args)
 		require.ErrorIs(t, err, ErrInvalidChannelName)
 	})

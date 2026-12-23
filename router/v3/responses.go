@@ -22,12 +22,12 @@ type Channel struct {
 	ThreadCount     *int64                 `json:"threadCount,omitempty"`
 }
 
-func formatChannel(channel *model.Channel) *Channel {
+func formatChannel(channel *model.Channel, includeArchivedThreads bool) *Channel {
 	children := channel.ChildrenID
 	if children == nil {
 		children = []uuid.UUID{}
 	}
-	return &Channel{
+	res := &Channel{
 		ID:       channel.ID,
 		Name:     channel.Name,
 		ParentID: optional.New(channel.ParentID, channel.ParentID != uuid.Nil),
@@ -36,6 +36,14 @@ func formatChannel(channel *model.Channel) *Channel {
 		Archived: channel.IsArchived(),
 		Force:    channel.IsForced,
 	}
+	if channel.IsPublic() {
+		if includeArchivedThreads {
+			res.ThreadCount = new(channel.TotalThreadCount)
+		} else {
+			res.ThreadCount = new(channel.VisibleThreadCount)
+		}
+	}
+	return res
 }
 
 type Thread struct {

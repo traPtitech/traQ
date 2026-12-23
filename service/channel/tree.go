@@ -15,8 +15,9 @@ type Tree interface {
 	GetModel(id uuid.UUID) (*model.Channel, error)
 	// GetChildrenIDs 子チャンネルのIDの配列を取得する
 	GetChildrenIDs(id uuid.UUID) []uuid.UUID
-	// CachedJSON 公開チャンネル一覧のキャッシュ済みJSONを取得する
-	CachedJSON(includeArchived bool) json.RawMessage
+	// CachedJSON 公開チャンネル一覧のキャッシュ済みJSONを取得する。
+	// includeArchivedThreads が true の場合、threadCount にアーカイブ済みスレッドも含める。
+	CachedJSON(includeArchivedThreads bool) json.RawMessage
 	// GetDescendantIDs 子孫チャンネルのIDの配列を取得する
 	GetDescendantIDs(id uuid.UUID) []uuid.UUID
 	// GetAscendantIDs 祖先チャンネルのIDの配列を取得する

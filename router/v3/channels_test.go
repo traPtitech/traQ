@@ -102,7 +102,11 @@ func TestHandlers_GetChannels(t *testing.T) {
 	dm := env.CreateDMChannel(t, user1.GetID(), user2.GetID())
 	visibleThread := env.CreateThread(t, user1.GetID(), channel.ID)
 	archivedThread := env.CreateThread(t, user1.GetID(), channel.ID)
-	env.CreateThread(t, user1.GetID(), subchannel.ID)
+	require.NoError(t, env.CM.UpdateThread(t.Context(), archivedThread.ChannelID, repository.UpdateThreadArgs{
+		UpdaterID:  user1.GetID(),
+		Visibility: optional.From(false),
+	}))
+	etagThread := env.CreateThread(t, user1.GetID(), subchannel.ID)
 	env.DeleteMessage(t, visibleThread.MessageID)
 	user1Session := env.S(t, user1.GetID())
 	user2Session := env.S(t, user2.GetID())
@@ -118,20 +122,26 @@ func TestHandlers_GetChannels(t *testing.T) {
 
 		all := e.GET(path).
 			WithCookie(session.CookieName, user1Session).
-			WithQuery("archived-thread", true).
+			WithQuery("include-archived-threads", true).
 			Expect().
 			Status(http.StatusOK)
 		allETag := all.Header("ETag").NotEmpty().Raw()
 
-		e.PATCH("/api/v3/threads/{channelId}", archivedThread.ChannelID).
+		e.PATCH("/api/v3/threads/{channelId}", etagThread.ChannelID).
 			WithCookie(session.CookieName, user1Session).
 			WithJSON(&PatchThreadRequest{Archived: optional.From(true)}).
 			Expect().
 			Status(http.StatusNoContent)
+		t.Cleanup(func() {
+			require.NoError(t, env.CM.UpdateThread(context.Background(), etagThread.ChannelID, repository.UpdateThreadArgs{
+				UpdaterID:  user1.GetID(),
+				Visibility: optional.From(true),
+			}))
+		})
 
 		e.GET(path).
 			WithCookie(session.CookieName, user1Session).
-			WithQuery("archived-thread", true).
+			WithQuery("include-archived-threads", true).
 			WithHeader("If-None-Match", allETag).
 			Expect().
 			Status(http.StatusNotModified)
@@ -270,24 +280,24 @@ func TestHandlers_GetChannels(t *testing.T) {
 	})
 
 	for _, tt := range []struct {
-		name           string
-		archivedThread string
-		threadCount    int
+		name                   string
+		includeArchivedThreads string
+		threadCount            int
 	}{
 		{
-			name:           "success (archived-thread=true)",
-			archivedThread: "true",
-			threadCount:    2,
+			name:                   "success (include-archived-threads=true)",
+			includeArchivedThreads: "true",
+			threadCount:            2,
 		},
 		{
-			name:           "success (archived-thread=false)",
-			archivedThread: "false",
-			threadCount:    1,
+			name:                   "success (include-archived-threads=false)",
+			includeArchivedThreads: "false",
+			threadCount:            1,
 		},
 		{
-			name:           "success (invalid archived-thread)",
-			archivedThread: "invalid",
-			threadCount:    1,
+			name:                   "success (invalid include-archived-threads)",
+			includeArchivedThreads: "invalid",
+			threadCount:            1,
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -295,7 +305,7 @@ func TestHandlers_GetChannels(t *testing.T) {
 			e := env.R(t)
 			obj := e.GET(path).
 				WithCookie(session.CookieName, user1Session).
-				WithQuery("archived-thread", tt.archivedThread).
+				WithQuery("include-archived-threads", tt.includeArchivedThreads).
 				Expect().
 				Status(http.StatusOK).
 				JSON().
@@ -315,7 +325,7 @@ func TestHandlers_GetChannels(t *testing.T) {
 			obj = e.GET(path).
 				WithCookie(session.CookieName, user1Session).
 				WithQuery("path", env.CM.GetChannelPathFromID(context.TODO(), channel.ID)).
-				WithQuery("archived-thread", tt.archivedThread).
+				WithQuery("include-archived-threads", tt.includeArchivedThreads).
 				Expect().
 				Status(http.StatusOK).
 				JSON().
@@ -758,7 +768,7 @@ func TestHandlers_GetChannel(t *testing.T) {
 		e := env.R(t)
 		obj := e.GET(path, dm.ID.String()).
 			WithCookie(session.CookieName, commonSession).
-			WithQuery("archived-thread", true).
+			WithQuery("include-archived-threads", true).
 			Expect().
 			Status(http.StatusOK).
 			JSON().
@@ -778,24 +788,24 @@ func TestHandlers_GetChannel(t *testing.T) {
 		}))
 
 		for _, tt := range []struct {
-			name           string
-			archivedThread string
-			threadCount    int
+			name                   string
+			includeArchivedThreads string
+			threadCount            int
 		}{
 			{
-				name:           "include archived threads",
-				archivedThread: "true",
-				threadCount:    2,
+				name:                   "include archived threads",
+				includeArchivedThreads: "true",
+				threadCount:            2,
 			},
 			{
-				name:           "exclude archived threads",
-				archivedThread: "false",
-				threadCount:    1,
+				name:                   "exclude archived threads",
+				includeArchivedThreads: "false",
+				threadCount:            1,
 			},
 			{
-				name:           "invalid archived-thread",
-				archivedThread: "invalid",
-				threadCount:    1,
+				name:                   "invalid include-archived-threads",
+				includeArchivedThreads: "invalid",
+				threadCount:            1,
 			},
 		} {
 			t.Run(tt.name, func(t *testing.T) {
@@ -803,7 +813,7 @@ func TestHandlers_GetChannel(t *testing.T) {
 				e := env.R(t)
 				obj := e.GET(path, parent.ID.String()).
 					WithCookie(session.CookieName, commonSession).
-					WithQuery("archived-thread", tt.archivedThread).
+					WithQuery("include-archived-threads", tt.includeArchivedThreads).
 					Expect().
 					Status(http.StatusOK).
 					JSON().
@@ -844,7 +854,7 @@ func TestHandlers_GetChannel(t *testing.T) {
 			e := env.R(t)
 			obj := e.GET(path, thread.ChannelID.String()).
 				WithCookie(session.CookieName, commonSession).
-				WithQuery("archived-thread", true).
+				WithQuery("include-archived-threads", true).
 				Expect().
 				Status(http.StatusOK).
 				JSON().

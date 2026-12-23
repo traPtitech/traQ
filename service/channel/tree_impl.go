@@ -11,6 +11,7 @@ import (
 	"github.com/gofrs/uuid"
 
 	"github.com/traPtitech/traQ/model"
+	"github.com/traPtitech/traQ/utils/etag"
 	"github.com/traPtitech/traQ/utils/optional"
 )
 
@@ -41,23 +42,33 @@ type channelNode struct {
 	sync.RWMutex
 }
 
-func (n *channelNode) jsonFields() map[string]any {
+type channelJSON struct {
+	ID          uuid.UUID   `json:"id"`
+	Name        string      `json:"name"`
+	ParentID    *uuid.UUID  `json:"parentId"`
+	Topic       string      `json:"topic"`
+	Children    []uuid.UUID `json:"children"`
+	Archived    bool        `json:"archived"`
+	Force       bool        `json:"force"`
+	ThreadCount int64       `json:"threadCount"`
+}
+
+func (n *channelNode) jsonEntry() channelJSON {
 	n.RLock()
 	defer n.RUnlock()
-	v := map[string]any{
-		"id":       n.id,
-		"name":     n.name,
-		"topic":    n.topic,
-		"children": n.getChildrenIDs(),
-		"archived": n.archived,
-		"force":    n.force,
+	entry := channelJSON{
+		ID:          n.id,
+		Name:        n.name,
+		Topic:       n.topic,
+		Children:    n.getChildrenIDs(),
+		Archived:    n.archived,
+		Force:       n.force,
+		ThreadCount: n.visibleThreadCount,
 	}
-	if n.parent == nil {
-		v["parentId"] = nil
-	} else {
-		v["parentId"] = n.parent.id
+	if n.parent != nil {
+		entry.ParentID = &n.parent.id
 	}
-	return v
+	return entry
 }
 
 func (n *channelNode) getChildrenIDs() []uuid.UUID {
@@ -263,9 +274,38 @@ func (ct *treeImpl) updateSingle(id uuid.UUID, ch *model.Channel) {
 	ct.regenerateJSON()
 }
 
-func (ct *treeImpl) updateMultiple(chs []*model.Channel) {
+func (ct *treeImpl) addThread(parentID uuid.UUID) {
+	parent := ct.nodes[parentID]
+	if parent == nil {
+		return
+	}
+	parent.visibleThreadCount++
+	parent.totalThreadCount++
+	ct.regenerateJSON()
+}
+
+func (ct *treeImpl) updateThreadVisibility(parentID uuid.UUID, visible bool) {
+	parent := ct.nodes[parentID]
+	if parent == nil {
+		return
+	}
+	if visible {
+		parent.visibleThreadCount++
+	} else {
+		parent.visibleThreadCount--
+	}
+	ct.regenerateJSON()
+}
+
+func (ct *treeImpl) archiveChannels(chs []*model.Channel) {
 	for _, ch := range chs {
-		ct.update(ch.ID, ch)
+		if ch.IsPublic() {
+			ct.update(ch.ID, ch)
+		} else if ch.IsThread() {
+			if parent := ct.nodes[ch.ParentID]; parent != nil {
+				parent.visibleThreadCount--
+			}
+		}
 	}
 	ct.regenerateJSON()
 }
@@ -303,16 +343,13 @@ func (ct *treeImpl) regenerateJSON() {
 	}
 	slices.SortFunc(ids, compareChannelIDs)
 
-	entries := make([]map[string]any, 0, len(ids))
-	for _, id := range ids {
-		node := ct.nodes[id]
-		fields := node.jsonFields()
-		fields["threadCount"] = node.visibleThreadCount
-		entries = append(entries, fields)
+	entries := make([]channelJSON, len(ids))
+	for i, id := range ids {
+		entries[i] = ct.nodes[id].jsonEntry()
 	}
 	ct.visibleThreadsJSON = marshalChannelEntries(entries)
 	for i, id := range ids {
-		entries[i]["threadCount"] = ct.nodes[id].totalThreadCount
+		entries[i].ThreadCount = ct.nodes[id].totalThreadCount
 	}
 	ct.allThreadsJSON = marshalChannelEntries(entries)
 }
@@ -321,8 +358,8 @@ func compareChannelIDs(a, b uuid.UUID) int {
 	return slices.Compare(a[:], b[:])
 }
 
-func marshalChannelEntries(entries []map[string]any) json.RawMessage {
-	data, err := json.Marshal(entries)
+func marshalChannelEntries(entries []channelJSON) json.RawMessage {
+	data, err := etag.JSONIter.Marshal(entries)
 	if err != nil {
 		panic(err)
 	}
@@ -456,8 +493,7 @@ func (ct *treeImpl) IsChannelPresent(id uuid.UUID) bool {
 }
 
 func (ct *treeImpl) isChannelPresent(id uuid.UUID) bool {
-	_, ok := ct.nodes[id]
-	return ok
+	return ct.nodes[id] != nil
 }
 
 // GetChannelIDFromPath チャンネルパスからチャンネルIDを取得する
@@ -525,10 +561,10 @@ func (ct *treeImpl) MarshalJSON() ([]byte, error) {
 	return ct.CachedJSON(false), nil
 }
 
-func (ct *treeImpl) CachedJSON(includeArchived bool) json.RawMessage {
+func (ct *treeImpl) CachedJSON(includeArchivedThreads bool) json.RawMessage {
 	ct.RLock()
 	defer ct.RUnlock()
-	if includeArchived {
+	if includeArchivedThreads {
 		return ct.allThreadsJSON
 	}
 	return ct.visibleThreadsJSON

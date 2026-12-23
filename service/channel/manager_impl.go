@@ -266,6 +266,12 @@ func (m *managerImpl) UpdateChannel(ctx context.Context, id uuid.UUID, args repo
 }
 
 func (m *managerImpl) UpdateThread(ctx context.Context, id uuid.UUID, args repository.UpdateThreadArgs) error {
+	if args.Name.Valid {
+		if err := vd.Validate(args.Name.V, validator.ThreadNameRuleRequired...); err != nil {
+			return ErrInvalidChannelName
+		}
+	}
+
 	m.T.Lock()
 	defer m.T.Unlock()
 
@@ -278,8 +284,7 @@ func (m *managerImpl) UpdateThread(ctx context.Context, id uuid.UUID, args repos
 		return ErrInvalidChannelType
 	}
 
-	parent := m.T.nodes[ch.ParentID]
-	if parent == nil {
+	if !m.T.isChannelPresent(ch.ParentID) {
 		return ErrInvalidParentChannel
 	}
 
@@ -297,9 +302,6 @@ func (m *managerImpl) UpdateThread(ctx context.Context, id uuid.UUID, args repos
 	}
 
 	if args.Name.Valid {
-		if err := vd.Validate(args.Name.V, validator.ThreadNameRuleRequired...); err != nil {
-			return ErrInvalidChannelName
-		}
 		eventRecords[model.ChannelEventNameChanged] = model.ChannelEventDetail{
 			"userId": args.UpdaterID,
 			"before": ch.Name,
@@ -320,12 +322,7 @@ func (m *managerImpl) UpdateThread(ctx context.Context, id uuid.UUID, args repos
 	}
 
 	if updatedThread.IsVisible != ch.IsVisible {
-		if updatedThread.IsVisible {
-			parent.visibleThreadCount++
-		} else {
-			parent.visibleThreadCount--
-		}
-		m.T.regenerateJSON()
+		m.T.updateThreadVisibility(ch.ParentID, updatedThread.IsVisible)
 	}
 
 	updated := time.Now()
@@ -358,15 +355,7 @@ func (m *managerImpl) ArchiveChannel(ctx context.Context, id uuid.UUID, updaterI
 		return fmt.Errorf("failed to ArchiveChannels: %w", err)
 	}
 
-	publicChannels := make([]*model.Channel, 0, len(targets))
-	for _, ch := range chs {
-		if ch.IsPublic() {
-			publicChannels = append(publicChannels, ch)
-		} else if ch.IsThread() {
-			m.T.nodes[ch.ParentID].visibleThreadCount--
-		}
-	}
-	m.T.updateMultiple(publicChannels)
+	m.T.archiveChannels(chs)
 
 	updated := time.Now()
 	for _, ch := range chs {
@@ -647,10 +636,7 @@ func (m *managerImpl) CreateThreadChannel(ctx context.Context, name string, pare
 	}
 	th.Message = parentMessage
 	ch := th.Channel
-	parent := m.T.nodes[ch.ParentID]
-	parent.visibleThreadCount++
-	parent.totalThreadCount++
-	m.T.regenerateJSON()
+	m.T.addThread(ch.ParentID)
 
 	// ロギング
 	m.recordChannelEvent(ch.ParentID, model.ChannelEventChildCreated, model.ChannelEventDetail{

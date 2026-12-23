@@ -37,17 +37,17 @@ func (m *MockTree) EXPECT() *MockTreeMockRecorder {
 }
 
 // CachedJSON mocks base method.
-func (m *MockTree) CachedJSON(includeArchived bool) json.RawMessage {
+func (m *MockTree) CachedJSON(includeArchivedThreads bool) json.RawMessage {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "CachedJSON", includeArchived)
+	ret := m.ctrl.Call(m, "CachedJSON", includeArchivedThreads)
 	ret0, _ := ret[0].(json.RawMessage)
 	return ret0
 }
 
 // CachedJSON indicates an expected call of CachedJSON.
-func (mr *MockTreeMockRecorder) CachedJSON(includeArchived interface{}) *gomock.Call {
+func (mr *MockTreeMockRecorder) CachedJSON(includeArchivedThreads interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CachedJSON", reflect.TypeOf((*MockTree)(nil).CachedJSON), includeArchived)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CachedJSON", reflect.TypeOf((*MockTree)(nil).CachedJSON), includeArchivedThreads)
 }
 
 // GetAscendantIDs mocks base method.

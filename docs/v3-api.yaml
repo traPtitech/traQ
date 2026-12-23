@@ -2294,7 +2294,7 @@ paths:
             type: boolean
             default: false
           in: query
-          name: archived-thread
+          name: include-archived-threads
           description: threadCountにアーカイブ済みのスレッドも含めるかどうか
         - schema:
             type: boolean
@@ -3817,7 +3817,7 @@ paths:
             type: boolean
             default: false
           in: query
-          name: archived-thread
+          name: include-archived-threads
           description: threadCountにアーカイブ済みのスレッドも含めるかどうか
       tags:
         - channel
@@ -5319,7 +5319,7 @@ components:
           type: integer
           format: int64
           minimum: 0
-          description: 直下のスレッド数。
+          description: 直下のスレッド数(パブリックチャンネルの場合のみ)
       required:
         - id
         - parentId
