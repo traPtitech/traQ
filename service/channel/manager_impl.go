@@ -277,7 +277,10 @@ func (m *managerImpl) UpdateThread(ctx context.Context, id uuid.UUID, args repos
 
 	ch, err := m.R.GetChannel(ctx, id)
 	if err != nil {
-		return ErrChannelNotFound
+		if errors.Is(err, repository.ErrNotFound) {
+			return ErrChannelNotFound
+		}
+		return fmt.Errorf("failed to GetChannel: %w", err)
 	}
 
 	if ch.Type != model.ChannelTypeThread {

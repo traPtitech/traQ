@@ -556,11 +556,6 @@ func (ct *treeImpl) isArchivedChannel(id uuid.UUID) bool {
 	return n.archived
 }
 
-// MarshalJSON implements json.Marshaler interface
-func (ct *treeImpl) MarshalJSON() ([]byte, error) {
-	return ct.CachedJSON(false), nil
-}
-
 func (ct *treeImpl) CachedJSON(includeArchivedThreads bool) json.RawMessage {
 	ct.RLock()
 	defer ct.RUnlock()

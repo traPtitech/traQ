@@ -1757,6 +1757,28 @@ func TestManagerImpl_UpdateChannel(t *testing.T) {
 func TestManagerImpl_UpdateThread(t *testing.T) {
 	t.Parallel()
 
+	t.Run("thread not found", func(t *testing.T) {
+		t.Parallel()
+		repo := mock_repository.NewMockChannelRepository(gomock.NewController(t))
+		cm := initCM(t, repo)
+		repo.EXPECT().GetChannel(gomock.Any(), cEKL).Return(nil, fmt.Errorf("lookup: %w", repository.ErrNotFound))
+
+		err := cm.UpdateThread(t.Context(), cEKL, repository.UpdateThreadArgs{})
+		require.ErrorIs(t, err, ErrChannelNotFound)
+	})
+
+	t.Run("GetChannel database error", func(t *testing.T) {
+		t.Parallel()
+		repo := mock_repository.NewMockChannelRepository(gomock.NewController(t))
+		cm := initCM(t, repo)
+		dbErr := errors.New("database unavailable")
+		repo.EXPECT().GetChannel(gomock.Any(), cEKL).Return(nil, dbErr)
+
+		err := cm.UpdateThread(t.Context(), cEKL, repository.UpdateThreadArgs{})
+		require.ErrorIs(t, err, dbErr)
+		require.EqualError(t, err, "failed to GetChannel: database unavailable")
+	})
+
 	t.Run("invalid name", func(t *testing.T) {
 		t.Parallel()
 		ctrl := gomock.NewController(t)
