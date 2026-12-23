@@ -412,7 +412,9 @@ func TestHandlers_PlaySoundboardItem_Webinar(t *testing.T) {
 
 	roomID := uuid.Must(uuid.NewV4())
 	room := &livekit.Room{Name: roomID.String(), Metadata: `{"isWebinar":true,"publishers":["` + owner.GetID().String() + `"]}`}
-	env.QallRepo.AddParticipantToRoomState(room, &livekit.ParticipantInfo{Identity: listener.GetID().String() + "_" + uuid.Must(uuid.NewV7()).String(), Name: listener.GetID().String()})
+	listenerInfo := participantInfo(listener.GetID(), false)
+	env.LiveKit.addRoom(room.Name, room.Metadata, listenerInfo)
+	env.QallRepo.AddParticipantToRoomState(room, listenerInfo)
 
 	env.R(t).POST(path).
 		WithCookie(session.CookieName, env.S(t, listener.GetID())).
@@ -432,15 +434,27 @@ func TestHandlers_PlaySoundboardItem_RoomFinishedDuringTheCheck(t *testing.T) {
 		SoundName: "finished",
 		CreatorID: owner.GetID(),
 	}))
-	roomID := uuid.Must(uuid.NewV4())
-	env.LiveKit.addRoom(roomID.String(), webinarMetadata(t, owner.GetID()), participantInfo(owner.GetID(), true))
-	env.LiveKit.finishRoomOnList(roomID.String())
 
-	env.R(t).POST("/api/v3/qall/soundboard/play").
-		WithCookie(session.CookieName, env.S(t, owner.GetID())).
-		WithJSON(map[string]string{"soundId": soundID.String(), "roomName": roomID.String()}).
-		Expect().
-		Status(http.StatusNotFound)
+	for name, knownFromWebhook := range map[string]bool{"unknown room": false, "room known only from a webhook": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			roomID := uuid.Must(uuid.NewV4())
+			metadata := webinarMetadata(t, owner.GetID())
+			ownerInfo := participantInfo(owner.GetID(), true)
+			env.LiveKit.addRoom(roomID.String(), metadata, ownerInfo)
+			if knownFromWebhook {
+				postParticipantJoined(t, env, roomID, metadata, ownerInfo)
+			}
+			env.LiveKit.finishRoomOnList(roomID.String())
+
+			env.R(t).POST("/api/v3/qall/soundboard/play").
+				WithCookie(session.CookieName, env.S(t, owner.GetID())).
+				WithJSON(map[string]string{"soundId": soundID.String(), "roomName": roomID.String()}).
+				Expect().
+				Status(http.StatusNotFound)
+			assert.Nil(t, env.QallRepo.GetRoomState(roomID.String()))
+		})
+	}
 }
 
 func tokenCanPublish(t *testing.T, token string) bool {
@@ -512,6 +526,27 @@ func TestHandlers_GetLiveKitToken_Webinar(t *testing.T) {
 		require.NotNil(t, env.QallRepo.GetRoomState(ch.ID.String()))
 		assert.Len(t, env.QallRepo.GetRoomState(ch.ID.String()).Participants, 1)
 	})
+}
+
+func TestHandlers_GetLiveKitToken_ForgetsAFinishedWebinar(t *testing.T) {
+	t.Parallel()
+
+	env := Setup(t, common1)
+	owner := env.CreateUser(t, rand)
+	user := env.CreateUser(t, rand)
+	ch := env.CreateChannel(t, rand)
+	metadata := webinarMetadata(t, owner.GetID())
+	env.QallRepo.AddParticipantToRoomState(&livekit.Room{Name: ch.ID.String(), Metadata: metadata}, participantInfo(owner.GetID(), true))
+
+	token := env.R(t).GET("/api/v3/qall/token").
+		WithCookie(session.CookieName, env.S(t, user.GetID())).
+		WithQuery("roomId", ch.ID.String()).
+		WithQuery("isWebinar", false).
+		Expect().
+		Status(http.StatusOK).
+		JSON().Object().Value("token").String().Raw()
+	assert.True(t, tokenCanPublish(t, token))
+	assert.False(t, env.QallRepo.GetRoomState(ch.ID.String()).IsWebinar)
 }
 
 func TestHandlers_PatchRoomParticipants_Success(t *testing.T) {
@@ -668,14 +703,47 @@ func TestHandlers_EnforcesSpeakingPermissionsOfRoomsLoadedAtStartup(t *testing.T
 	env.LiveKit.addRoom(roomID.String(), webinarMetadata(t, owner), ownerInfo, removedInfo)
 	legacyID := uuid.Must(uuid.NewV4())
 	legacyInfo := participantInfo(owner, true)
-	env.LiveKit.addRoom(legacyID.String(), webinarMetadata(t), legacyInfo)
+	env.LiveKit.addRoom(legacyID.String(), webinarMetadata(t), legacyInfo, participantInfo(owner, false))
 
 	require.NoError(t, env.QallRepo.InitializeRoomState(context.Background()))
 
 	require.Eventually(t, func() bool { return !env.LiveKit.canPublish(roomID.String(), removedInfo.Identity) }, 10*time.Second, 20*time.Millisecond,
 		"a session that is not in the saved list must lose the speaking permission")
 	assert.True(t, env.LiveKit.canPublish(roomID.String(), ownerInfo.Identity))
-	assert.True(t, env.LiveKit.canPublish(legacyID.String(), legacyInfo.Identity))
+	time.Sleep(200 * time.Millisecond)
+	assert.Empty(t, env.LiveKit.updatesFor(legacyID.String()), "a webinar without a saved list must not be changed")
+}
+
+func TestHandlers_RetrySpeakingPermission_ContinuesUntilItSucceeds(t *testing.T) {
+	t.Parallel()
+
+	env := Setup(t, common1)
+	roomID := uuid.Must(uuid.NewV4())
+	metadata := webinarMetadata(t, uuid.Must(uuid.NewV7()))
+	removedInfo := participantInfo(uuid.Must(uuid.NewV7()), true)
+	env.LiveKit.addRoom(roomID.String(), metadata, removedInfo)
+	env.QallRepo.AddParticipantToRoomState(&livekit.Room{Name: roomID.String(), Metadata: metadata}, removedInfo)
+	env.LiveKit.failUpdates(roomID.String(), 5)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	newQallHandlers(ctx, env).retrySpeakingPermission(ctx, roomID.String(), removedInfo.Identity, []time.Duration{time.Millisecond, 2 * time.Millisecond})
+
+	assert.Len(t, env.LiveKit.updatesFor(roomID.String()), 6)
+	assert.False(t, env.LiveKit.canPublish(roomID.String(), removedInfo.Identity))
+}
+
+func newQallHandlers(lifetime context.Context, env *Env) *Handlers {
+	return &Handlers{
+		QallRepo: env.QallRepo,
+		Logger:   zap.NewNop(),
+		Lifetime: lifetime,
+		Config: Config{
+			LiveKitHost:      env.liveKitServer.URL,
+			LiveKitAPIKey:    "key",
+			LiveKitAPISecret: "secret-secret-secret-secret-secret",
+		},
+	}
 }
 
 func TestHandlers_RetrySpeakingPermission_StopsWithTheServer(t *testing.T) {
@@ -692,17 +760,7 @@ func TestHandlers_RetrySpeakingPermission_StopsWithTheServer(t *testing.T) {
 	env.LiveKit.failUpdates(roomID.String(), 1)
 
 	lifetime, stop := context.WithCancel(context.Background())
-	h := &Handlers{
-		QallRepo: env.QallRepo,
-		Logger:   zap.NewNop(),
-		Lifetime: lifetime,
-		Config: Config{
-			LiveKitHost:      env.liveKitServer.URL,
-			LiveKitAPIKey:    "key",
-			LiveKitAPISecret: "secret-secret-secret-secret-secret",
-		},
-	}
-	h.enforceSpeakingPermission(context.Background(), roomID.String(), removedInfo.Identity)
+	newQallHandlers(lifetime, env).enforceSpeakingPermission(context.Background(), roomID.String(), removedInfo.Identity)
 	stop()
 
 	time.Sleep(speakingPermissionRetryDelays[0] + 500*time.Millisecond)

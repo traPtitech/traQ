@@ -386,13 +386,15 @@ func (h *Handlers) loadRoomState(ctx context.Context, roomID uuid.UUID) (*qall.R
 		return nil, err
 	}
 	if len(rooms.Rooms) == 0 {
-		return cached, nil
+		h.QallRepo.RemoveRoomState(roomID.String())
+		return nil, nil
 	}
 	participants, err := client.ListParticipants(ctx, &livekit.ListParticipantsRequest{Room: roomID.String()})
 	if err != nil {
 		var twErr twirp.Error
 		if errors.As(err, &twErr) && twErr.Code() == twirp.NotFound {
-			return cached, nil
+			h.QallRepo.RemoveRoomState(roomID.String())
+			return nil, nil
 		}
 		return nil, err
 	}
@@ -639,7 +641,7 @@ func (h *Handlers) PatchRoomParticipants(c *echo.Context) error {
 			if err != nil {
 				result.Status = "error"
 				result.ErrorMessage = err.Error()
-				go h.retrySpeakingPermission(h.Lifetime, roomID.String(), p.Identity)
+				go h.retrySpeakingPermission(h.Lifetime, roomID.String(), p.Identity, speakingPermissionRetryDelays)
 				continue
 			}
 			h.QallRepo.UpdateParticipantCanPublish(roomID.String(), p.Identity, canPublish)
@@ -740,7 +742,7 @@ func (h *Handlers) enforceSpeakingPermission(ctx context.Context, roomName strin
 		return
 	}
 	h.Logger.Error("failed to correct the speaking permission", zap.String("room", roomName), zap.String("participant", identity), zap.Error(err))
-	go h.retrySpeakingPermission(h.Lifetime, roomName, identity)
+	go h.retrySpeakingPermission(h.Lifetime, roomName, identity, speakingPermissionRetryDelays)
 }
 
 // enforceSpeakingPermissions は起動時に読み込んだすべてのルームの発言権限を、保存されている一覧に合わせる
@@ -749,7 +751,7 @@ func (h *Handlers) enforceSpeakingPermissions(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		if room.IsWebinar {
+		if room.IsWebinar && len(room.Publishers) > 0 {
 			h.enforceRoomSpeakingPermissions(ctx, room.RoomID.String())
 		}
 	}
@@ -772,8 +774,10 @@ func (h *Handlers) enforceRoomSpeakingPermissions(ctx context.Context, roomName 
 	}
 }
 
-func (h *Handlers) retrySpeakingPermission(ctx context.Context, roomName string, identity string) {
-	for _, delay := range speakingPermissionRetryDelays {
+// retrySpeakingPermission は成功するか、参加者が退出するか、サーバーが停止するまで再試行する
+func (h *Handlers) retrySpeakingPermission(ctx context.Context, roomName string, identity string, delays []time.Duration) {
+	for i := 0; ; i++ {
+		delay := delays[min(i, len(delays)-1)]
 		select {
 		case <-ctx.Done():
 			return
