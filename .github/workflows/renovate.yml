@@ -54,6 +54,6 @@ jobs:
         with:
           renovate-image: "ghcr.io/renovatebot/renovate"
           # renovate:image-tag-digest imageName=ghcr.io/renovatebot/renovate
-          renovate-version: "45.47.5@sha256:bf9f8722d3296f8cddfad862c35c58a5f187526fa3793058fa3fd75fe01c557a"
+          renovate-version: "45.49.3@sha256:cb475323d907789cc149f251593f6dc3ef8c78f472014efbdd8592d637b11994"
           configurationFile: "${{ env.RENOVATE_CONFIG_FILE }}"
           token: "${{ steps.generate-token.outputs.token }}"
