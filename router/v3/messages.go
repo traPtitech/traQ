@@ -1,8 +1,10 @@
 package v3
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 
 	vd "github.com/go-ozzo/ozzo-validation/v4"
 	"github.com/gofrs/uuid"
@@ -14,6 +16,7 @@ import (
 	"github.com/traPtitech/traQ/router/extension/herror"
 	"github.com/traPtitech/traQ/service/message"
 	"github.com/traPtitech/traQ/service/search"
+	"github.com/traPtitech/traQ/utils/optional"
 	"github.com/traPtitech/traQ/utils/validator"
 )
 
@@ -39,12 +42,67 @@ func (h *Handlers) GetMyUnreadChannels(c *echo.Context) error {
 	return c.JSON(http.StatusOK, list)
 }
 
+func parseReadChannelUntil(rawQuery string) (optional.Of[uuid.UUID], error) {
+	var until optional.Of[uuid.UUID]
+
+	// 不正なクエリを省略と解釈するとチャンネル全体が既読になってしまう
+	params, err := url.ParseQuery(rawQuery)
+	if err != nil {
+		return until, err
+	}
+
+	values, ok := params["until"]
+	if !ok {
+		return until, nil
+	}
+
+	if len(values) != 1 {
+		return until, errors.New("invalid until")
+	}
+
+	id, err := uuid.FromString(values[0])
+	if err != nil || id == uuid.Nil {
+		return until, errors.New("invalid until")
+	}
+
+	return optional.From(id), nil
+}
+
 // ReadChannel DELETE /users/me/unread/:channelID
 func (h *Handlers) ReadChannel(c *echo.Context) error {
+	ctx := c.Request().Context()
 	userID := getRequestUserID(c)
 	channelID := getParamAsUUID(c, consts.ParamChannelID)
+	if channelID == uuid.Nil {
+		return herror.BadRequest("invalid channelId")
+	}
 
-	if err := h.Repo.DeleteUnreadsByChannelID(c.Request().Context(), channelID, userID); err != nil {
+	until, err := parseReadChannelUntil(c.QueryString())
+	if err != nil {
+		return herror.BadRequest(err)
+	}
+
+	if until.Valid {
+		accessible, err := h.ChannelManager.IsChannelAccessibleToUser(ctx, userID, channelID)
+		if err != nil {
+			return herror.InternalServerError(err)
+		}
+
+		if !accessible {
+			return herror.NotFound()
+		}
+	}
+
+	err = h.Repo.ReadChannel(ctx, repository.ReadChannelQuery{
+		UserID:    userID,
+		ChannelID: channelID,
+		Until:     until,
+	})
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return herror.NotFound()
+		}
+
 		return herror.InternalServerError(err)
 	}
 

@@ -93,7 +93,7 @@ func (repo *Repository) UpdateBot(ctx context.Context, id uuid.UUID, args reposi
 		userUpdated bool
 	)
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.First(&b, &model.Bot{ID: id}).Error; err != nil {
+		if err := forUpdate(tx).First(&b, &model.Bot{ID: id}).Error; err != nil {
 			return convertError(err)
 		}
 
@@ -134,7 +134,7 @@ func (repo *Repository) UpdateBot(ctx context.Context, id uuid.UUID, args reposi
 		}
 
 		if args.Bio.Valid {
-			if err := tx.Preload("Profile").First(&u, model.User{ID: b.BotUserID}).Error; err != nil {
+			if err := forUpdate(tx).Preload("Profile").First(&u, model.User{ID: b.BotUserID}).Error; err != nil {
 				return convertError(err)
 			}
 
@@ -251,7 +251,7 @@ func (repo *Repository) ChangeBotState(ctx context.Context, id uuid.UUID, state 
 
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var b model.Bot
-		if err := tx.Take(&b, &model.Bot{ID: id}).Error; err != nil {
+		if err := forUpdate(tx).Take(&b, &model.Bot{ID: id}).Error; err != nil {
 			return convertError(err)
 		}
 		if b.State == state {
@@ -279,7 +279,7 @@ func (repo *Repository) ReissueBotTokens(ctx context.Context, id uuid.UUID) (*mo
 	}
 	var bot model.Bot
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.First(&bot, &model.Bot{ID: id}).Error; err != nil {
+		if err := forUpdate(tx).First(&bot, &model.Bot{ID: id}).Error; err != nil {
 			return convertError(err)
 		}
 
@@ -330,7 +330,7 @@ func (repo *Repository) DeleteBot(ctx context.Context, id uuid.UUID) error {
 	}
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var b model.Bot
-		if err := tx.First(&b, &model.Bot{ID: id}).Error; err != nil {
+		if err := forUpdate(tx).First(&b, &model.Bot{ID: id}).Error; err != nil {
 			return convertError(err)
 		}
 
