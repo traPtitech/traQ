@@ -45,7 +45,7 @@ require (
 	github.com/moby/moby/api v1.57.1
 	github.com/motoki317/go-identicon v0.0.1
 	github.com/motoki317/go-waveform v0.0.3
-	github.com/motoki317/sc v1.8.2
+	github.com/motoki317/sc v1.8.3
 	github.com/ncw/swift/v2 v2.0.5
 	github.com/orcaman/writerseeker v0.0.0-20200621085525-1d3f536ff85e
 	github.com/ory/dockertest/v4 v4.0.1
