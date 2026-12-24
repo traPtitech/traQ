@@ -3,12 +3,17 @@ package qall
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
+	"github.com/go-audio/audio"
+	"github.com/go-audio/wav"
 	"github.com/gofrs/uuid"
 	"github.com/golang/mock/gomock"
 	"github.com/leandro-lugaresi/hub"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository/mock_repository"
 	"github.com/traPtitech/traQ/utils/storage/mock_storage"
@@ -165,5 +170,44 @@ func TestNewSoundboardManager(t *testing.T) {
 		// 型アサーションを行い、適切な型が返されていることを確認
 		_, ok := manager.(*soundboardManager)
 		assert.True(t, ok)
+	})
+}
+
+func TestCheckAudioDuration(t *testing.T) {
+	t.Parallel()
+
+	stereoWav := func(t *testing.T, seconds int) []byte {
+		t.Helper()
+		const sampleRate, channels = 8000, 2
+		file, err := os.Create(filepath.Join(t.TempDir(), "sound.wav"))
+		require.NoError(t, err)
+		encoder := wav.NewEncoder(file, sampleRate, 16, channels, 1)
+		require.NoError(t, encoder.Write(&audio.IntBuffer{
+			Format:         &audio.Format{NumChannels: channels, SampleRate: sampleRate},
+			Data:           make([]int, sampleRate*channels*seconds),
+			SourceBitDepth: 16,
+		}))
+		require.NoError(t, encoder.Close())
+		require.NoError(t, file.Close())
+		data, err := os.ReadFile(file.Name())
+		require.NoError(t, err)
+		return data
+	}
+
+	t.Run("stereo wav", func(t *testing.T) {
+		t.Parallel()
+		data := stereoWav(t, 20)
+		assert.NoError(t, checkAudioDuration(data, "audio/wav", 20))
+		assert.ErrorContains(t, checkAudioDuration(data, "audio/wav", 19), "too long (20.0 sec)")
+	})
+
+	t.Run("mp3", func(t *testing.T) {
+		t.Parallel()
+		// 1秒の音声。エンコーダーが前後に無音を足すので、少し長くなる
+		data, err := os.ReadFile("testdata/1s.mp3")
+		require.NoError(t, err)
+		seconds, err := getMp3Duration(data)
+		assert.NoError(t, err)
+		assert.InDelta(t, 1, seconds, 0.15)
 	})
 }
