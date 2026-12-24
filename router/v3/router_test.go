@@ -322,7 +322,7 @@ func (env *Env) CreateDMChannel(t *testing.T, user1, user2 uuid.UUID) *model.Cha
 }
 
 // CreateMessage メッセージを必ず作成します
-func (env *Env) CreateMessage(t *testing.T, userID, channelID uuid.UUID, text string) message.Message {
+func (env *Env) CreateMessage(t *testing.T, userID, channelID uuid.UUID, text string) *model.Message {
 	t.Helper()
 	if text == rand {
 		text = random.AlphaNumeric(20)

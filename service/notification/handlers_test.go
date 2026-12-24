@@ -292,22 +292,13 @@ type fakeMessageManager struct {
 	channels map[uuid.UUID]uuid.UUID // messageID -> channelID
 }
 
-func (m *fakeMessageManager) Get(_ context.Context, id uuid.UUID) (msvc.Message, error) {
+func (m *fakeMessageManager) Get(_ context.Context, id uuid.UUID) (*model.Message, error) {
 	cid, ok := m.channels[id]
 	if !ok {
 		return nil, msvc.ErrNotFound
 	}
-	return fakeMessage{id: id, channelID: cid}, nil
+	return &model.Message{ID: id, ChannelID: cid}, nil
 }
-
-type fakeMessage struct {
-	msvc.Message
-	id        uuid.UUID
-	channelID uuid.UUID
-}
-
-func (m fakeMessage) GetID() uuid.UUID        { return m.id }
-func (m fakeMessage) GetChannelID() uuid.UUID { return m.channelID }
 
 type notificationDeps struct {
 	repo testutils.EmptyTestRepository

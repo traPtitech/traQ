@@ -255,7 +255,7 @@ func (h *Handlers) DeleteWebhookMessage(c *echo.Context) error {
 	m := getParamMessage(c)
 	messageID := getParamAsUUID(c, consts.ParamMessageID)
 	botUserID := w.GetBotUserID()
-	messageUserID := m.GetUserID()
+	messageUserID := m.UserID
 
 	if botUserID == messageUserID {
 		if err := h.MessageManager.Delete(c.Request().Context(), messageID); err != nil {

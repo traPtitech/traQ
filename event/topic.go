@@ -358,6 +358,6 @@ const (
 	// MessageStampsUpdated メッセージに押されているスタンプが変化した。このイベントはスロットリングされています
 	// 	Fields:
 	// 		message_id: uuid.UUID
-	// 		message: message.Message
+	// 		message: *model.Message
 	MessageStampsUpdated = "message.stamps.updated"
 )

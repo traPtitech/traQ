@@ -16,6 +16,7 @@ import (
 	"github.com/traPtitech/traQ/router/extension/herror"
 	"github.com/traPtitech/traQ/service/message"
 	"github.com/traPtitech/traQ/service/search"
+	"github.com/traPtitech/traQ/utils"
 	"github.com/traPtitech/traQ/utils/optional"
 	"github.com/traPtitech/traQ/utils/validator"
 )
@@ -139,19 +140,19 @@ func (h *Handlers) SearchMessages(c *echo.Context) error {
 	}
 
 	type res struct {
-		TotalHits int64             `json:"totalHits"`
-		Hits      []message.Message `json:"hits"`
+		TotalHits int64      `json:"totalHits"`
+		Hits      []*Message `json:"hits"`
 	}
 	response := res{
 		TotalHits: r.TotalHits(),
-		Hits:      r.Hits(),
+		Hits:      utils.Map(r.Hits(), formatMessage),
 	}
 	return c.JSON(http.StatusOK, response)
 }
 
 // GetMessage GET /messages/:messageID
 func (h *Handlers) GetMessage(c *echo.Context) error {
-	return c.JSON(http.StatusOK, getParamMessage(c))
+	return c.JSON(http.StatusOK, formatMessage(getParamMessage(c)))
 }
 
 // PostMessageRequest POST /channels/:channelID/messages等リクエストボディ
@@ -185,7 +186,7 @@ func (h *Handlers) EditMessage(c *echo.Context) error {
 	}
 
 	// 他人のテキストは編集できない
-	if userID != m.GetUserID() {
+	if userID != m.UserID {
 		return herror.Forbidden("This is not your message")
 	}
 
@@ -193,7 +194,7 @@ func (h *Handlers) EditMessage(c *echo.Context) error {
 		req.Content = h.Replacer.Replace(req.Content)
 	}
 
-	if err := h.MessageManager.Edit(ctx, m.GetID(), req.Content); err != nil {
+	if err := h.MessageManager.Edit(ctx, m.ID, req.Content); err != nil {
 		switch err {
 		case message.ErrChannelArchived:
 			return herror.BadRequest("the channel of this message has been archived")
@@ -210,7 +211,7 @@ func (h *Handlers) DeleteMessage(c *echo.Context) error {
 	userID := getRequestUserID(c)
 	m := getParamMessage(c)
 
-	if muid := m.GetUserID(); muid != userID {
+	if muid := m.UserID; muid != userID {
 		mUser, err := h.Repo.GetUser(ctx, muid, false)
 		if err != nil {
 			return herror.InternalServerError(err)
@@ -252,7 +253,7 @@ func (h *Handlers) DeleteMessage(c *echo.Context) error {
 		}
 	}
 
-	if err := h.MessageManager.Delete(ctx, m.GetID()); err != nil {
+	if err := h.MessageManager.Delete(ctx, m.ID); err != nil {
 		switch err {
 		case message.ErrChannelArchived:
 			return herror.BadRequest("the channel of this message has been archived")
@@ -266,17 +267,17 @@ func (h *Handlers) DeleteMessage(c *echo.Context) error {
 // GetPin GET /messages/:messageID/pin
 func (h *Handlers) GetPin(c *echo.Context) error {
 	m := getParamMessage(c)
-	if m.GetPin() == nil {
+	if m.Pin == nil {
 		return herror.NotFound("this message is not pinned")
 	}
-	return c.JSON(http.StatusOK, formatMessagePin(m.GetPin()))
+	return c.JSON(http.StatusOK, formatMessagePin(m.Pin))
 }
 
 // CreatePin POST /messages/:messageID/pin
 func (h *Handlers) CreatePin(c *echo.Context) error {
 	ctx := c.Request().Context()
 	m := getParamMessage(c)
-	p, err := h.MessageManager.Pin(ctx, m.GetID(), getRequestUserID(c))
+	p, err := h.MessageManager.Pin(ctx, m.ID, getRequestUserID(c))
 	if err != nil {
 		switch err {
 		case message.ErrAlreadyExists:
@@ -296,7 +297,7 @@ func (h *Handlers) CreatePin(c *echo.Context) error {
 func (h *Handlers) RemovePin(c *echo.Context) error {
 	ctx := c.Request().Context()
 	m := getParamMessage(c)
-	if err := h.MessageManager.Unpin(ctx, m.GetID(), getRequestUserID(c)); err != nil {
+	if err := h.MessageManager.Unpin(ctx, m.ID, getRequestUserID(c)); err != nil {
 		switch err {
 		case message.ErrNotFound:
 			return herror.NotFound("pin was not found")
@@ -311,7 +312,7 @@ func (h *Handlers) RemovePin(c *echo.Context) error {
 
 // GetMessageStamps GET /messages/:messageID/stamps
 func (h *Handlers) GetMessageStamps(c *echo.Context) error {
-	return c.JSON(http.StatusOK, getParamMessage(c).GetStamps())
+	return c.JSON(http.StatusOK, getParamMessage(c).Stamps)
 }
 
 // PostMessageStampRequest POST /messages/:messageID/stamps/:stampID リクエストボディ
@@ -435,7 +436,7 @@ func (h *Handlers) PostMessage(c *echo.Context) error {
 			return herror.InternalServerError(err)
 		}
 	}
-	return c.JSON(http.StatusCreated, m)
+	return c.JSON(http.StatusCreated, formatMessage(m))
 }
 
 // GetDirectMessages GET /users/:userId/messages
@@ -483,5 +484,5 @@ func (h *Handlers) PostDirectMessage(c *echo.Context) error {
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
-	return c.JSON(http.StatusCreated, m)
+	return c.JSON(http.StatusCreated, formatMessage(m))
 }

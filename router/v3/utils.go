@@ -85,8 +85,8 @@ func getParamChannel(c *echo.Context) *model.Channel {
 }
 
 // getParamMessage URLの:messageIDに対応するMessageを取得
-func getParamMessage(c *echo.Context) message.Message {
-	return c.Get(consts.KeyParamMessage).(message.Message)
+func getParamMessage(c *echo.Context) *model.Message {
+	return c.Get(consts.KeyParamMessage).(*model.Message)
 }
 
 // getParamGroup URLの:groupIDに対応するUserGroupを取得

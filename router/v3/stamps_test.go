@@ -374,8 +374,8 @@ func TestHandlers_GetStampStats(t *testing.T) {
 	stamp := env.CreateStamp(t, user.GetID(), rand)
 	ch := env.CreateChannel(t, rand)
 	m := env.CreateMessage(t, user.GetID(), ch.ID, rand)
-	env.AddStampToMessage(t, m.GetID(), stamp.ID, user.GetID())
-	env.AddStampToMessage(t, m.GetID(), stamp.ID, user.GetID())
+	env.AddStampToMessage(t, m.ID, stamp.ID, user.GetID())
+	env.AddStampToMessage(t, m.ID, stamp.ID, user.GetID())
 	s := env.S(t, user.GetID())
 
 	t.Run("not logged in", func(t *testing.T) {

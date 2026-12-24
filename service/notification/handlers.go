@@ -780,7 +780,7 @@ func messageViewerMulticast(ns *Service, mid uuid.UUID, wsEventType string, wsPa
 		ns.logger.Error("failed to GetMessageByID", zap.Error(err), zap.Stringer("messageId", mid)) // 失敗
 		return
 	}
-	channelViewerMulticast(ns, m.GetChannelID(), wsEventType, wsPayload)
+	channelViewerMulticast(ns, m.ChannelID, wsEventType, wsPayload)
 }
 
 func broadcast(ns *Service, wsEventType string, wsPayload interface{}) {
