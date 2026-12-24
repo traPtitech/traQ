@@ -13,8 +13,8 @@ import (
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/router/consts"
 	"github.com/traPtitech/traQ/router/extension"
-	"github.com/traPtitech/traQ/router/extension/herror"
 	"github.com/traPtitech/traQ/service/message"
+	"github.com/traPtitech/traQ/utils"
 	"github.com/traPtitech/traQ/utils/optional"
 )
 
@@ -105,18 +105,12 @@ func getParamClipFolder(c *echo.Context) *model.ClipFolder {
 }
 
 type MessagesQuery struct {
-	Limit              int                    `query:"limit"`
-	Offset             int                    `query:"offset"`
-	Since              optional.Of[time.Time] `query:"since"`
-	Until              optional.Of[time.Time] `query:"until"`
-	Inclusive          bool                   `query:"inclusive"`
-	Order              string                 `query:"order"`
-	IncludeAttachments bool                   `query:"include-attachments"`
-	IncludeQuotes      bool                   `query:"include-quotes"`
-}
-
-func (q *MessagesQuery) bind(c *echo.Context) error {
-	return bindAndValidate(c, q)
+	Limit     int                    `query:"limit"`
+	Offset    int                    `query:"offset"`
+	Since     optional.Of[time.Time] `query:"since"`
+	Until     optional.Of[time.Time] `query:"until"`
+	Inclusive bool                   `query:"inclusive"`
+	Order     string                 `query:"order"`
 }
 
 func (q *MessagesQuery) Validate() error {
@@ -129,38 +123,18 @@ func (q *MessagesQuery) Validate() error {
 	)
 }
 
-func (q *MessagesQuery) convert() message.TimelineQuery {
-	return message.TimelineQuery{
-		Since:              q.Since,
-		Until:              q.Until,
-		Inclusive:          q.Inclusive,
-		Limit:              q.Limit,
-		Offset:             q.Offset,
-		Asc:                strings.ToLower(q.Order) == "asc",
-		IncludeAttachments: q.IncludeAttachments,
-		IncludeQuotes:      q.IncludeQuotes,
+func (q *MessagesQuery) options() message.ListOptions {
+	return message.ListOptions{
+		Since:     q.Since,
+		Until:     q.Until,
+		Inclusive: q.Inclusive,
+		Limit:     q.Limit,
+		Offset:    q.Offset,
+		Asc:       strings.ToLower(q.Order) == "asc",
 	}
 }
 
-func (q *MessagesQuery) convertC(cid uuid.UUID) message.TimelineQuery {
-	r := q.convert()
-	r.Channel = cid
-	return r
-}
-
-func (q *MessagesQuery) convertU(uid uuid.UUID) message.TimelineQuery {
-	r := q.convert()
-	r.User = uid
-	return r
-}
-
-func serveMessages(c *echo.Context, mm message.Manager, query message.TimelineQuery) error {
-	ctx := c.Request().Context()
-	userID := getRequestUserID(c)
-	timeline, err := mm.GetTimeline(ctx, query, userID)
-	if err != nil {
-		return herror.InternalServerError(err)
-	}
-	c.Response().Header().Set(consts.HeaderMore, strconv.FormatBool(timeline.HasMore()))
-	return c.JSON(http.StatusOK, timeline.Records())
+func writeMessages(c *echo.Context, result message.ListResult) error {
+	c.Response().Header().Set(consts.HeaderMore, strconv.FormatBool(result.HasMore))
+	return c.JSON(http.StatusOK, utils.Map(result.Messages, formatMessage))
 }

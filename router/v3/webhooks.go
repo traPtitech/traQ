@@ -242,11 +242,15 @@ func (h *Handlers) GetWebhookMessages(c *echo.Context) error {
 	w := getParamWebhook(c)
 
 	var req MessagesQuery
-	if err := req.bind(c); err != nil {
+	if err := bindAndValidate(c, &req); err != nil {
 		return err
 	}
 
-	return serveMessages(c, h.MessageManager, req.convertU(w.GetBotUserID()))
+	result, err := h.MessageManager.ListByWebhook(c.Request().Context(), w, req.options())
+	if err != nil {
+		return herror.InternalServerError(err)
+	}
+	return writeMessages(c, result)
 }
 
 // DeleteWebhookMessage DELETE /webhooks/:webhookID/messages/:messageID

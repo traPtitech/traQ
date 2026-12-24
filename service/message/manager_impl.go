@@ -19,17 +19,6 @@ import (
 	"github.com/traPtitech/traQ/utils/optional"
 )
 
-type DetailedMessage struct {
-	Message     model.Message
-	Attachments []*model.FileMeta
-	Quotes      []*QuotedMessage
-}
-
-type QuotedMessage struct {
-	Message     model.Message
-	Attachments []*model.FileMeta
-}
-
 const (
 	cacheSize = 512
 	cacheTTL  = time.Minute
@@ -93,59 +82,6 @@ func (m *manager) getCached(ctx context.Context, id uuid.UUID) (*model.Message, 
 	return m.cache.Get(ctx, id)
 }
 
-func (m *manager) resolveAttachments(fileIDs []uuid.UUID, attachmentMap map[uuid.UUID]*model.FileMeta) []*model.FileMeta {
-	attachmentsResult := []*model.FileMeta{}
-	for _, fid := range fileIDs {
-		res, ok := attachmentMap[fid]
-		if ok {
-			attachmentsResult = append(attachmentsResult, res)
-		}
-	}
-	return attachmentsResult
-}
-
-func (m *manager) buildQuotedMessage(mm *model.Message, attachmentMap map[uuid.UUID]*model.FileMeta) (*QuotedMessage, error) {
-	var attachmentsResult []*model.FileMeta
-	if attachmentMap != nil {
-		parseResult := messageParser.Parse(mm.Text)
-		attachmentsResult = m.resolveAttachments(parseResult.Attachments, attachmentMap)
-	}
-	return &QuotedMessage{
-		Message:     *mm,
-		Attachments: attachmentsResult,
-	}, nil
-}
-
-func (m *manager) buildDetailedMessage(mm *model.Message, attachmentMap map[uuid.UUID]*model.FileMeta, quoteMap map[uuid.UUID]*model.Message) (*DetailedMessage, error) {
-	var attachmentsResult []*model.FileMeta
-	var citationResult []*QuotedMessage
-	if attachmentMap != nil || quoteMap != nil {
-		parseResult := messageParser.Parse(mm.Text)
-		if attachmentMap != nil {
-			attachmentsResult = m.resolveAttachments(parseResult.Attachments, attachmentMap)
-		}
-		if quoteMap != nil {
-			citationResult = []*QuotedMessage{}
-			citations := parseResult.Citation
-			for _, citation := range citations {
-				res, ok := quoteMap[citation]
-				if ok {
-					qm, err := m.buildQuotedMessage(res, attachmentMap)
-					if err != nil {
-						continue
-					}
-					citationResult = append(citationResult, qm)
-				}
-			}
-		}
-	}
-	return &DetailedMessage{
-		Message:     *mm,
-		Attachments: attachmentsResult,
-		Quotes:      citationResult,
-	}, nil
-}
-
 func (m *manager) GetIn(ctx context.Context, ids []uuid.UUID) ([]*model.Message, error) {
 	messages, _, err := m.R.GetMessages(ctx, repository.MessagesQuery{IDIn: optional.From(ids)})
 	if err != nil {
@@ -154,112 +90,177 @@ func (m *manager) GetIn(ctx context.Context, ids []uuid.UUID) ([]*model.Message,
 	return messages, nil
 }
 
-func (m *manager) GetTimeline(ctx context.Context, query TimelineQuery, requesterID uuid.UUID) (Timeline, error) {
-	q := repository.MessagesQuery{
-		User:                     query.User,
-		Channel:                  query.Channel,
-		ChannelsSubscribedByUser: query.ChannelsSubscribedByUser,
-		Since:                    query.Since,
-		Until:                    query.Until,
-		Inclusive:                query.Inclusive,
-		Limit:                    query.Limit,
-		Offset:                   query.Offset,
-		Asc:                      query.Asc,
-		ExcludeDMs:               query.ExcludeDMs,
-		DisablePreload:           query.DisablePreload,
+func (o ListOptions) query() repository.MessagesQuery {
+	return repository.MessagesQuery{
+		Since:     o.Since,
+		Until:     o.Until,
+		Inclusive: o.Inclusive,
+		Limit:     o.Limit,
+		Offset:    o.Offset,
+		Asc:       o.Asc,
 	}
+}
+
+func (m *manager) list(ctx context.Context, q repository.MessagesQuery) (ListResult, error) {
 	messages, more, err := m.R.GetMessages(ctx, q)
 	if err != nil {
-		return nil, fmt.Errorf("failed to GetMessages: %w", err)
+		return ListResult{}, err
 	}
+	return ListResult{Messages: messages, HasMore: more}, nil
+}
 
-	records := make([]*DetailedMessage, len(messages))
-	attachments := []uuid.UUID{}
-	citations := []uuid.UUID{}
-	if (!query.DisablePreload) && (query.IncludeAttachments || query.IncludeQuotes) {
-		for _, mm := range messages {
-			result := messageParser.Parse(mm.Text)
-			if query.IncludeAttachments {
-				attachments = append(attachments, result.Attachments...)
-			}
-			if query.IncludeQuotes {
-				citations = append(citations, result.Citation...)
-			}
-		}
+func (m *manager) ListByChannel(ctx context.Context, channelID uuid.UUID, opts ListOptions) (ListResult, error) {
+	if channelID == uuid.Nil {
+		return ListResult{}, ErrNotFound
 	}
+	q := opts.query()
+	q.Channel = channelID
+	return m.list(ctx, q)
+}
 
-	var quoteMap map[uuid.UUID]*model.Message
+func (m *manager) ListByWebhook(ctx context.Context, webhook model.Webhook, opts ListOptions) (ListResult, error) {
+	if webhook == nil || webhook.GetBotUserID() == uuid.Nil {
+		return ListResult{}, ErrNotFound
+	}
+	q := opts.query()
+	q.User = webhook.GetBotUserID()
+	return m.list(ctx, q)
+}
 
-	if query.IncludeQuotes {
-		quoteMap = make(map[uuid.UUID]*model.Message)
-		quotes, _, err := m.R.GetMessages(ctx, repository.MessagesQuery{
-			IDIn: optional.From(citations),
+const activityRange = 7 * 24 * time.Hour
+
+func (m *manager) ListActivity(ctx context.Context, userID uuid.UUID, opts ActivityOptions) ([]*model.Message, error) {
+	if !opts.All && userID == uuid.Nil {
+		return nil, ErrNotFound
+	}
+	since := optional.From(time.Now().Add(-activityRange))
+	subscribedBy := optional.New(userID, !opts.All)
+
+	if opts.PerChannel {
+		return m.R.GetChannelLatestMessages(ctx, repository.ChannelLatestMessagesQuery{
+			Limit:            opts.Limit,
+			Since:            since,
+			SubscribedByUser: subscribedBy,
 		})
-		if err != nil {
-			return nil, err
-		}
-		for _, quote := range quotes {
-			auth, err := m.CM.IsChannelAccessibleToUser(ctx, requesterID, quote.ChannelID)
-			if err != nil {
-				continue
-			}
-			if auth {
-				quoteMap[quote.ID] = quote
-				result := messageParser.Parse(quote.Text)
-				if query.IncludeAttachments {
-					attachments = append(attachments, result.Attachments...)
-				}
-			}
-		}
 	}
 
-	attachmentsAuth := []uuid.UUID{}
-	slices.SortFunc(attachments, func(a, b uuid.UUID) int {
-		return bytes.Compare(a[:], b[:])
+	messages, _, err := m.R.GetMessages(ctx, repository.MessagesQuery{
+		Limit:                    opts.Limit,
+		Since:                    since,
+		ChannelsSubscribedByUser: subscribedBy.ValueOrZero(),
+		ExcludeDMs:               true,
+		DisablePreload:           true,
 	})
-	attachments = slices.Compact(attachments)
-	var fileMetaMap map[uuid.UUID]*model.FileMeta
+	return messages, err
+}
 
-	if query.IncludeAttachments {
-		fileMetaMap = make(map[uuid.UUID]*model.FileMeta)
-		for _, fid := range attachments {
-			auth, err := m.R.IsFileAccessible(ctx, fid, requesterID)
-			if err != nil {
-				continue
-			}
-			if auth {
-				attachmentsAuth = append(attachmentsAuth, fid)
-			}
+// ResolveDetails は閲覧できる引用を1階層だけ展開し、本文と引用の添付をまとめて取得する。
+func (m *manager) ResolveDetails(ctx context.Context, requesterID uuid.UUID, messages []*model.Message, opts DetailOptions) ([]*DetailedMessage, error) {
+	details := make([]*DetailedMessage, len(messages))
+	for i, msg := range messages {
+		details[i] = &DetailedMessage{Message: msg}
+	}
+	if !opts.IncludeAttachments && !opts.IncludeQuotes {
+		return details, nil
+	}
+
+	// 同じ参照が複数回現れても取得は一度にまとめ、返却時には本文中の順序を保つ。
+	parsed := make([]*messageParser.ParseResult, len(messages))
+	var quoteIDs, fileIDs []uuid.UUID
+	for i, msg := range messages {
+		p := messageParser.Parse(msg.Text)
+		parsed[i] = p
+		if opts.IncludeQuotes {
+			quoteIDs = append(quoteIDs, p.Citation...)
 		}
-		if len(attachmentsAuth) > 0 {
-			fileMetas, _, err := m.R.GetFileMetas(ctx, repository.FilesQuery{
-				IDIn: optional.From(attachmentsAuth),
-				Type: model.FileTypeUserFile,
-			})
-			if err != nil {
-				return nil, err
-			}
-			for _, fileMeta := range fileMetas {
-				fileMetaMap[fileMeta.ID] = fileMeta
-			}
+		if opts.IncludeAttachments {
+			fileIDs = append(fileIDs, p.Attachments...)
 		}
 	}
 
-	for i, mm := range messages {
-		mod, err := m.buildDetailedMessage(mm, fileMetaMap, quoteMap)
-		if err != nil {
-			return nil, err
-		}
-		records[i] = mod
+	quotes, err := m.accessibleQuotes(ctx, requesterID, quoteIDs)
+	if err != nil {
+		return nil, err
 	}
-	return &timeline{
-		query:       query,
-		records:     records,
-		more:        more,
-		preloaded:   !q.DisablePreload,
-		retrievedAt: time.Now(),
-		man:         m,
-	}, nil
+	quoteFiles := make(map[uuid.UUID][]uuid.UUID)
+	if opts.IncludeAttachments {
+		for id, quote := range quotes {
+			ids := messageParser.Parse(quote.Message.Text).Attachments
+			quoteFiles[id] = ids
+			fileIDs = append(fileIDs, ids...)
+		}
+	}
+	files, err := m.accessibleFiles(ctx, requesterID, fileIDs)
+	if err != nil {
+		return nil, err
+	}
+	for id, ids := range quoteFiles {
+		quotes[id].Attachments = resolveReferences(ids, files)
+	}
+	for i, detail := range details {
+		detail.Attachments = resolveReferences(parsed[i].Attachments, files)
+		detail.Quotes = resolveReferences(parsed[i].Citation, quotes)
+	}
+	return details, nil
+}
+
+func resolveReferences[T any](ids []uuid.UUID, byID map[uuid.UUID]*T) []*T {
+	var result []*T
+	for _, id := range ids {
+		if item := byID[id]; item != nil {
+			result = append(result, item)
+		}
+	}
+	return result
+}
+
+func uniqueIDs(ids []uuid.UUID) []uuid.UUID {
+	slices.SortFunc(ids, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
+	return slices.Compact(ids)
+}
+
+func (m *manager) accessibleQuotes(ctx context.Context, requesterID uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]*QuotedMessage, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	messages, _, err := m.R.GetMessages(ctx, repository.MessagesQuery{
+		IDIn:           optional.From(uniqueIDs(ids)),
+		DisablePreload: true,
+	})
+	if err != nil {
+		return nil, err
+	}
+	quotes := make(map[uuid.UUID]*QuotedMessage)
+	for _, msg := range messages {
+		if ok, err := m.CM.IsChannelAccessibleToUser(ctx, requesterID, msg.ChannelID); err == nil && ok {
+			quotes[msg.ID] = &QuotedMessage{Message: msg}
+		}
+	}
+	return quotes, nil
+}
+
+func (m *manager) accessibleFiles(ctx context.Context, requesterID uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]*model.FileMeta, error) {
+	var allowed []uuid.UUID
+	for _, id := range uniqueIDs(ids) {
+		if ok, err := m.R.IsFileAccessible(ctx, id, requesterID); err == nil && ok {
+			allowed = append(allowed, id)
+		}
+	}
+	if len(allowed) == 0 {
+		return nil, nil
+	}
+	metas, _, err := m.R.GetFileMetas(ctx, repository.FilesQuery{
+		IDIn: optional.From(allowed),
+		Type: model.FileTypeUserFile,
+	})
+	if err != nil {
+		return nil, err
+	}
+	files := make(map[uuid.UUID]*model.FileMeta, len(metas))
+	for _, meta := range metas {
+		files[meta.ID] = meta
+	}
+	return files, nil
 }
 
 func (m *manager) CreateDM(ctx context.Context, from, to uuid.UUID, content string) (*model.Message, error) {

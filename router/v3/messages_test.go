@@ -2,6 +2,7 @@ package v3
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -1204,7 +1205,24 @@ func TestHandlers_GetMessages(t *testing.T) {
 		res.Header("X-TRAQ-More").IsEqual("true")
 		page := res.JSON().Array()
 		page.Length().IsEqual(1)
-		messageEquals(t, m2, page.Value(0).Object())
+		first := page.Value(0).Object()
+		messageFieldsEqual(t, m2, first)
+		first.Value("attachments").Array().IsEmpty()
+		first.Value("quotes").Array().IsEmpty()
+	})
+
+	t.Run("last page", func(t *testing.T) {
+		t.Parallel()
+		res := env.R(t).GET(path, ch.ID).
+			WithCookie(session.CookieName, s).
+			WithQuery("limit", 1).
+			WithQuery("offset", 1).
+			Expect().
+			Status(http.StatusOK)
+		res.Header("X-TRAQ-More").IsEqual("false")
+		page := res.JSON().Array()
+		page.Length().IsEqual(1)
+		messageFieldsEqual(t, m, page.Value(0).Object())
 	})
 
 	t.Run("success", func(t *testing.T) {
@@ -1219,9 +1237,80 @@ func TestHandlers_GetMessages(t *testing.T) {
 
 		obj.Length().IsEqual(2)
 
-		messageEquals(t, m2, obj.Value(0).Object())
-		messageEquals(t, m, obj.Value(1).Object())
+		messageFieldsEqual(t, m2, obj.Value(0).Object())
+		messageFieldsEqual(t, m, obj.Value(1).Object())
 	})
+}
+
+func TestHandlers_GetMessages_Details(t *testing.T) {
+	t.Parallel()
+	env := Setup(t, common1)
+	viewer := env.CreateUser(t, rand)
+	author := env.CreateUser(t, rand)
+	other := env.CreateUser(t, rand)
+	ch := env.CreateChannel(t, rand)
+	dm := env.CreateDMChannel(t, author.GetID(), other.GetID())
+	file := env.CreateFile(t, author.GetID(), ch.ID)
+	quotedFile := env.CreateFile(t, author.GetID(), ch.ID)
+	secret := env.CreateFile(t, author.GetID(), dm.ID)
+	embed := func(kind string, id uuid.UUID) string {
+		return fmt.Sprintf(`!{"raw":"test","type":"%s","id":"%s"}`, kind, id)
+	}
+	quote := env.CreateMessage(t, author.GetID(), ch.ID, embed("file", quotedFile.GetID()))
+	hidden := env.CreateMessage(t, author.GetID(), dm.ID, "private")
+	text := embed("message", quote.ID) + embed("message", hidden.ID) + embed("file", file.GetID()) + embed("file", secret.GetID())
+	msg := env.CreateMessage(t, author.GetID(), ch.ID, text)
+	s := env.S(t, viewer.GetID())
+
+	for _, tc := range []struct {
+		name                string
+		attachments, quotes bool
+	}{
+		{"neither", false, false},
+		{"attachments", true, false},
+		{"quotes", false, true},
+		{"both", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			res := env.R(t).GET("/api/v3/channels/{channelId}/messages", ch.ID).
+				WithCookie(session.CookieName, s).
+				WithQuery("limit", 1).
+				WithQuery("include-attachments", tc.attachments).
+				WithQuery("include-quotes", tc.quotes).
+				Expect().Status(http.StatusOK)
+			res.Header("X-TRAQ-More").IsEqual("true")
+			page := res.JSON().Array()
+			page.Length().IsEqual(1)
+			item := page.Value(0).Object()
+			item.Keys().ContainsOnly("id", "userId", "channelId", "content", "createdAt", "updatedAt", "pinned", "stamps", "threadId", "attachments", "quotes")
+			messageFieldsEqual(t, msg, item)
+			files := item.Value("attachments").Array()
+			if tc.attachments {
+				files.Length().IsEqual(1)
+				fileEquals(t, file, files.Value(0).Object())
+			} else {
+				files.IsEmpty()
+			}
+			quotes := item.Value("quotes").Array()
+			if !tc.quotes {
+				quotes.IsEmpty()
+				return
+			}
+			quotes.Length().IsEqual(1)
+			q := quotes.Value(0).Object()
+			q.Keys().ContainsOnly("id", "userId", "channelId", "content", "createdAt", "updatedAt", "attachments")
+			q.Value("id").String().IsEqual(quote.ID.String())
+			q.Value("content").String().IsEqual(quote.Text)
+			quotedFiles := q.Value("attachments").Array()
+			if tc.attachments {
+				quotedFiles.Length().IsEqual(1)
+				fileEquals(t, quotedFile, quotedFiles.Value(0).Object())
+			} else {
+				quotedFiles.IsEmpty()
+			}
+		})
+	}
 }
 
 func TestHandlers_PostMessage(t *testing.T) {
@@ -1352,6 +1441,8 @@ func TestHandlers_GetDirectMessages(t *testing.T) {
 		e := env.R(t)
 		obj := e.GET(path, user2.GetID()).
 			WithCookie(session.CookieName, s).
+			WithQuery("include-attachments", true).
+			WithQuery("include-quotes", true).
 			Expect().
 			Status(http.StatusOK).
 			JSON().

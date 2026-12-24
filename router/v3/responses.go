@@ -6,6 +6,7 @@ import (
 
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/service/message"
+	"github.com/traPtitech/traQ/utils"
 	"github.com/traPtitech/traQ/utils/optional"
 
 	"github.com/gofrs/uuid"
@@ -282,28 +283,62 @@ func formatBotEventLogs(logs []*model.BotEventLog) []*botEventLogResponse {
 	return res
 }
 
-type Message struct {
-	ID        uuid.UUID              `json:"id"`
-	UserID    uuid.UUID              `json:"userId"`
-	ChannelID uuid.UUID              `json:"channelId"`
-	Content   string                 `json:"content"`
-	CreatedAt time.Time              `json:"createdAt"`
-	UpdatedAt time.Time              `json:"updatedAt"`
-	Pinned    bool                   `json:"pinned"`
-	Stamps    []model.MessageStamp   `json:"stamps"`
-	ThreadID  optional.Of[uuid.UUID] `json:"threadId"` // TODO
+type messageSummary struct {
+	ID        uuid.UUID `json:"id"`
+	UserID    uuid.UUID `json:"userId"`
+	ChannelID uuid.UUID `json:"channelId"`
+	Content   string    `json:"content"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
 }
 
-func formatMessage(m *model.Message) *Message {
-	return &Message{
+func formatMessageSummary(m *model.Message) messageSummary {
+	return messageSummary{
 		ID:        m.ID,
 		UserID:    m.UserID,
 		ChannelID: m.ChannelID,
 		Content:   m.Text,
 		CreatedAt: m.CreatedAt,
 		UpdatedAt: m.UpdatedAt,
-		Pinned:    m.Pin != nil,
-		Stamps:    m.Stamps,
+	}
+}
+
+type Message struct {
+	messageSummary
+	Pinned   bool                   `json:"pinned"`
+	Stamps   []model.MessageStamp   `json:"stamps"`
+	ThreadID optional.Of[uuid.UUID] `json:"threadId"` // TODO
+}
+
+func formatMessage(m *model.Message) *Message {
+	return &Message{
+		messageSummary: formatMessageSummary(m),
+		Pinned:         m.Pin != nil,
+		Stamps:         m.Stamps,
+	}
+}
+
+type DetailedMessage struct {
+	*Message
+	Attachments []*FileInfo      `json:"attachments"`
+	Quotes      []*QuotedMessage `json:"quotes"`
+}
+
+type QuotedMessage struct {
+	messageSummary
+	Attachments []*FileInfo `json:"attachments"`
+}
+
+func formatDetailedMessage(m *message.DetailedMessage) *DetailedMessage {
+	return &DetailedMessage{
+		Message:     formatMessage(m.Message),
+		Attachments: utils.Map(m.Attachments, formatFileMeta),
+		Quotes: utils.Map(m.Quotes, func(q *message.QuotedMessage) *QuotedMessage {
+			return &QuotedMessage{
+				messageSummary: formatMessageSummary(q.Message),
+				Attachments:    utils.Map(q.Attachments, formatFileMeta),
+			}
+		}),
 	}
 }
 
@@ -431,8 +466,36 @@ func formatUserGroups(gs []*model.UserGroup) []*UserGroup {
 	return arr
 }
 
-func formatFileInfo(meta model.File) *message.FileInfo {
-	fi := &message.FileInfo{
+// FileInfoOldThumbnail deprecated
+type FileInfoOldThumbnail struct {
+	Mime   string `json:"mime"`
+	Width  int    `json:"width,omitempty"`
+	Height int    `json:"height,omitempty"`
+}
+
+type FileInfoThumbnail struct {
+	Type   string `json:"type"`
+	Mime   string `json:"mime"`
+	Width  int    `json:"width,omitempty"`
+	Height int    `json:"height,omitempty"`
+}
+
+type FileInfo struct {
+	ID              uuid.UUID              `json:"id"`
+	Name            string                 `json:"name"`
+	Mime            string                 `json:"mime"`
+	Size            int64                  `json:"size"`
+	MD5             string                 `json:"md5"`
+	IsAnimatedImage bool                   `json:"isAnimatedImage"`
+	CreatedAt       time.Time              `json:"createdAt"`
+	Thumbnail       *FileInfoOldThumbnail  `json:"thumbnail"` // deprecated
+	ChannelID       optional.Of[uuid.UUID] `json:"channelId"`
+	UploaderID      optional.Of[uuid.UUID] `json:"uploaderId"`
+	Thumbnails      []FileInfoThumbnail    `json:"thumbnails"`
+}
+
+func formatFileInfo(meta model.File) *FileInfo {
+	fi := &FileInfo{
 		ID:              meta.GetID(),
 		Name:            meta.GetFileName(),
 		Mime:            meta.GetMIMEType(),
@@ -443,17 +506,31 @@ func formatFileInfo(meta model.File) *message.FileInfo {
 		ChannelID:       meta.GetUploadChannelID(),
 		UploaderID:      meta.GetCreatorID(),
 	}
-	if ok, t := meta.GetThumbnail(model.ThumbnailTypeImage); ok {
-		fi.Thumbnail = &message.FileInfoOldThumbnail{
-			Mime:   t.Mime,
-			Width:  t.Width,
-			Height: t.Height,
-		}
+	return fi.withThumbnails(meta.GetThumbnails())
+}
+
+func formatFileMeta(meta *model.FileMeta) *FileInfo {
+	fi := &FileInfo{
+		ID:              meta.ID,
+		Name:            meta.Name,
+		Mime:            meta.Mime,
+		Size:            meta.Size,
+		MD5:             meta.Hash,
+		IsAnimatedImage: meta.IsAnimatedImage,
+		CreatedAt:       meta.CreatedAt,
+		ChannelID:       meta.ChannelID,
+		UploaderID:      meta.CreatorID,
 	}
-	ts := meta.GetThumbnails()
-	fi.Thumbnails = make([]message.FileInfoThumbnail, len(ts))
+	return fi.withThumbnails(meta.Thumbnails)
+}
+
+func (fi *FileInfo) withThumbnails(ts []model.FileThumbnail) *FileInfo {
+	fi.Thumbnails = make([]FileInfoThumbnail, len(ts))
 	for i, t := range ts {
-		fi.Thumbnails[i] = message.FileInfoThumbnail{
+		if t.Type == model.ThumbnailTypeImage && fi.Thumbnail == nil {
+			fi.Thumbnail = &FileInfoOldThumbnail{Mime: t.Mime, Width: t.Width, Height: t.Height}
+		}
+		fi.Thumbnails[i] = FileInfoThumbnail{
 			Type:   t.Type.String(),
 			Mime:   t.Mime,
 			Width:  t.Width,
@@ -463,8 +540,8 @@ func formatFileInfo(meta model.File) *message.FileInfo {
 	return fi
 }
 
-func formatFileInfos(metas []model.File) []*message.FileInfo {
-	result := make([]*message.FileInfo, len(metas))
+func formatFileInfos(metas []model.File) []*FileInfo {
+	result := make([]*FileInfo, len(metas))
 	for i, meta := range metas {
 		result[i] = formatFileInfo(meta)
 	}

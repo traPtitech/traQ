@@ -93,6 +93,42 @@ func TestManager_Get(t *testing.T) {
 	})
 }
 
+func TestManager_ListResult(t *testing.T) {
+	t.Parallel()
+	m, _, repo, _ := setupM(gomock.NewController(t))
+	channelID := uuid.NewV3(uuid.Nil, "channel")
+	webhook := &model.WebhookBot{BotUserID: uuid.NewV3(uuid.Nil, "webhook")}
+	messages := []*model.Message{{ChannelID: channelID, UserID: webhook.BotUserID}}
+	opts := ListOptions{Limit: 1}
+
+	repo.MockMessageRepository.EXPECT().
+		GetMessages(gomock.Any(), repository.MessagesQuery{Channel: channelID, Limit: 1}).
+		Return(messages, true, nil)
+	result, err := m.ListByChannel(t.Context(), channelID, opts)
+	require.NoError(t, err)
+	assert.Equal(t, ListResult{Messages: messages, HasMore: true}, result)
+
+	repo.MockMessageRepository.EXPECT().
+		GetMessages(gomock.Any(), repository.MessagesQuery{User: webhook.BotUserID, Limit: 1}).
+		Return(messages, false, nil)
+	result, err = m.ListByWebhook(t.Context(), webhook, opts)
+	require.NoError(t, err)
+	assert.Equal(t, ListResult{Messages: messages, HasMore: false}, result)
+}
+
+func TestManager_ListRequiresScope(t *testing.T) {
+	t.Parallel()
+	m, _, _, _ := setupM(gomock.NewController(t))
+
+	// repository では空の ID が絞り込みなしを意味するため、取得前に拒否する。
+	_, err := m.ListByChannel(t.Context(), uuid.Nil, ListOptions{})
+	assert.ErrorIs(t, err, ErrNotFound)
+	_, err = m.ListByWebhook(t.Context(), &model.WebhookBot{}, ListOptions{})
+	assert.ErrorIs(t, err, ErrNotFound)
+	_, err = m.ListActivity(t.Context(), uuid.Nil, ActivityOptions{})
+	assert.ErrorIs(t, err, ErrNotFound)
+}
+
 func TestManager_Create(t *testing.T) {
 	t.Parallel()
 	const content = "content"
@@ -164,421 +200,92 @@ func citationEmbed(id uuid.UUID) string {
 	return fmt.Sprintf(`!{"raw":"message","type":"message","id":"%s"}`, id.String())
 }
 
-func TestManager_GetTimeline(t *testing.T) {
+func TestManager_ResolveDetails(t *testing.T) {
 	t.Parallel()
-	const content = "content"
 
-	t.Run("without attachments and quotes", func(t *testing.T) {
-		t.Parallel()
-		ctrl := gomock.NewController(t)
-		m, _, repo, _ := setupM(ctrl)
+	uid := uuid.NewV3(uuid.Nil, "viewer")
+	file := &model.FileMeta{ID: uuid.NewV3(uuid.Nil, "file")}
+	quote := &model.Message{
+		ID:        uuid.NewV3(uuid.Nil, "quote"),
+		ChannelID: uuid.NewV3(uuid.Nil, "channel"),
+		Text:      fileEmbed(file.ID) + citationEmbed(uuid.NewV3(uuid.Nil, "nested")),
+	}
+	msg := &model.Message{Text: fileEmbed(file.ID) + citationEmbed(quote.ID)}
+	quoteQuery := repository.MessagesQuery{IDIn: optional.From([]uuid.UUID{quote.ID}), DisablePreload: true}
+	fileQuery := repository.FilesQuery{IDIn: optional.From([]uuid.UUID{file.ID}), Type: model.FileTypeUserFile}
 
-		cid := uuid.NewV3(uuid.Nil, "c1")
-		uid := uuid.NewV3(uuid.Nil, "u1")
-		mid := uuid.NewV3(uuid.Nil, "m1")
-
-		msg := &model.Message{
-			ID:        mid,
-			ChannelID: cid,
-			Text:      content,
-		}
-
-		q := repository.MessagesQuery{
-			User:    uid,
-			Channel: cid,
-		}
-
-		repo.MockMessageRepository.EXPECT().GetMessages(gomock.Any(), q).DoAndReturn(func(_ context.Context, mq repository.MessagesQuery) ([]*model.Message, bool, error) {
-			assert.Equal(t, cid, mq.Channel)
-			return []*model.Message{msg}, true, nil
-		}).Times(1)
-
-		tl, err := m.GetTimeline(context.TODO(), TimelineQuery{
-			User:               uid,
-			Channel:            cid,
-			IncludeAttachments: false,
-			IncludeQuotes:      false,
-		}, uid)
-
-		if assert.NoError(t, err) {
-			assert.True(t, tl.HasMore())
-			records := tl.Records()
-			if assert.Len(t, records, 1) {
-				assert.Equal(t, msg.ID, records[0].Model.Message.ID)
-				assert.Equal(t, msg.Text, records[0].Model.Message.Text)
+	for _, tc := range []struct {
+		name string
+		opts DetailOptions
+	}{
+		{"neither", DetailOptions{}},
+		{"attachments only", DetailOptions{IncludeAttachments: true}},
+		{"quotes only", DetailOptions{IncludeQuotes: true}},
+		{"both", DetailOptions{IncludeAttachments: true, IncludeQuotes: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m, cm, repo, _ := setupM(gomock.NewController(t))
+			var files []*model.FileMeta
+			var quotes []*QuotedMessage
+			if tc.opts.IncludeAttachments {
+				files = []*model.FileMeta{file}
+				repo.MockFileRepository.EXPECT().IsFileAccessible(gomock.Any(), file.ID, uid).Return(true, nil)
+				repo.MockFileRepository.EXPECT().GetFileMetas(gomock.Any(), fileQuery).Return(files, false, nil)
 			}
-		}
+			if tc.opts.IncludeQuotes {
+				quotes = []*QuotedMessage{{Message: quote, Attachments: files}}
+				repo.MockMessageRepository.EXPECT().GetMessages(gomock.Any(), quoteQuery).Return([]*model.Message{quote}, false, nil)
+				cm.EXPECT().IsChannelAccessibleToUser(gomock.Any(), uid, quote.ChannelID).Return(true, nil)
+			}
+			// 本文と引用が同じ添付を参照しても、権限確認と取得は一度だけ行う。
+			got, err := m.ResolveDetails(t.Context(), uid, []*model.Message{msg}, tc.opts)
+			require.NoError(t, err)
+			assert.Equal(t, []*DetailedMessage{{Message: msg, Attachments: files, Quotes: quotes}}, got)
+		})
+	}
+
+	opts := DetailOptions{IncludeAttachments: true, IncludeQuotes: true}
+	t.Run("no references", func(t *testing.T) {
+		t.Parallel()
+		m, _, _, _ := setupM(gomock.NewController(t))
+		plain := &model.Message{Text: "plain"}
+		got, err := m.ResolveDetails(t.Context(), uid, []*model.Message{plain}, opts)
+		require.NoError(t, err)
+		assert.Equal(t, []*DetailedMessage{{Message: plain}}, got)
 	})
 
-	t.Run("attachments only", func(t *testing.T) {
+	t.Run("omit inaccessible references and files in hidden quotes", func(t *testing.T) {
 		t.Parallel()
-		ctrl := gomock.NewController(t)
-		m, _, repo, _ := setupM(ctrl)
-
-		cid := uuid.NewV3(uuid.Nil, "c1")
-		uid := uuid.NewV3(uuid.Nil, "u1")
-		mid := uuid.NewV3(uuid.Nil, "m1")
-		fid := uuid.NewV3(uuid.Nil, "f1")
-
-		fm := &model.FileMeta{
-			ID: fid,
-		}
-
-		msg := &model.Message{
-			ID:        mid,
-			ChannelID: cid,
-			Text:      fileEmbed(fid),
-		}
-
-		q1 := repository.MessagesQuery{
-			User:    uid,
-			Channel: cid,
-		}
-
-		q2 := repository.FilesQuery{
-			IDIn: optional.From([]uuid.UUID{fid}),
-			Type: model.FileTypeUserFile,
-		}
-
-		repo.MockMessageRepository.EXPECT().GetMessages(gomock.Any(), q1).DoAndReturn(func(_ context.Context, mq repository.MessagesQuery) ([]*model.Message, bool, error) {
-			assert.Equal(t, cid, mq.Channel)
-			return []*model.Message{msg}, true, nil
-		}).Times(1)
-
-		repo.MockFileRepository.EXPECT().IsFileAccessible(gomock.Any(), fid, uid).Return(true, nil).Times(1)
-
-		repo.MockFileRepository.EXPECT().GetFileMetas(gomock.Any(), q2).Return([]*model.FileMeta{fm}, true, nil).Times(1)
-
-		tl, err := m.GetTimeline(context.TODO(), TimelineQuery{
-			User:               uid,
-			Channel:            cid,
-			IncludeAttachments: true,
-			IncludeQuotes:      false,
-		}, uid)
-
-		if assert.NoError(t, err) {
-			assert.True(t, tl.HasMore())
-			records := tl.Records()
-			if assert.Len(t, records, 1) {
-				if assert.Len(t, records[0].Model.Attachments, 1) {
-					assert.Equal(t, fm, records[0].Model.Attachments[0])
-				}
-			}
-		}
+		m, cm, repo, _ := setupM(gomock.NewController(t))
+		hidden := *quote
+		hidden.Text = fileEmbed(uuid.NewV3(uuid.Nil, "hidden file"))
+		repo.MockMessageRepository.EXPECT().GetMessages(gomock.Any(), quoteQuery).Return([]*model.Message{&hidden}, false, nil)
+		cm.EXPECT().IsChannelAccessibleToUser(gomock.Any(), uid, hidden.ChannelID).Return(false, nil)
+		repo.MockFileRepository.EXPECT().IsFileAccessible(gomock.Any(), file.ID, uid).Return(false, ErrNotFound)
+		got, err := m.ResolveDetails(t.Context(), uid, []*model.Message{msg}, opts)
+		require.NoError(t, err)
+		assert.Equal(t, []*DetailedMessage{{Message: msg}}, got)
 	})
 
-	t.Run("attachments not found", func(t *testing.T) {
+	t.Run("preserve order and duplicates, skip missing quotes", func(t *testing.T) {
 		t.Parallel()
-		ctrl := gomock.NewController(t)
-		m, _, repo, _ := setupM(ctrl)
-
-		cid := uuid.NewV3(uuid.Nil, "c1")
-		uid := uuid.NewV3(uuid.Nil, "u1")
-		mid := uuid.NewV3(uuid.Nil, "m1")
-		fid := uuid.NewV3(uuid.Nil, "f1")
-
-		msg := &model.Message{
-			ID:        mid,
-			ChannelID: cid,
-			Text:      fileEmbed(fid),
-		}
-
-		q := repository.MessagesQuery{
-			User:    uid,
-			Channel: cid,
-		}
-
-		repo.MockMessageRepository.EXPECT().GetMessages(gomock.Any(), q).DoAndReturn(func(_ context.Context, mq repository.MessagesQuery) ([]*model.Message, bool, error) {
-			assert.Equal(t, cid, mq.Channel)
-			return []*model.Message{msg}, true, nil
-		}).Times(1)
-
-		repo.MockFileRepository.EXPECT().IsFileAccessible(gomock.Any(), fid, uid).Return(false, ErrNotFound).Times(1)
-
-		tl, err := m.GetTimeline(context.TODO(), TimelineQuery{
-			User:               uid,
-			Channel:            cid,
-			IncludeAttachments: true,
-			IncludeQuotes:      false,
-		}, uid)
-
-		if assert.NoError(t, err) {
-			assert.True(t, tl.HasMore())
-			records := tl.Records()
-			if assert.Len(t, records, 1) {
-				assert.Len(t, records[0].Model.Attachments, 0)
-			}
-		}
-	})
-
-	t.Run("quotes only", func(t *testing.T) {
-		t.Parallel()
-		ctrl := gomock.NewController(t)
-		m, cm, repo, _ := setupM(ctrl)
-
-		cid := uuid.NewV3(uuid.Nil, "c1")
-		qcid := uuid.NewV3(uuid.Nil, "c2")
-		uid := uuid.NewV3(uuid.Nil, "u1")
-		mid := uuid.NewV3(uuid.Nil, "m1")
-		qid := uuid.NewV3(uuid.Nil, "m2")
-
-		quote := &model.Message{
-			ID:        qid,
-			ChannelID: qcid,
-			Text:      content,
-		}
-
-		qm := &QuotedMessage{
-			Message: *quote,
-		}
-
-		msg := &model.Message{
-			ID:        mid,
-			ChannelID: cid,
-			Text:      citationEmbed(qid),
-		}
-
-		q1 := repository.MessagesQuery{
-			User:    uid,
-			Channel: cid,
-		}
-
-		q2 := repository.MessagesQuery{
-			IDIn: optional.From([]uuid.UUID{qid}),
-		}
-
-		repo.MockMessageRepository.EXPECT().GetMessages(gomock.Any(), q1).DoAndReturn(func(_ context.Context, mq repository.MessagesQuery) ([]*model.Message, bool, error) {
-			assert.Equal(t, cid, mq.Channel)
-			return []*model.Message{msg}, true, nil
-		}).Times(1)
-
-		repo.MockMessageRepository.EXPECT().GetMessages(gomock.Any(), q2).Return([]*model.Message{quote}, true, nil).Times(1)
-
-		cm.EXPECT().IsChannelAccessibleToUser(gomock.Any(), uid, qcid).Return(true, nil).Times(1)
-
-		tl, err := m.GetTimeline(context.TODO(), TimelineQuery{
-			User:               uid,
-			Channel:            cid,
-			IncludeAttachments: false,
-			IncludeQuotes:      true,
-		}, uid)
-
-		if assert.NoError(t, err) {
-			assert.True(t, tl.HasMore())
-			records := tl.Records()
-			if assert.Len(t, records, 1) {
-				if assert.Len(t, records[0].Model.Quotes, 1) {
-					assert.Equal(t, qm, records[0].Model.Quotes[0])
-				}
-			}
-		}
-	})
-
-	t.Run("quotes not found", func(t *testing.T) {
-		t.Parallel()
-		ctrl := gomock.NewController(t)
-		m, _, repo, _ := setupM(ctrl)
-
-		cid := uuid.NewV3(uuid.Nil, "c1")
-		uid := uuid.NewV3(uuid.Nil, "u1")
-		mid := uuid.NewV3(uuid.Nil, "m1")
-		qid := uuid.NewV3(uuid.Nil, "m2")
-
-		msg := &model.Message{
-			ID:        mid,
-			ChannelID: cid,
-			Text:      citationEmbed(qid),
-		}
-
-		q1 := repository.MessagesQuery{
-			User:    uid,
-			Channel: cid,
-		}
-
-		q2 := repository.MessagesQuery{
-			IDIn: optional.From([]uuid.UUID{qid}),
-		}
-
-		repo.MockMessageRepository.EXPECT().GetMessages(gomock.Any(), q1).DoAndReturn(func(_ context.Context, mq repository.MessagesQuery) ([]*model.Message, bool, error) {
-			assert.Equal(t, cid, mq.Channel)
-			return []*model.Message{msg}, true, nil
-		}).Times(1)
-
-		repo.MockMessageRepository.EXPECT().GetMessages(gomock.Any(), q2).Return([]*model.Message{}, true, nil).Times(1)
-
-		tl, err := m.GetTimeline(context.TODO(), TimelineQuery{
-			User:               uid,
-			Channel:            cid,
-			IncludeAttachments: false,
-			IncludeQuotes:      true,
-		}, uid)
-
-		if assert.NoError(t, err) {
-			assert.True(t, tl.HasMore())
-			records := tl.Records()
-			if assert.Len(t, records, 1) {
-				assert.Len(t, records[0].Model.Quotes, 0)
-			}
-		}
-	})
-
-	t.Run("attachments and quotes", func(t *testing.T) {
-		t.Parallel()
-		ctrl := gomock.NewController(t)
-		m, cm, repo, _ := setupM(ctrl)
-
-		cid := uuid.NewV3(uuid.Nil, "c1")
-		qcid := uuid.NewV3(uuid.Nil, "c2")
-		uid := uuid.NewV3(uuid.Nil, "u1")
-		mid := uuid.NewV3(uuid.Nil, "m1")
-		qid := uuid.NewV3(uuid.Nil, "m2")
-		fid := uuid.NewV3(uuid.Nil, "f1")
-
-		fm := &model.FileMeta{
-			ID: fid,
-		}
-
-		quote := &model.Message{
-			ID:        qid,
-			ChannelID: qcid,
-			Text:      content,
-		}
-
-		qm := &QuotedMessage{
-			Message:     *quote,
-			Attachments: []*model.FileMeta{},
-		}
-
-		msg := &model.Message{
-			ID:        mid,
-			ChannelID: cid,
-			Text:      fileEmbed(fid) + citationEmbed(qid),
-		}
-
-		q1 := repository.MessagesQuery{
-			User:    uid,
-			Channel: cid,
-		}
-
-		q2 := repository.MessagesQuery{
-			IDIn: optional.From([]uuid.UUID{qid}),
-		}
-
-		q3 := repository.FilesQuery{
-			IDIn: optional.From([]uuid.UUID{fid}),
-			Type: model.FileTypeUserFile,
-		}
-
-		repo.MockMessageRepository.EXPECT().GetMessages(gomock.Any(), q1).DoAndReturn(func(_ context.Context, mq repository.MessagesQuery) ([]*model.Message, bool, error) {
-			assert.Equal(t, cid, mq.Channel)
-			return []*model.Message{msg}, true, nil
-		}).Times(1)
-
-		repo.MockMessageRepository.EXPECT().GetMessages(gomock.Any(), q2).Return([]*model.Message{quote}, true, nil).Times(1)
-
-		cm.EXPECT().IsChannelAccessibleToUser(gomock.Any(), uid, qcid).Return(true, nil).Times(1)
-
-		repo.MockFileRepository.EXPECT().IsFileAccessible(gomock.Any(), fid, uid).Return(true, nil).Times(1)
-
-		repo.MockFileRepository.EXPECT().GetFileMetas(gomock.Any(), q3).Return([]*model.FileMeta{fm}, true, nil).Times(1)
-
-		tl, err := m.GetTimeline(context.TODO(), TimelineQuery{
-			User:               uid,
-			Channel:            cid,
-			IncludeAttachments: true,
-			IncludeQuotes:      true,
-		}, uid)
-
-		if assert.NoError(t, err) {
-			assert.True(t, tl.HasMore())
-			records := tl.Records()
-			if assert.Len(t, records, 1) {
-				if assert.Len(t, records[0].Model.Attachments, 1) {
-					assert.Equal(t, fm, records[0].Model.Attachments[0])
-				}
-				if assert.Len(t, records[0].Model.Quotes, 1) {
-					assert.Equal(t, qm, records[0].Model.Quotes[0])
-				}
-			}
-		}
-	})
-
-	t.Run("attachments in quotes", func(t *testing.T) {
-		t.Parallel()
-		ctrl := gomock.NewController(t)
-		m, cm, repo, _ := setupM(ctrl)
-
-		cid := uuid.NewV3(uuid.Nil, "c1")
-		qcid := uuid.NewV3(uuid.Nil, "c2")
-		uid := uuid.NewV3(uuid.Nil, "u1")
-		mid := uuid.NewV3(uuid.Nil, "m1")
-		qid := uuid.NewV3(uuid.Nil, "m2")
-		fid := uuid.NewV3(uuid.Nil, "f1")
-
-		fm := &model.FileMeta{
-			ID: fid,
-		}
-
-		quote := &model.Message{
-			ID:        qid,
-			ChannelID: qcid,
-			Text:      fileEmbed(fid),
-		}
-
-		qm := &QuotedMessage{
-			Message:     *quote,
-			Attachments: []*model.FileMeta{fm},
-		}
-
-		msg := &model.Message{
-			ID:        mid,
-			ChannelID: cid,
-			Text:      citationEmbed(qid),
-		}
-
-		q1 := repository.MessagesQuery{
-			User:    uid,
-			Channel: cid,
-		}
-
-		q2 := repository.MessagesQuery{
-			IDIn: optional.From([]uuid.UUID{qid}),
-		}
-
-		q3 := repository.FilesQuery{
-			IDIn: optional.From([]uuid.UUID{fid}),
-			Type: model.FileTypeUserFile,
-		}
-
-		repo.MockMessageRepository.EXPECT().GetMessages(gomock.Any(), q1).DoAndReturn(func(_ context.Context, mq repository.MessagesQuery) ([]*model.Message, bool, error) {
-			assert.Equal(t, cid, mq.Channel)
-			return []*model.Message{msg}, true, nil
-		}).Times(1)
-
-		repo.MockMessageRepository.EXPECT().GetMessages(gomock.Any(), q2).Return([]*model.Message{quote}, true, nil).Times(1)
-
-		cm.EXPECT().IsChannelAccessibleToUser(gomock.Any(), uid, qcid).Return(true, nil).Times(1)
-
-		repo.MockFileRepository.EXPECT().IsFileAccessible(gomock.Any(), fid, uid).Return(true, nil).Times(1)
-
-		repo.MockFileRepository.EXPECT().GetFileMetas(gomock.Any(), q3).Return([]*model.FileMeta{fm}, true, nil).Times(1)
-
-		tl, err := m.GetTimeline(context.TODO(), TimelineQuery{
-			User:               uid,
-			Channel:            cid,
-			IncludeAttachments: true,
-			IncludeQuotes:      true,
-		}, uid)
-
-		if assert.NoError(t, err) {
-			assert.True(t, tl.HasMore())
-			records := tl.Records()
-			if assert.Len(t, records, 1) {
-				if assert.Len(t, records[0].Model.Quotes, 1) {
-					assert.Equal(t, qm, records[0].Model.Quotes[0])
-				}
-			}
-		}
+		m, cm, repo, _ := setupM(gomock.NewController(t))
+		missing := uuid.NewV3(uuid.Nil, "missing")
+		first := &model.Message{Text: citationEmbed(missing) + citationEmbed(quote.ID) + citationEmbed(quote.ID)}
+		q := repository.MessagesQuery{IDIn: optional.From(uniqueIDs([]uuid.UUID{quote.ID, missing})), DisablePreload: true}
+		repo.MockMessageRepository.EXPECT().GetMessages(gomock.Any(), q).Return([]*model.Message{quote}, false, nil)
+		cm.EXPECT().IsChannelAccessibleToUser(gomock.Any(), uid, quote.ChannelID).Return(true, nil)
+		repo.MockFileRepository.EXPECT().IsFileAccessible(gomock.Any(), file.ID, uid).Return(true, nil)
+		repo.MockFileRepository.EXPECT().GetFileMetas(gomock.Any(), fileQuery).Return([]*model.FileMeta{file}, false, nil)
+		got, err := m.ResolveDetails(t.Context(), uid, []*model.Message{first, msg}, opts)
+		require.NoError(t, err)
+		files := []*model.FileMeta{file}
+		qm := &QuotedMessage{Message: quote, Attachments: files}
+		assert.Equal(t, []*DetailedMessage{
+			{Message: first, Quotes: []*QuotedMessage{qm, qm}},
+			{Message: msg, Attachments: files, Quotes: []*QuotedMessage{qm}},
+		}, got)
 	})
 }
 

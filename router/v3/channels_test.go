@@ -33,6 +33,11 @@ func messageStampEquals(t *testing.T, expect model.MessageStamp, actual *httpexp
 func messageEquals(t *testing.T, expect *model.Message, actual *httpexpect.Object) {
 	t.Helper()
 	actual.Keys().ContainsOnly("id", "userId", "channelId", "content", "createdAt", "updatedAt", "pinned", "stamps", "threadId")
+	messageFieldsEqual(t, expect, actual)
+}
+
+func messageFieldsEqual(t *testing.T, expect *model.Message, actual *httpexpect.Object) {
+	t.Helper()
 	actual.Value("id").String().IsEqual(expect.ID.String())
 	actual.Value("userId").String().IsEqual(expect.UserID.String())
 	actual.Value("channelId").String().IsEqual(expect.ChannelID.String())

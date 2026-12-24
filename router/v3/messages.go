@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 
 	vd "github.com/go-ozzo/ozzo-validation/v4"
 	"github.com/gofrs/uuid"
@@ -394,16 +395,35 @@ func (h *Handlers) GetMessageClips(c *echo.Context) error {
 	return c.JSON(http.StatusOK, formatMessageClips(clips))
 }
 
+type GetChannelMessagesRequest struct {
+	MessagesQuery
+	IncludeAttachments bool `query:"include-attachments"`
+	IncludeQuotes      bool `query:"include-quotes"`
+}
+
 // GetMessages GET /channels/:channelID/messages
 func (h *Handlers) GetMessages(c *echo.Context) error {
+	ctx := c.Request().Context()
 	channelID := getParamAsUUID(c, consts.ParamChannelID)
 
-	var req MessagesQuery
-	if err := req.bind(c); err != nil {
+	var req GetChannelMessagesRequest
+	if err := bindAndValidate(c, &req); err != nil {
 		return err
 	}
 
-	return serveMessages(c, h.MessageManager, req.convertC(channelID))
+	result, err := h.MessageManager.ListByChannel(ctx, channelID, req.options())
+	if err != nil {
+		return herror.InternalServerError(err)
+	}
+	details, err := h.MessageManager.ResolveDetails(ctx, getRequestUserID(c), result.Messages, message.DetailOptions{
+		IncludeAttachments: req.IncludeAttachments,
+		IncludeQuotes:      req.IncludeQuotes,
+	})
+	if err != nil {
+		return herror.InternalServerError(err)
+	}
+	c.Response().Header().Set(consts.HeaderMore, strconv.FormatBool(result.HasMore))
+	return c.JSON(http.StatusOK, utils.Map(details, formatDetailedMessage))
 }
 
 // PostMessage POST /channels/:channelID/messages
@@ -446,7 +466,7 @@ func (h *Handlers) GetDirectMessages(c *echo.Context) error {
 	targetID := getParamAsUUID(c, consts.ParamUserID)
 
 	var req MessagesQuery
-	if err := req.bind(c); err != nil {
+	if err := bindAndValidate(c, &req); err != nil {
 		return err
 	}
 
@@ -456,7 +476,11 @@ func (h *Handlers) GetDirectMessages(c *echo.Context) error {
 		return herror.InternalServerError(err)
 	}
 
-	return serveMessages(c, h.MessageManager, req.convertC(ch.ID))
+	result, err := h.MessageManager.ListByChannel(ctx, ch.ID, req.options())
+	if err != nil {
+		return herror.InternalServerError(err)
+	}
+	return writeMessages(c, result)
 }
 
 // PostDirectMessage POST /users/:userId/messages
