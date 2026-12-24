@@ -2,13 +2,26 @@ package ogpparser
 
 import (
 	"fmt"
+	"net/url"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
+func TestVRChatExplicitPort(t *testing.T) {
+	u, err := url.Parse("https://vrchat.com:8443/home/world/wrld_test")
+	require.NoError(t, err)
+
+	_, _, isSpecialDomain, err := NewParser("", nil).FetchSpecialDomainInfo(u)
+	require.NoError(t, err)
+	assert.False(t, isSpecialDomain)
+}
+
 func Test_fetchVRChatWorldInfo(t *testing.T) {
+	p := NewParser("", nil)
+
 	tests := []struct {
 		name    string
 		worldID string
@@ -39,7 +52,7 @@ func Test_fetchVRChatWorldInfo(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := fetchVRChatWorldInfo(tt.worldID)
+			got, err := p.fetchVRChatWorldInfo(tt.worldID)
 			if !tt.wantErr(t, err, fmt.Sprintf("fetchVRChatWorldInfo(%v)", tt.worldID)) {
 				return
 			}

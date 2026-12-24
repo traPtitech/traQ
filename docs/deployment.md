@@ -173,6 +173,12 @@ livekit:
   # LiveKit api secret
   apiSecret: livekitAPISecret
 
+# (optional) YouTube Data API v3 key for link previews (TRAQ_OGP_YOUTUBE_APIKEY).
+# If unset or the API request fails, traQ reads metadata from the HTML page.
+ogp:
+  youtube:
+    apiKey: ""
+
 # (optional) JWT settings.
 # Used to issue QR codes to authenticate user.
 jwt:
