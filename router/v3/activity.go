@@ -8,9 +8,11 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/labstack/echo/v5"
 
+	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/extension/herror"
 	"github.com/traPtitech/traQ/service/message"
+	"github.com/traPtitech/traQ/utils"
 	"github.com/traPtitech/traQ/utils/optional"
 )
 
@@ -65,7 +67,7 @@ func (h *Handlers) GetActivityTimeline(c *echo.Context) error {
 		if err != nil {
 			return herror.InternalServerError(err)
 		}
-		return c.JSON(http.StatusOK, timeline.Records())
+		return c.JSON(http.StatusOK, utils.Map(timeline.Records(), formatActivityMessage))
 	}
 
 	query := repository.ChannelLatestMessagesQuery{
@@ -80,25 +82,25 @@ func (h *Handlers) GetActivityTimeline(c *echo.Context) error {
 		return herror.InternalServerError(err)
 	}
 
-	type responseMessage struct {
-		ID        uuid.UUID `json:"id"`
-		UserID    uuid.UUID `json:"userId"`
-		ChannelID uuid.UUID `json:"channelId"`
-		Content   string    `json:"content"`
-		CreatedAt time.Time `json:"createdAt"`
-		UpdatedAt time.Time `json:"updatedAt"`
-	}
-	res := make([]responseMessage, len(messages))
-	for i, raw := range messages {
-		res[i] = responseMessage{
-			ID:        raw.ID,
-			UserID:    raw.UserID,
-			ChannelID: raw.ChannelID,
-			Content:   raw.Text,
-			CreatedAt: raw.CreatedAt,
-			UpdatedAt: raw.UpdatedAt,
-		}
-	}
+	return c.JSON(http.StatusOK, utils.Map(messages, formatActivityMessage))
+}
 
-	return c.JSON(http.StatusOK, res)
+type activityMessage struct {
+	ID        uuid.UUID `json:"id"`
+	UserID    uuid.UUID `json:"userId"`
+	ChannelID uuid.UUID `json:"channelId"`
+	Content   string    `json:"content"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+func formatActivityMessage(m *model.Message) activityMessage {
+	return activityMessage{
+		ID:        m.ID,
+		UserID:    m.UserID,
+		ChannelID: m.ChannelID,
+		Content:   m.Text,
+		CreatedAt: m.CreatedAt,
+		UpdatedAt: m.UpdatedAt,
+	}
 }

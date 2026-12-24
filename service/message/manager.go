@@ -40,14 +40,14 @@ type Manager interface {
 	// 成功した場合、メッセージとnilを返します。
 	// 存在しないメッセージを指定した場合、ErrNotFoundを返します。
 	// DBによるエラーを返すことがあります。
-	Get(ctx context.Context, id uuid.UUID) (Message, error)
+	Get(ctx context.Context, id uuid.UUID) (*model.Message, error)
 	// GetIn 指定したIDのメッセージをすべて取得します
 	// 存在チェックはせず、存在するメッセージだけを返します。
 	// キャッシュをバイパスすることに気をつけてください。
 	//
 	// 成功した場合、メッセージとnilを返します。
 	// DBによるエラーを返すことがあります。
-	GetIn(ctx context.Context, ids []uuid.UUID) ([]Message, error)
+	GetIn(ctx context.Context, ids []uuid.UUID) ([]*model.Message, error)
 	// GetTimeline タイムラインを取得します
 	//
 	// 成功した場合、タイムラインとnilを返します。
@@ -58,12 +58,12 @@ type Manager interface {
 	// 成功した場合、メッセージとnilを返します。
 	// アーカイブされているチャンネルを指定すると、ErrChannelArchivedを返します。
 	// DBによるエラーを返すことがあります。
-	Create(ctx context.Context, channelID, userID uuid.UUID, content string) (Message, error)
+	Create(ctx context.Context, channelID, userID uuid.UUID, content string) (*model.Message, error)
 	// CreateDM ダイレクトメッセージを作成します
 	//
 	// 成功した場合、メッセージとnilを返します。
 	// DBによるエラーを返すことがあります。
-	CreateDM(ctx context.Context, from, to uuid.UUID, content string) (Message, error)
+	CreateDM(ctx context.Context, from, to uuid.UUID, content string) (*model.Message, error)
 	// Edit 指定したメッセージを編集します
 	//
 	// 成功した場合、nilを返します。

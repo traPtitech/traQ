@@ -6,14 +6,14 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/samber/lo"
 
-	"github.com/traPtitech/traQ/service/message"
+	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/utils"
 )
 
 // esResult search.Result 実装
 type esResult struct {
 	totalHits int64
-	messages  []message.Message
+	messages  []*model.Message
 }
 
 type esSearchResponse struct {
@@ -50,7 +50,7 @@ func (e *esEngine) parseResultFromResponse(ctx context.Context, searchRes esSear
 
 	r := &esResult{
 		totalHits: totalHits,
-		messages:  make([]message.Message, 0, len(hits)),
+		messages:  make([]*model.Message, 0, len(hits)),
 	}
 
 	messageIDs := utils.Map(hits, func(hit esSearchHit) uuid.UUID {
@@ -62,8 +62,8 @@ func (e *esEngine) parseResultFromResponse(ctx context.Context, searchRes esSear
 		return nil, err
 	}
 
-	messagesMap := lo.SliceToMap(messages, func(m message.Message) (uuid.UUID, message.Message) {
-		return m.GetID(), m
+	messagesMap := lo.SliceToMap(messages, func(m *model.Message) (uuid.UUID, *model.Message) {
+		return m.ID, m
 	})
 	// sort result
 	for _, id := range messageIDs {
@@ -81,6 +81,6 @@ func (e *esResult) TotalHits() int64 {
 	return e.totalHits
 }
 
-func (e *esResult) Hits() []message.Message {
+func (e *esResult) Hits() []*model.Message {
 	return e.messages
 }

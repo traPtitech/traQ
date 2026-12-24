@@ -15,6 +15,7 @@ import (
 	"github.com/traPtitech/traQ/router/extension"
 	"github.com/traPtitech/traQ/router/extension/herror"
 	"github.com/traPtitech/traQ/service/message"
+	"github.com/traPtitech/traQ/utils"
 	"github.com/traPtitech/traQ/utils/optional"
 )
 
@@ -85,8 +86,8 @@ func getParamChannel(c *echo.Context) *model.Channel {
 }
 
 // getParamMessage URLの:messageIDに対応するMessageを取得
-func getParamMessage(c *echo.Context) message.Message {
-	return c.Get(consts.KeyParamMessage).(message.Message)
+func getParamMessage(c *echo.Context) *model.Message {
+	return c.Get(consts.KeyParamMessage).(*model.Message)
 }
 
 // getParamGroup URLの:groupIDに対応するUserGroupを取得
@@ -157,5 +158,5 @@ func serveMessages(c *echo.Context, mm message.Manager, query message.TimelineQu
 		return herror.InternalServerError(err)
 	}
 	c.Response().Header().Set(consts.HeaderMore, strconv.FormatBool(timeline.HasMore()))
-	return c.JSON(http.StatusOK, timeline.Records())
+	return c.JSON(http.StatusOK, utils.Map(timeline.Records(), formatMessage))
 }

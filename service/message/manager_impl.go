@@ -3,6 +3,7 @@ package message
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -13,7 +14,6 @@ import (
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/service/channel"
-	"github.com/traPtitech/traQ/utils"
 	"github.com/traPtitech/traQ/utils/optional"
 )
 
@@ -30,7 +30,7 @@ type manager struct {
 	L  *zap.Logger
 	P  sync.WaitGroup
 
-	cache *sc.Cache[uuid.UUID, *message]
+	cache *sc.Cache[uuid.UUID, *model.Message]
 }
 
 func NewMessageManager(repo repository.Repository, cm channel.Manager, logger *zap.Logger) (Manager, error) {
@@ -38,7 +38,7 @@ func NewMessageManager(repo repository.Repository, cm channel.Manager, logger *z
 		CM: cm,
 		R:  repo,
 		L:  logger.Named("message_manager"),
-		cache: sc.NewMust(func(ctx context.Context, key uuid.UUID) (*message, error) {
+		cache: sc.NewMust(func(ctx context.Context, key uuid.UUID) (*model.Message, error) {
 			m, err := repo.GetMessageByID(ctx, key)
 			if err != nil {
 				if err == repository.ErrNotFound {
@@ -46,16 +46,29 @@ func NewMessageManager(repo repository.Repository, cm channel.Manager, logger *z
 				}
 				return nil, fmt.Errorf("failed to GetMessageByID: %w", err)
 			}
-			return &message{Model: m}, nil
+			return m, nil
 		}, cacheTTL, cacheTTL*2, sc.With2QBackend(cacheSize)),
 	}, nil
 }
 
-func (m *manager) Get(ctx context.Context, id uuid.UUID) (Message, error) {
-	return m.get(ctx, id)
+func (m *manager) Get(ctx context.Context, id uuid.UUID) (*model.Message, error) {
+	msg, err := m.get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+
+	// 呼び出し元の変更がキャッシュに反映されないよう、Preload した関連もコピーする。
+	result := *msg
+	result.Stamps = slices.Clone(msg.Stamps)
+	if msg.Pin != nil {
+		pin := *msg.Pin
+		result.Pin = &pin
+	}
+	return &result, nil
 }
 
-func (m *manager) get(ctx context.Context, id uuid.UUID) (*message, error) {
+// get はキャッシュ共有のため、戻り値を変更しないこと。
+func (m *manager) get(ctx context.Context, id uuid.UUID) (*model.Message, error) {
 	if id == uuid.Nil {
 		return nil, ErrNotFound
 	}
@@ -64,15 +77,12 @@ func (m *manager) get(ctx context.Context, id uuid.UUID) (*message, error) {
 	return m.cache.Get(ctx, id)
 }
 
-func (m *manager) GetIn(ctx context.Context, ids []uuid.UUID) ([]Message, error) {
+func (m *manager) GetIn(ctx context.Context, ids []uuid.UUID) ([]*model.Message, error) {
 	messages, _, err := m.R.GetMessages(ctx, repository.MessagesQuery{IDIn: optional.From(ids)})
 	if err != nil {
 		return nil, err
 	}
-	ret := utils.Map(messages, func(m *model.Message) Message {
-		return &message{Model: m}
-	})
-	return ret, nil
+	return messages, nil
 }
 
 func (m *manager) GetTimeline(ctx context.Context, query TimelineQuery) (Timeline, error) {
@@ -98,13 +108,11 @@ func (m *manager) GetTimeline(ctx context.Context, query TimelineQuery) (Timelin
 		query:       query,
 		records:     messages,
 		more:        more,
-		preloaded:   !q.DisablePreload,
 		retrievedAt: time.Now(),
-		man:         m,
 	}, nil
 }
 
-func (m *manager) CreateDM(ctx context.Context, from, to uuid.UUID, content string) (Message, error) {
+func (m *manager) CreateDM(ctx context.Context, from, to uuid.UUID, content string) (*model.Message, error) {
 	// DMチャンネルを取得
 	ch, err := m.CM.GetDMChannel(ctx, from, to)
 	if err != nil {
@@ -114,7 +122,7 @@ func (m *manager) CreateDM(ctx context.Context, from, to uuid.UUID, content stri
 	return m.create(ctx, ch.ID, from, content)
 }
 
-func (m *manager) Create(ctx context.Context, channelID, userID uuid.UUID, content string) (Message, error) {
+func (m *manager) Create(ctx context.Context, channelID, userID uuid.UUID, content string) (*model.Message, error) {
 	// チャンネルがアーカイブされているかどうか確認
 	if m.CM.IsPublicChannel(ctx, channelID) && m.CM.PublicChannelTree(context.Background()).IsArchivedChannel(channelID) {
 		return nil, ErrChannelArchived
@@ -123,24 +131,24 @@ func (m *manager) Create(ctx context.Context, channelID, userID uuid.UUID, conte
 	return m.create(ctx, channelID, userID, content)
 }
 
-func (m *manager) create(ctx context.Context, channelID, userID uuid.UUID, content string) (Message, error) {
+func (m *manager) create(ctx context.Context, channelID, userID uuid.UUID, content string) (*model.Message, error) {
 	// 作成
 	msg, err := m.R.CreateMessage(ctx, userID, channelID, content)
 	if err != nil {
 		return nil, fmt.Errorf("failed to CreateMessage: %w", err)
 	}
-	return &message{Model: msg}, nil
+	return msg, nil
 }
 
 func (m *manager) Edit(ctx context.Context, id uuid.UUID, content string) error {
 	// メッセージ取得
-	msg, err := m.Get(ctx, id)
+	msg, err := m.get(ctx, id)
 	if err != nil {
 		return err
 	}
 
 	// チャンネルがアーカイブされているかどうか確認
-	if m.CM.IsPublicChannel(context.Background(), msg.GetChannelID()) && m.CM.PublicChannelTree(context.Background()).IsArchivedChannel(msg.GetChannelID()) {
+	if m.CM.IsPublicChannel(context.Background(), msg.ChannelID) && m.CM.PublicChannelTree(context.Background()).IsArchivedChannel(msg.ChannelID) {
 		return ErrChannelArchived
 	}
 
@@ -160,13 +168,13 @@ func (m *manager) Edit(ctx context.Context, id uuid.UUID, content string) error 
 
 func (m *manager) Delete(ctx context.Context, id uuid.UUID) error {
 	// メッセージ取得
-	msg, err := m.Get(ctx, id)
+	msg, err := m.get(ctx, id)
 	if err != nil {
 		return err
 	}
 
 	// チャンネルがアーカイブされているかどうか確認
-	if m.CM.IsPublicChannel(context.Background(), msg.GetChannelID()) && m.CM.PublicChannelTree(context.Background()).IsArchivedChannel(msg.GetChannelID()) {
+	if m.CM.IsPublicChannel(context.Background(), msg.ChannelID) && m.CM.PublicChannelTree(context.Background()).IsArchivedChannel(msg.ChannelID) {
 		return ErrChannelArchived
 	}
 
@@ -186,23 +194,23 @@ func (m *manager) Delete(ctx context.Context, id uuid.UUID) error {
 
 func (m *manager) Pin(ctx context.Context, id uuid.UUID, userID uuid.UUID) (*model.Pin, error) {
 	// メッセージ取得
-	msg, err := m.Get(ctx, id)
+	msg, err := m.get(ctx, id)
 	if err != nil {
 		return nil, err
 	}
 
 	// すでにピンされているか
-	if msg.GetPin() != nil {
+	if msg.Pin != nil {
 		return nil, ErrAlreadyExists
 	}
 
 	// チャンネルがアーカイブされているかどうか確認
-	if m.CM.IsPublicChannel(context.Background(), msg.GetChannelID()) && m.CM.PublicChannelTree(context.Background()).IsArchivedChannel(msg.GetChannelID()) {
+	if m.CM.IsPublicChannel(context.Background(), msg.ChannelID) && m.CM.PublicChannelTree(context.Background()).IsArchivedChannel(msg.ChannelID) {
 		return nil, ErrChannelArchived
 	}
 
 	// チャンネルに上限数以上のメッセージがピン留めされていないか確認
-	pins, err := m.R.GetPinnedMessageByChannelID(ctx, msg.GetChannelID())
+	pins, err := m.R.GetPinnedMessageByChannelID(ctx, msg.ChannelID)
 	if err != nil {
 		return nil, err
 	}
@@ -234,18 +242,18 @@ func (m *manager) Pin(ctx context.Context, id uuid.UUID, userID uuid.UUID) (*mod
 
 func (m *manager) Unpin(ctx context.Context, id uuid.UUID, userID uuid.UUID) error {
 	// メッセージ取得
-	msg, err := m.Get(ctx, id)
+	msg, err := m.get(ctx, id)
 	if err != nil {
 		return err
 	}
 
 	// ピンがあるかどうか
-	if msg.GetPin() == nil {
+	if msg.Pin == nil {
 		return ErrNotFound
 	}
 
 	// チャンネルがアーカイブされているかどうか確認
-	if m.CM.IsPublicChannel(context.Background(), msg.GetChannelID()) && m.CM.PublicChannelTree(context.Background()).IsArchivedChannel(msg.GetChannelID()) {
+	if m.CM.IsPublicChannel(context.Background(), msg.ChannelID) && m.CM.PublicChannelTree(context.Background()).IsArchivedChannel(msg.ChannelID) {
 		return ErrChannelArchived
 	}
 
@@ -277,7 +285,7 @@ func (m *manager) AddStamps(ctx context.Context, id, stampID, userID uuid.UUID, 
 	}
 
 	// チャンネルがアーカイブされているかどうか確認
-	if m.CM.IsPublicChannel(context.Background(), msg.GetChannelID()) && m.CM.PublicChannelTree(context.Background()).IsArchivedChannel(msg.GetChannelID()) {
+	if m.CM.IsPublicChannel(context.Background(), msg.ChannelID) && m.CM.PublicChannelTree(context.Background()).IsArchivedChannel(msg.ChannelID) {
 		return nil, ErrChannelArchived
 	}
 
@@ -301,7 +309,7 @@ func (m *manager) RemoveStamps(ctx context.Context, id, stampID, requesterID uui
 	}
 
 	// チャンネルがアーカイブされているかどうか確認
-	if m.CM.IsPublicChannel(context.Background(), msg.GetChannelID()) && m.CM.PublicChannelTree(context.Background()).IsArchivedChannel(msg.GetChannelID()) {
+	if m.CM.IsPublicChannel(context.Background(), msg.ChannelID) && m.CM.PublicChannelTree(context.Background()).IsArchivedChannel(msg.ChannelID) {
 		return ErrChannelArchived
 	}
 
@@ -324,7 +332,7 @@ func (m *manager) RemoveStamps(ctx context.Context, id, stampID, requesterID uui
 		if err != nil {
 			return fmt.Errorf("failed to GetUser: %w", err)
 		}
-		if !user.IsBot() || msg.GetUserID() != requesterID {
+		if !user.IsBot() || msg.UserID != requesterID {
 			return ErrForbiddenRemoveStamp
 		}
 	}

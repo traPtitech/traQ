@@ -8,6 +8,7 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/golang/mock/gomock"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 
 	"github.com/traPtitech/traQ/model"
@@ -48,8 +49,8 @@ func TestManager_Get(t *testing.T) {
 			Text:      "test",
 			CreatedAt: time.Now(),
 			UpdatedAt: time.Now(),
-			Stamps:    []model.MessageStamp{},
-			Pin:       nil,
+			Stamps:    []model.MessageStamp{{Count: 1}},
+			Pin:       &model.Pin{UserID: uuid.NewV3(uuid.Nil, "u1")},
 		}
 		repo.MockMessageRepository.
 			EXPECT().
@@ -58,29 +59,19 @@ func TestManager_Get(t *testing.T) {
 			Times(1)
 
 		result, err := m.Get(context.TODO(), msg.ID)
-		if assert.NoError(t, err) {
-			assert.EqualValues(t, msg.ID, result.GetID())
-			assert.EqualValues(t, msg.ChannelID, result.GetChannelID())
-			assert.EqualValues(t, msg.UserID, result.GetUserID())
-			assert.EqualValues(t, msg.Text, result.GetText())
-			assert.EqualValues(t, msg.CreatedAt, result.GetCreatedAt())
-			assert.EqualValues(t, msg.UpdatedAt, result.GetUpdatedAt())
-			assert.EqualValues(t, msg.Pin, result.GetPin())
-			assert.EqualValues(t, msg.Stamps, result.GetStamps())
-		}
+		require.NoError(t, err)
+		assert.Equal(t, msg, result)
 
-		// キャッシュからもう一度
-		result, err = m.Get(context.TODO(), msg.ID)
-		if assert.NoError(t, err) {
-			assert.EqualValues(t, msg.ID, result.GetID())
-			assert.EqualValues(t, msg.ChannelID, result.GetChannelID())
-			assert.EqualValues(t, msg.UserID, result.GetUserID())
-			assert.EqualValues(t, msg.Text, result.GetText())
-			assert.EqualValues(t, msg.CreatedAt, result.GetCreatedAt())
-			assert.EqualValues(t, msg.UpdatedAt, result.GetUpdatedAt())
-			assert.EqualValues(t, msg.Pin, result.GetPin())
-			assert.EqualValues(t, msg.Stamps, result.GetStamps())
-		}
+		// 呼び出し元で変更しても、キャッシュから取得する値は変わらない。
+		result.Text = "edited"
+		result.Stamps[0].Count++
+		result.Pin.UserID = uuid.Nil
+
+		cached, err := m.Get(context.TODO(), msg.ID)
+		require.NoError(t, err)
+		assert.Equal(t, "test", cached.Text)
+		assert.Equal(t, 1, cached.Stamps[0].Count)
+		assert.Equal(t, msg.UserID, cached.Pin.UserID)
 	})
 
 	t.Run("not found", func(t *testing.T) {
@@ -134,32 +125,32 @@ func TestManager_Create(t *testing.T) {
 
 		msg, err := m.Create(context.TODO(), cid, uid, content)
 		if assert.NoError(t, err) {
-			assert.EqualValues(t, cid, msg.GetChannelID())
-			assert.EqualValues(t, uid, msg.GetUserID())
-			assert.EqualValues(t, content, msg.GetText())
+			assert.EqualValues(t, cid, msg.ChannelID)
+			assert.EqualValues(t, uid, msg.UserID)
+			assert.EqualValues(t, content, msg.Text)
 		}
 
 		// キャッシュに取得
 		repo.MockMessageRepository.
 			EXPECT().
-			GetMessageByID(gomock.Any(), msg.GetID()).
-			Return(msg.(*message).Model, nil).
+			GetMessageByID(gomock.Any(), msg.ID).
+			Return(msg, nil).
 			Times(1)
-		result, err := m.Get(context.TODO(), msg.GetID())
+		result, err := m.Get(context.TODO(), msg.ID)
 		if assert.NoError(t, err) {
-			assert.EqualValues(t, msg.GetID(), result.GetID())
-			assert.EqualValues(t, cid, result.GetChannelID())
-			assert.EqualValues(t, uid, result.GetUserID())
-			assert.EqualValues(t, content, result.GetText())
+			assert.EqualValues(t, msg.ID, result.ID)
+			assert.EqualValues(t, cid, result.ChannelID)
+			assert.EqualValues(t, uid, result.UserID)
+			assert.EqualValues(t, content, result.Text)
 		}
 
 		// キャッシュからもう一度
-		result, err = m.Get(context.TODO(), msg.GetID())
+		result, err = m.Get(context.TODO(), msg.ID)
 		if assert.NoError(t, err) {
-			assert.EqualValues(t, msg.GetID(), result.GetID())
-			assert.EqualValues(t, cid, result.GetChannelID())
-			assert.EqualValues(t, uid, result.GetUserID())
-			assert.EqualValues(t, content, result.GetText())
+			assert.EqualValues(t, msg.ID, result.ID)
+			assert.EqualValues(t, cid, result.ChannelID)
+			assert.EqualValues(t, uid, result.UserID)
+			assert.EqualValues(t, content, result.Text)
 		}
 	})
 }
@@ -185,32 +176,32 @@ func TestManager_CreateDM(t *testing.T) {
 
 		msg, err := m.CreateDM(context.TODO(), from, to, content)
 		if assert.NoError(t, err) {
-			assert.EqualValues(t, cid, msg.GetChannelID())
-			assert.EqualValues(t, from, msg.GetUserID())
-			assert.EqualValues(t, content, msg.GetText())
+			assert.EqualValues(t, cid, msg.ChannelID)
+			assert.EqualValues(t, from, msg.UserID)
+			assert.EqualValues(t, content, msg.Text)
 		}
 
 		// キャッシュに取得
 		repo.MockMessageRepository.
 			EXPECT().
-			GetMessageByID(gomock.Any(), msg.GetID()).
-			Return(msg.(*message).Model, nil).
+			GetMessageByID(gomock.Any(), msg.ID).
+			Return(msg, nil).
 			Times(1)
-		result, err := m.Get(context.TODO(), msg.GetID())
+		result, err := m.Get(context.TODO(), msg.ID)
 		if assert.NoError(t, err) {
-			assert.EqualValues(t, msg.GetID(), result.GetID())
-			assert.EqualValues(t, cid, result.GetChannelID())
-			assert.EqualValues(t, from, result.GetUserID())
-			assert.EqualValues(t, content, result.GetText())
+			assert.EqualValues(t, msg.ID, result.ID)
+			assert.EqualValues(t, cid, result.ChannelID)
+			assert.EqualValues(t, from, result.UserID)
+			assert.EqualValues(t, content, result.Text)
 		}
 
 		// キャッシュからもう一度
-		result, err = m.Get(context.TODO(), msg.GetID())
+		result, err = m.Get(context.TODO(), msg.ID)
 		if assert.NoError(t, err) {
-			assert.EqualValues(t, msg.GetID(), result.GetID())
-			assert.EqualValues(t, cid, result.GetChannelID())
-			assert.EqualValues(t, from, result.GetUserID())
-			assert.EqualValues(t, content, result.GetText())
+			assert.EqualValues(t, msg.ID, result.ID)
+			assert.EqualValues(t, cid, result.ChannelID)
+			assert.EqualValues(t, from, result.UserID)
+			assert.EqualValues(t, content, result.Text)
 		}
 	})
 }
@@ -448,7 +439,7 @@ func TestManager_AddStamps(t *testing.T) {
 						UserID:    uid,
 						Count:     10,
 					},
-				}, msg.GetStamps())
+				}, msg.Stamps)
 			}
 		}
 	})
@@ -551,7 +542,7 @@ func TestManager_RemoveStamps(t *testing.T) {
 						UserID:    uid,
 						Count:     10,
 					},
-				}, msg.GetStamps())
+				}, msg.Stamps)
 			}
 		}
 	})

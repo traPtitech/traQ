@@ -239,7 +239,7 @@ type searchTestMessageManager struct {
 	beforeGet func()
 }
 
-func (m *searchTestMessageManager) GetIn(ctx context.Context, _ []uuid.UUID) ([]message.Message, error) {
+func (m *searchTestMessageManager) GetIn(ctx context.Context, _ []uuid.UUID) ([]*model.Message, error) {
 	m.ctx = ctx
 	if m.beforeGet != nil {
 		m.beforeGet()

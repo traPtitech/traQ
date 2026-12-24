@@ -423,8 +423,8 @@ func TestHandlers_PostWebhook(t *testing.T) {
 		require.NoError(t, err)
 		if assert.Len(t, tl.Records(), 1) {
 			m := tl.Records()[0]
-			assert.EqualValues(t, wh.GetBotUserID(), m.GetUserID())
-			assert.EqualValues(t, "xxpoxx", m.GetText())
+			assert.EqualValues(t, wh.GetBotUserID(), m.UserID)
+			assert.EqualValues(t, "xxpoxx", m.Text)
 		}
 	})
 
@@ -442,8 +442,8 @@ func TestHandlers_PostWebhook(t *testing.T) {
 		require.NoError(t, err)
 		if assert.Len(t, tl.Records(), 1) {
 			m := tl.Records()[0]
-			assert.EqualValues(t, wh.GetBotUserID(), m.GetUserID())
-			assert.EqualValues(t, "test", m.GetText())
+			assert.EqualValues(t, wh.GetBotUserID(), m.UserID)
+			assert.EqualValues(t, "test", m.Text)
 		}
 	})
 }
@@ -562,7 +562,7 @@ func TestHandlers_DeleteWebhookMessage(t *testing.T) {
 	t.Run("not logged in", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
-		e.DELETE(path, wh.GetID(), message.GetID()).
+		e.DELETE(path, wh.GetID(), message.ID).
 			Expect().
 			Status(http.StatusUnauthorized)
 	})
@@ -570,7 +570,7 @@ func TestHandlers_DeleteWebhookMessage(t *testing.T) {
 	t.Run("not found webhook", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
-		e.DELETE(path, uuid.Must(uuid.NewV4()), message.GetID()).
+		e.DELETE(path, uuid.Must(uuid.NewV4()), message.ID).
 			WithCookie(session.CookieName, s).
 			Expect().
 			Status(http.StatusNotFound)
@@ -588,7 +588,7 @@ func TestHandlers_DeleteWebhookMessage(t *testing.T) {
 	t.Run("forbidden", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
-		e.DELETE(path, wh2.GetID(), message.GetID()).
+		e.DELETE(path, wh2.GetID(), message.ID).
 			WithCookie(session.CookieName, s).
 			Expect().
 			Status(http.StatusForbidden)
@@ -597,7 +597,7 @@ func TestHandlers_DeleteWebhookMessage(t *testing.T) {
 	t.Run("archived channel", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
-		e.DELETE(path, archivedWh.GetID(), archivedM.GetID()).
+		e.DELETE(path, archivedWh.GetID(), archivedM.ID).
 			WithCookie(session.CookieName, s).
 			Expect().
 			Status(http.StatusBadRequest)
@@ -606,12 +606,12 @@ func TestHandlers_DeleteWebhookMessage(t *testing.T) {
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
-		e.DELETE(path, wh.GetID(), toDelete.GetID()).
+		e.DELETE(path, wh.GetID(), toDelete.ID).
 			WithCookie(session.CookieName, s).
 			Expect().
 			Status(http.StatusNoContent)
 
-		e.GET("/api/v3/messages/{messageId}", toDelete.GetID()).
+		e.GET("/api/v3/messages/{messageId}", toDelete.ID).
 			WithCookie(session.CookieName, s).
 			Expect().
 			Status(http.StatusNotFound)

@@ -11,7 +11,7 @@ import (
 	vd "github.com/go-ozzo/ozzo-validation/v4"
 	"github.com/gofrs/uuid"
 
-	"github.com/traPtitech/traQ/service/message"
+	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/utils/optional"
 )
 
@@ -96,7 +96,7 @@ type Result interface {
 	// TotalHits 総ヒット件数
 	TotalHits() int64
 	// Hits createdAtで降順にソートされた、ヒットしたメッセージ
-	Hits() []message.Message
+	Hits() []*model.Message
 }
 
 const (
