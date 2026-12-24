@@ -159,10 +159,10 @@ func getMp3Duration(data []byte) (float64, error) {
 	if err != nil {
 		return 0, err
 	}
-	// decoder.Length() はサンプル数
+	// decoder.Length() はバイト数。常に 16bit・2ch に展開されるので、1サンプルは4バイト
 	// decoder.SampleRate() はサンプリングレート(例: 44100)
 	sampleRate := float64(decoder.SampleRate())
-	totalSamples := float64(decoder.Length())
+	totalSamples := float64(decoder.Length()) / 4
 	if sampleRate <= 0 {
 		return 0, errors.New("invalid mp3 sample rate")
 	}
@@ -182,7 +182,7 @@ func getWavDuration(data []byte) (float64, error) {
 		return 0, errors.New("invalid wav format or buffer")
 	}
 	sampleRate := float64(buf.Format.SampleRate)
-	sampleCount := float64(len(buf.Data)) // PCMBufferのサンプル数
+	sampleCount := float64(buf.NumFrames()) // buf.Data には全チャンネルのサンプルが並ぶ
 	if sampleRate <= 0 {
 		return 0, errors.New("invalid wav sample rate")
 	}
