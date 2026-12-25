@@ -5,8 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"strings"
 	"time"
 
@@ -18,19 +16,11 @@ import (
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/utils/jsonutil"
 	"github.com/traPtitech/traQ/utils/message"
-	"github.com/traPtitech/traQ/utils/optional"
 )
 
 const (
 	syncInterval    = 1 * time.Minute
 	syncMessageBulk = 250
-
-	imageJobReconcileLimit      = 500
-	imageJobRetention           = 7 * 24 * time.Hour
-	imageJobCleanupInterval     = 24 * time.Hour
-	imageJobSubmitTimeout       = 1 * time.Minute
-	imageJobPendingPollInterval = 5 * time.Second
-	imageJobWaitLogInterval     = 30 * time.Second
 )
 
 var embeddableImageMIMETypes = map[string]struct{}{
@@ -38,9 +28,6 @@ var embeddableImageMIMETypes = map[string]struct{}{
 	"image/jpeg": {},
 	"image/webp": {},
 }
-
-// errESDocumentMissing ES上でメッセージのドキュメントが既に削除されていることを表す
-var errESDocumentMissing = errors.New("message document is missing in ES")
 
 type attributes struct {
 	To             []uuid.UUID
@@ -50,7 +37,7 @@ type attributes struct {
 	HasImage       bool
 	HasVideo       bool
 	HasAudio       bool
-	// ImageFileIDs embedding-serverに送信できる画像の添付ファイルIDリスト
+	// ImageFileIDs embedding-serverに送信できる画像の添付ファイルIDリスト（重複除外済み）
 	ImageFileIDs []uuid.UUID
 }
 
@@ -58,23 +45,23 @@ type attributes struct {
 type userCache map[uuid.UUID]bool
 
 // convertMessageCreated 新規メッセージをesへ入れる型に変換する
-func (e *esEngine) convertMessageCreated(m *model.Message, parseResult *message.ParseResult, userCache userCache) (*esMessageDoc, *attributes, error) {
+func (e *esEngine) convertMessageCreated(ctx context.Context, m *model.Message, parseResult *message.ParseResult, userCache userCache) (*esMessageDoc, *attributes, error) {
 	var isBot, ok bool
 	if isBot, ok = userCache[m.UserID]; !ok {
 		// 新規ユーザー or キャッシュが存在しない
-		user, err := e.repo.GetUser(context.Background(), m.UserID, false)
+		user, err := e.repo.GetUser(ctx, m.UserID, false)
 		if err != nil {
 			return nil, nil, err
 		}
 		isBot = user.IsBot()
 	}
 
-	attr := e.getAttributes(m, parseResult)
+	attr := e.getAttributes(ctx, m, parseResult)
 
 	return &esMessageDoc{
 		UserID:         m.UserID,
 		ChannelID:      m.ChannelID,
-		IsPublic:       e.cm.IsPublicChannel(context.Background(), m.ChannelID),
+		IsPublic:       e.cm.IsPublicChannel(ctx, m.ChannelID),
 		Bot:            isBot,
 		Text:           m.Text,
 		CreatedAt:      m.CreatedAt,
@@ -90,10 +77,10 @@ func (e *esEngine) convertMessageCreated(m *model.Message, parseResult *message.
 }
 
 // convertMessageUpdated 既存メッセージの更新情報をesへ入れる型に変換する
-func (e *esEngine) convertMessageUpdated(m *model.Message, parseResult *message.ParseResult) *esMessageDocUpdate {
-	attr := e.getAttributes(m, parseResult)
+func (e *esEngine) convertMessageUpdated(ctx context.Context, m *model.Message, parseResult *message.ParseResult) *esMessageDocUpdate {
+	attr := e.getAttributes(ctx, m, parseResult)
 	// Updateする項目のみ
-	return &esMessageDocUpdate{
+	doc := &esMessageDocUpdate{
 		Text:           m.Text,
 		UpdatedAt:      m.UpdatedAt,
 		Citation:       attr.Citation,
@@ -103,36 +90,60 @@ func (e *esEngine) convertMessageUpdated(m *model.Message, parseResult *message.
 		HasVideo:       attr.HasVideo,
 		HasAudio:       attr.HasAudio,
 	}
+	if !attr.HasImage {
+		empty := []esImageVector{}
+		doc.ImageVectors = &empty
+	}
+	return doc
 }
 
-func (e *esEngine) getAttributes(m *model.Message, parseResult *message.ParseResult) *attributes {
-	attr := &attributes{}
+func (e *esEngine) getAttributes(ctx context.Context, m *model.Message, parseResult *message.ParseResult) *attributes {
+	return collectAttributes(ctx, e.repo, e.l, m, parseResult)
+}
 
-	attr.To = append(parseResult.Mentions, parseResult.GroupMentions...)
-	attr.Citation = parseResult.Citation
-	attr.HasURL = strings.Contains(m.Text, "http://") || strings.Contains(m.Text, "https://")
-	attr.HasAttachments = len(parseResult.Attachments) != 0
+func collectAttributes(ctx context.Context, repo repository.Repository, logger *zap.Logger, m *model.Message, parseResult *message.ParseResult) *attributes {
+	attr := &attributes{
+		To:             append(parseResult.Mentions, parseResult.GroupMentions...),
+		Citation:       parseResult.Citation,
+		HasURL:         strings.Contains(m.Text, "http://") || strings.Contains(m.Text, "https://"),
+		HasAttachments: len(parseResult.Attachments) != 0,
+	}
 
+	seenImages := make(map[uuid.UUID]struct{})
 	for _, attachmentID := range parseResult.Attachments {
-		meta, err := e.repo.GetFileMeta(context.Background(), attachmentID)
+		if ctx.Err() != nil {
+			break
+		}
+		meta, err := repo.GetFileMeta(ctx, attachmentID)
 		if err != nil {
-			e.l.Warn(err.Error(), zap.Error(err))
+			if ctx.Err() != nil {
+				break
+			}
+			logger.Warn(err.Error(), zap.Error(err))
 			continue
 		}
 		mimeType := strings.ToLower(meta.Mime)
-		if strings.HasPrefix(mimeType, "image/") {
+		switch {
+		case strings.HasPrefix(mimeType, "image/"):
 			attr.HasImage = true
 			if isEmbeddableImage(meta) {
-				attr.ImageFileIDs = append(attr.ImageFileIDs, attachmentID)
+				if _, ok := seenImages[attachmentID]; !ok {
+					seenImages[attachmentID] = struct{}{}
+					attr.ImageFileIDs = append(attr.ImageFileIDs, attachmentID)
+				}
 			}
-		} else if strings.HasPrefix(mimeType, "video/") {
+		case strings.HasPrefix(mimeType, "video/"):
 			attr.HasVideo = true
-		} else if strings.HasPrefix(mimeType, "audio/") {
+		case strings.HasPrefix(mimeType, "audio/"):
 			attr.HasAudio = true
 		}
 	}
 
 	return attr
+}
+
+func collectEmbeddableImageFileIDs(ctx context.Context, repo repository.Repository, logger *zap.Logger, msg *model.Message) []uuid.UUID {
+	return collectAttributes(ctx, repo, logger, msg, message.Parse(msg.Text)).ImageFileIDs
 }
 
 func isEmbeddableImage(meta *model.FileMeta) bool {
@@ -146,26 +157,27 @@ func isEmbeddableImage(meta *model.FileMeta) bool {
 	return ok
 }
 
-func (e *esEngine) syncLoop(done <-chan struct{}) {
+func (e *esEngine) syncLoop(ctx context.Context) {
 	t := time.NewTicker(syncInterval)
 	defer t.Stop()
-loop:
 	for {
-		err := e.sync()
-		if err != nil {
+		if err := e.sync(ctx); err != nil {
+			if ctx.Err() != nil {
+				return
+			}
 			e.l.Error(err.Error(), zap.Error(err))
 		}
 
 		select {
 		case <-t.C:
-		case <-done:
-			break loop
+		case <-ctx.Done():
+			return
 		}
 	}
 }
 
-func (e *esEngine) newUserCache() (userCache, error) {
-	users, err := e.repo.GetUsers(context.Background(), repository.UsersQuery{})
+func (e *esEngine) newUserCache(ctx context.Context) (userCache, error) {
+	users, err := e.repo.GetUsers(ctx, repository.UsersQuery{})
 	if err != nil {
 		return nil, err
 	}
@@ -179,10 +191,10 @@ func (e *esEngine) newUserCache() (userCache, error) {
 }
 
 // sync メッセージを repository.MessageRepository から読み取り、esへindexします
-func (e *esEngine) sync() error {
+func (e *esEngine) sync(ctx context.Context) error {
 	e.l.Debug("syncing messages with es")
 
-	lastSynced, err := e.lastInsertedUpdated()
+	lastSynced, err := e.lastInsertedUpdated(ctx)
 	if err != nil {
 		return err
 	}
@@ -190,7 +202,7 @@ func (e *esEngine) sync() error {
 	var userCache userCache
 	lastInsert := lastSynced
 	for {
-		messages, more, err := e.repo.GetUpdatedMessagesAfter(context.Background(), lastInsert, syncMessageBulk)
+		messages, more, err := e.repo.GetUpdatedMessagesAfter(ctx, lastInsert, syncMessageBulk)
 		if err != nil {
 			return err
 		}
@@ -203,14 +215,13 @@ func (e *esEngine) sync() error {
 		// ユーザーキャッシュサービスができたら書き換えても良い
 		if userCache == nil && more {
 			// 新規メッセージが2ページ以上の時のみデータが入ったキャッシュを作成
-			userCache, err = e.newUserCache()
+			userCache, err = e.newUserCache(ctx)
 			if err != nil {
 				return err
 			}
 		}
 
-		err = syncNewMessages(e, messages, lastInsert, lastSynced, userCache)
-		if err != nil {
+		if err := syncNewMessages(ctx, e, messages, lastInsert, lastSynced, userCache); err != nil {
 			return err
 		}
 
@@ -221,7 +232,7 @@ func (e *esEngine) sync() error {
 
 	lastDelete := lastSynced
 	for {
-		messages, more, err := e.repo.GetDeletedMessagesAfter(context.Background(), lastDelete, syncMessageBulk)
+		messages, more, err := e.repo.GetDeletedMessagesAfter(ctx, lastDelete, syncMessageBulk)
 		if err != nil {
 			return err
 		}
@@ -233,8 +244,7 @@ func (e *esEngine) sync() error {
 		}
 		lastDelete = messages[len(messages)-1].DeletedAt.Time
 
-		err = syncDeletedMessages(e, messages, lastDelete, lastSynced)
-		if err != nil {
+		if err := syncDeletedMessages(ctx, e, messages, lastDelete, lastSynced); err != nil {
 			return err
 		}
 
@@ -243,24 +253,38 @@ func (e *esEngine) sync() error {
 		}
 	}
 
-	e.cleanupImageJobs(context.Background())
-
-	if e.imageSearchAvailable() {
-		if err := e.reconcileImageJobs(context.Background()); err != nil {
-			e.l.Warn("failed to reconcile image embedding jobs", zap.Error(err))
-		}
-	}
-
 	return nil
 }
 
-// imageProcessTask 非同期画像処理のタスク
-type imageProcessTask struct {
-	MessageID uuid.UUID
-	FileID    uuid.UUID
+func (e *esEngine) enqueueImageTasks(tasks []imageProcessTask) {
+	if !e.imageSearchAvailable() {
+		return
+	}
+	if e.imageTaskCh != nil {
+		dropped := 0
+		for _, task := range tasks {
+			select {
+			case e.imageTaskCh <- task:
+			default:
+				dropped++
+			}
+		}
+		if dropped > 0 {
+			e.l.Warn("image submission queue is full, dropping tasks (run 'traQ image-index create' to backfill)",
+				zap.Int("dropped", dropped))
+		}
+		return
+	}
+
+	ctx := e.baseContext()
+	e.wg.Add(1)
+	go func() {
+		defer e.wg.Done()
+		e.images.submitImageTasks(ctx, tasks)
+	}()
 }
 
-func syncNewMessages(e *esEngine, messages []*model.Message, lastInsert time.Time, lastSynced time.Time, userCache userCache) (err error) {
+func syncNewMessages(ctx context.Context, e *esEngine, messages []*model.Message, lastInsert time.Time, lastSynced time.Time, userCache userCache) (err error) {
 	bulkIndexer, err := esutil.NewBulkIndexer(esutil.BulkIndexerConfig{
 		Client: e.client,
 		Index:  getIndexName(esMessageIndex),
@@ -272,9 +296,12 @@ func syncNewMessages(e *esEngine, messages []*model.Message, lastInsert time.Tim
 	var imageTasks []imageProcessTask
 
 	defer func() {
-		closeErr := bulkIndexer.Close(context.Background())
+		closeErr := bulkIndexer.Close(ctx)
 		if err != nil && closeErr != nil { // エラーが発生してからdeferに来た時、エラーの上書きを防ぐ。
 			err = fmt.Errorf("error in bulk index: %w.\nerror in closing bulk indexer: %w", err, closeErr)
+			return
+		}
+		if err != nil {
 			return
 		}
 		if closeErr != nil {
@@ -287,14 +314,14 @@ func syncNewMessages(e *esEngine, messages []*model.Message, lastInsert time.Tim
 
 		// 非同期で画像ジョブを登録する
 		if len(imageTasks) > 0 && e.imageSearchAvailable() {
-			go e.submitImageTasks(imageTasks)
+			e.enqueueImageTasks(imageTasks)
 		}
 	}()
 
 	for _, v := range messages {
 		if v.CreatedAt.After(lastSynced) {
 			parseResult := message.Parse(v.Text)
-			doc, attr, err := e.convertMessageCreated(v, parseResult, userCache)
+			doc, attr, err := e.convertMessageCreated(ctx, v, parseResult, userCache)
 			if err != nil {
 				return err
 			}
@@ -312,7 +339,7 @@ func syncNewMessages(e *esEngine, messages []*model.Message, lastInsert time.Tim
 				return err
 			}
 
-			err = bulkIndexer.Add(context.Background(), esutil.BulkIndexerItem{
+			err = bulkIndexer.Add(ctx, esutil.BulkIndexerItem{
 				Action:     "index",
 				DocumentID: v.ID.String(),
 				Body:       bytes.NewReader(data),
@@ -321,14 +348,14 @@ func syncNewMessages(e *esEngine, messages []*model.Message, lastInsert time.Tim
 				return err
 			}
 		} else {
-			doc := e.convertMessageUpdated(v, message.Parse(v.Text))
+			doc := e.convertMessageUpdated(ctx, v, message.Parse(v.Text))
 
 			data, err := jsonutil.Marshal(map[string]any{"doc": *doc})
 			if err != nil {
 				return err
 			}
 
-			err = bulkIndexer.Add(context.Background(), esutil.BulkIndexerItem{
+			err = bulkIndexer.Add(ctx, esutil.BulkIndexerItem{
 				Action:     "update",
 				DocumentID: v.ID.String(),
 				Body:       bytes.NewReader(data),
@@ -342,630 +369,7 @@ func syncNewMessages(e *esEngine, messages []*model.Message, lastInsert time.Tim
 	return nil
 }
 
-// submitImageTasks 画像ジョブを順次登録する
-// sync終了後も継続するためBackgroundで実行する。失敗時は次回のsync/reconcileで再試行される
-func (e *esEngine) submitImageTasks(tasks []imageProcessTask) {
-	for _, task := range tasks {
-		if _, err := e.submitImageTask(context.Background(), task); err != nil {
-			e.l.Warn("failed to submit image job",
-				zap.Stringer("messageID", task.MessageID),
-				zap.Stringer("fileID", task.FileID),
-				zap.Error(err))
-		}
-	}
-}
-
-// submitImageTask 1画像分の埋め込みジョブを登録する
-func (e *esEngine) submitImageTask(ctx context.Context, task imageProcessTask) (uuid.UUID, error) {
-	meta, err := e.repo.GetFileMeta(ctx, task.FileID)
-	if err != nil {
-		return uuid.Nil, fmt.Errorf("failed to get file meta: %w", err)
-	}
-
-	src, err := e.fs.OpenFileByKey(task.FileID.String(), model.FileTypeUserFile)
-	if err != nil {
-		return uuid.Nil, fmt.Errorf("failed to open image: %w", err)
-	}
-	defer src.Close()
-
-	submitCtx, cancel := context.WithTimeout(ctx, imageJobSubmitTimeout)
-	defer cancel()
-
-	jobID, err := e.imageClient.SubmitImageJob(submitCtx, meta.Name, meta.Mime, src, e.imageConfig.WebhookURL)
-	if err != nil {
-		return uuid.Nil, fmt.Errorf("failed to submit image job: %w", err)
-	}
-
-	job := &model.ImageEmbeddingJob{
-		JobID:     jobID,
-		MessageID: task.MessageID,
-		FileID:    task.FileID,
-		Status:    model.ImageEmbeddingJobPending,
-	}
-	if err := e.repo.CreateImageEmbeddingJob(ctx, job); err != nil {
-		// Submit済みのため外部サーバー側に孤児ジョブが残る。webhook到達時はErrNotFoundで無視され、次回バッチで再投入される
-		return uuid.Nil, fmt.Errorf("failed to save image job %s: %w", jobID, err)
-	}
-
-	return jobID, nil
-}
-
-// ProcessImagesForMessages バッチ用: 指定メッセージの画像ジョブを投入する
-// 完了待ちはせず、結果の反映はwebhook/reconcileに任せる
-func (e *esEngine) ProcessImagesForMessages(ctx context.Context, messages []*model.Message, opts ProcessImagesOptions) (int, error) {
-	if len(messages) == 0 {
-		return 0, nil
-	}
-
-	messageIDs := make([]uuid.UUID, 0, len(messages))
-	for _, msg := range messages {
-		messageIDs = append(messageIDs, msg.ID)
-	}
-	indexed, err := e.getIndexedImageFileIDs(ctx, messageIDs)
-	if err != nil {
-		return 0, err
-	}
-
-	existingJobs, err := e.repo.GetImageEmbeddingJobsByMessageIDs(ctx, messageIDs)
-	if err != nil {
-		return 0, err
-	}
-	activeJobByMessage := make(map[uuid.UUID]map[uuid.UUID]bool)
-	for _, job := range existingJobs {
-		if job.Status == model.ImageEmbeddingJobFailed {
-			continue
-		}
-		if activeJobByMessage[job.MessageID] == nil {
-			activeJobByMessage[job.MessageID] = make(map[uuid.UUID]bool)
-		}
-		activeJobByMessage[job.MessageID][job.FileID] = true
-	}
-
-	submitted := 0
-	var lastAttemptAt time.Time
-	var lastWaitLogAt time.Time
-
-	for _, msg := range messages {
-		if opts.Limit > 0 && submitted >= opts.Limit {
-			return submitted, nil
-		}
-
-		parseResult := message.Parse(msg.Text)
-		attr := e.getAttributes(msg, parseResult)
-
-		for _, fileID := range attr.ImageFileIDs {
-			if opts.Limit > 0 && submitted >= opts.Limit {
-				return submitted, nil
-			}
-			if indexed[msg.ID][fileID] || activeJobByMessage[msg.ID][fileID] {
-				continue
-			}
-
-			if opts.MaxPending > 0 {
-				if err := e.waitForPendingSlot(ctx, opts.MaxPending, opts.PendingPollInterval, &lastWaitLogAt); err != nil {
-					return submitted, err
-				}
-			}
-
-			if opts.Interval > 0 && !lastAttemptAt.IsZero() {
-				if wait := opts.Interval - time.Since(lastAttemptAt); wait > 0 {
-					if err := waitWithContext(ctx, wait); err != nil {
-						return submitted, err
-					}
-				}
-			}
-
-			task := imageProcessTask{
-				MessageID: msg.ID,
-				FileID:    fileID,
-			}
-			_, err := e.submitImageTask(ctx, task)
-			lastAttemptAt = time.Now()
-			if err != nil {
-				e.l.Warn("batch: failed to submit image task",
-					zap.Stringer("messageID", msg.ID),
-					zap.Stringer("fileID", fileID),
-					zap.Error(err))
-				continue
-			}
-
-			submitted++
-			if activeJobByMessage[msg.ID] == nil {
-				activeJobByMessage[msg.ID] = make(map[uuid.UUID]bool)
-			}
-			activeJobByMessage[msg.ID][fileID] = true
-
-			select {
-			case <-ctx.Done():
-				return submitted, ctx.Err()
-			default:
-			}
-		}
-	}
-	return submitted, nil
-}
-
-func (e *esEngine) waitForPendingSlot(ctx context.Context, maxPending int, pollInterval time.Duration, lastLogAt *time.Time) error {
-	if pollInterval <= 0 {
-		pollInterval = imageJobPendingPollInterval
-	}
-	for {
-		count, err := e.repo.CountUnfinishedImageEmbeddingJobs(ctx)
-		if err != nil {
-			return fmt.Errorf("failed to count unfinished image embedding jobs: %w", err)
-		}
-		if count < int64(maxPending) {
-			return nil
-		}
-		if lastLogAt.IsZero() || time.Since(*lastLogAt) >= imageJobWaitLogInterval {
-			e.l.Info("waiting for unfinished image embedding jobs to decrease",
-				zap.Int64("unfinished", count),
-				zap.Int("maxPending", maxPending))
-			*lastLogAt = time.Now()
-		}
-		if err := waitWithContext(ctx, pollInterval); err != nil {
-			return err
-		}
-	}
-}
-
-func waitWithContext(ctx context.Context, d time.Duration) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	timer := time.NewTimer(d)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-timer.C:
-		return nil
-	}
-}
-
-// reconcileImageJobs 未完了の画像ジョブを確認し、結果を反映する
-func (e *esEngine) reconcileImageJobs(ctx context.Context) error {
-	now := time.Now()
-	timeout := e.imageConfig.JobTimeout
-	if timeout <= 0 {
-		timeout = 6 * time.Hour
-	}
-
-	jobs, err := e.repo.GetUnfinishedImageEmbeddingJobs(ctx, imageJobReconcileLimit)
-	if err != nil {
-		return err
-	}
-
-	for _, job := range jobs {
-		status, vector, err := e.imageClient.GetJob(ctx, job.JobID)
-		if err != nil {
-			e.l.Debug("failed to get image job status", zap.Stringer("jobID", job.JobID), zap.Error(err))
-			status = ""
-		}
-
-		switch status {
-		case ImageJobCompleted:
-			if err := e.completeImageJob(ctx, job.JobID, vector); err != nil {
-				e.l.Warn("failed to complete image job", zap.Stringer("jobID", job.JobID), zap.Error(err))
-			} else {
-				continue
-			}
-		case ImageJobFailed:
-			if err := e.failImageJob(ctx, job.JobID); err != nil {
-				e.l.Warn("failed to mark image job as failed", zap.Stringer("jobID", job.JobID), zap.Error(err))
-			} else {
-				continue
-			}
-		case ImageJobProcessing:
-			if job.Status != model.ImageEmbeddingJobProcessing {
-				if err := e.repo.UpdateImageEmbeddingJobStatus(ctx, job.JobID, model.ImageEmbeddingJobProcessing); err != nil {
-					e.l.Warn("failed to update image job status", zap.Stringer("jobID", job.JobID), zap.Error(err))
-				}
-			}
-		}
-
-		if now.Sub(job.CreatedAt) > timeout {
-			if err := e.repo.UpdateImageEmbeddingJobStatus(ctx, job.JobID, model.ImageEmbeddingJobFailed); err != nil {
-				e.l.Warn("failed to mark stale image job as failed", zap.Stringer("jobID", job.JobID), zap.Error(err))
-			}
-		}
-	}
-
-	return nil
-}
-
-// cleanupImageJobs 保持期間を過ぎた終了済みジョブを削除する
-func (e *esEngine) cleanupImageJobs(ctx context.Context) {
-	now := time.Now()
-	if now.Sub(e.lastImageCleanup) < imageJobCleanupInterval {
-		return
-	}
-	if err := e.repo.DeleteFinishedImageEmbeddingJobsBefore(ctx, now.Add(-imageJobRetention)); err != nil {
-		e.l.Warn("failed to clean up image embedding jobs", zap.Error(err))
-		return
-	}
-	e.lastImageCleanup = now
-}
-
-// HandleImageWebhook embedding-serverからの完了通知を処理する
-func (e *esEngine) HandleImageWebhook(ctx context.Context, jobID uuid.UUID) error {
-	job, err := e.repo.GetImageEmbeddingJob(ctx, jobID)
-	if err != nil {
-		return err
-	}
-	if job.Status.IsFinished() {
-		return nil
-	}
-	if !e.imageSearchAvailable() {
-		return ErrImageSearchUnavailable
-	}
-
-	status, vector, err := e.imageClient.GetJob(ctx, jobID)
-	if err != nil {
-		return err
-	}
-
-	switch status {
-	case ImageJobCompleted:
-		return e.completeImageJob(ctx, jobID, vector)
-	case ImageJobFailed:
-		return e.failImageJob(ctx, jobID)
-	case ImageJobProcessing:
-		return e.repo.UpdateImageEmbeddingJobStatus(ctx, jobID, model.ImageEmbeddingJobProcessing)
-	default:
-		return nil
-	}
-}
-
-func (e *esEngine) completeImageJob(ctx context.Context, jobID uuid.UUID, vector []float64) error {
-	job, err := e.repo.GetImageEmbeddingJob(ctx, jobID)
-	if err != nil {
-		return err
-	}
-	if job.Status == model.ImageEmbeddingJobCompleted {
-		return nil
-	}
-	if err := e.applyImageVector(ctx, job, vector); err != nil {
-		if errors.Is(err, errESDocumentMissing) {
-			// メッセージが既に削除されている場合はESへの反映をスキップしてジョブを完了とする
-			e.l.Info("message document already deleted, skipping image vector update",
-				zap.Stringer("messageID", job.MessageID),
-				zap.Stringer("fileID", job.FileID),
-				zap.Stringer("jobID", job.JobID))
-			return e.repo.UpdateImageEmbeddingJobStatus(ctx, jobID, model.ImageEmbeddingJobCompleted)
-		}
-		return err
-	}
-	return e.repo.UpdateImageEmbeddingJobStatus(ctx, jobID, model.ImageEmbeddingJobCompleted)
-}
-
-func (e *esEngine) failImageJob(ctx context.Context, jobID uuid.UUID) error {
-	return e.repo.UpdateImageEmbeddingJobStatus(ctx, jobID, model.ImageEmbeddingJobFailed)
-}
-
-// applyImageVector ESのimageVectorにベクトルを追記する
-func (e *esEngine) applyImageVector(ctx context.Context, job *model.ImageEmbeddingJob, vector []float64) error {
-	entry := m{
-		"jobId":  job.JobID.String(),
-		"fileId": job.FileID.String(),
-		"vector": vector,
-	}
-	body := m{
-		"script": m{
-			"lang": "painless",
-			"source": `if (ctx._source.imageVector == null) { ctx._source.imageVector = new ArrayList(); }
-boolean found = false;
-for (def v : ctx._source.imageVector) {
-  if (v.jobId == params.entry.jobId || v.fileId == params.entry.fileId) {
-    found = true;
-    break;
-  }
-}
-if (!found) {
-  ctx._source.imageVector.add(params.entry);
-}`,
-			"params": m{"entry": entry},
-		},
-	}
-
-	data, err := jsonutil.Marshal(body)
-	if err != nil {
-		return fmt.Errorf("failed to marshal image update: %w", err)
-	}
-
-	res, err := e.client.Update(
-		getIndexName(esMessageIndex),
-		job.MessageID.String(),
-		bytes.NewReader(data),
-		e.client.Update.WithContext(ctx),
-	)
-	if err != nil {
-		return fmt.Errorf("failed to update image data in ES: %w", err)
-	}
-	defer res.Body.Close()
-
-	if res.IsError() {
-		body, _ := io.ReadAll(io.LimitReader(res.Body, 4096))
-		if res.StatusCode == http.StatusNotFound && isESDocumentMissingError(body) {
-			return errESDocumentMissing
-		}
-		return fmt.Errorf("ES update error for message %s: [%d] %s", job.MessageID, res.StatusCode, strings.TrimSpace(string(body)))
-	}
-
-	e.l.Info("updated image data for message",
-		zap.Stringer("messageID", job.MessageID),
-		zap.Stringer("fileID", job.FileID),
-		zap.Stringer("jobID", job.JobID))
-	return nil
-}
-
-// isESDocumentMissingError ESのエラーレスポンスがdocument_missing_exceptionかどうかを返す
-func isESDocumentMissingError(body []byte) bool {
-	var res struct {
-		Error struct {
-			Type string `json:"type"`
-		} `json:"error"`
-	}
-	return jsonutil.Unmarshal(body, &res) == nil && res.Error.Type == "document_missing_exception"
-}
-
-// getIndexedImageFileIDs ESに登録済みの画像ファイルIDをメッセージごとに取得する
-func (e *esEngine) getIndexedImageFileIDs(ctx context.Context, messageIDs []uuid.UUID) (map[uuid.UUID]map[uuid.UUID]bool, error) {
-	result := make(map[uuid.UUID]map[uuid.UUID]bool, len(messageIDs))
-	if len(messageIDs) == 0 {
-		return result, nil
-	}
-
-	ids := make([]string, 0, len(messageIDs))
-	for _, id := range messageIDs {
-		ids = append(ids, id.String())
-	}
-
-	body := m{
-		"query":   m{"ids": m{"values": ids}},
-		"_source": []string{"imageVector"},
-		"size":    len(ids),
-	}
-	b, err := jsonutil.Marshal(body)
-	if err != nil {
-		return nil, fmt.Errorf("failed to marshal query: %w", err)
-	}
-
-	sr, err := e.client.Search(
-		e.client.Search.WithContext(ctx),
-		e.client.Search.WithIndex(getIndexName(esMessageIndex)),
-		e.client.Search.WithBody(bytes.NewReader(b)),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("failed to search indexed images: %w", err)
-	}
-	defer sr.Body.Close()
-	if sr.IsError() {
-		return nil, fmt.Errorf("failed to search indexed images: %s", sr.String())
-	}
-
-	var res esSearchResponse
-	if err := jsonutil.Decode(sr.Body, &res); err != nil {
-		return nil, fmt.Errorf("failed to decode search response: %w", err)
-	}
-
-	for _, hit := range res.Hits.Hits {
-		messageID, err := uuid.FromString(hit.ID)
-		if err != nil {
-			continue
-		}
-		for _, vector := range hit.Source.ImageVectors {
-			fileID, err := uuid.FromString(vector.FileID)
-			if err != nil {
-				continue
-			}
-			if result[messageID] == nil {
-				result[messageID] = make(map[uuid.UUID]bool)
-			}
-			result[messageID][fileID] = true
-		}
-	}
-	return result, nil
-}
-
-// getImageMessageHits hasImage=trueのメッセージをESから取得する
-func (e *esEngine) getImageMessageHits(ctx context.Context) ([]esSearchHit, error) {
-	const scrollBatchSize = 1000
-	var allHits []esSearchHit
-	var searchAfter []any
-
-	for {
-		body := m{
-			"query":   m{"term": m{"hasImage": m{"value": true}}},
-			"size":    scrollBatchSize,
-			"sort":    []m{{"_doc": "asc"}},
-			"_source": []string{"imageVector"},
-		}
-		if searchAfter != nil {
-			body["search_after"] = searchAfter
-		}
-
-		b, err := jsonutil.Marshal(body)
-		if err != nil {
-			return nil, fmt.Errorf("failed to marshal query: %w", err)
-		}
-
-		sr, err := e.client.Search(
-			e.client.Search.WithContext(ctx),
-			e.client.Search.WithIndex(getIndexName(esMessageIndex)),
-			e.client.Search.WithBody(bytes.NewReader(b)),
-		)
-		if err != nil {
-			return nil, fmt.Errorf("failed to search image messages: %w", err)
-		}
-
-		if sr.IsError() {
-			sr.Body.Close()
-			return nil, fmt.Errorf("failed to search image messages: %s", sr.String())
-		}
-
-		var res esSearchResponse
-		if err := jsonutil.Decode(sr.Body, &res); err != nil {
-			sr.Body.Close()
-			return nil, fmt.Errorf("failed to decode search response: %w", err)
-		}
-		sr.Body.Close()
-
-		hits := res.Hits.Hits
-		if len(hits) == 0 {
-			break
-		}
-		allHits = append(allHits, hits...)
-
-		lastHit := hits[len(hits)-1]
-		searchAfter = make([]any, len(lastHit.Sort))
-		for i, v := range lastHit.Sort {
-			searchAfter[i] = v
-		}
-
-		if len(hits) < scrollBatchSize {
-			break
-		}
-	}
-
-	return allHits, nil
-}
-
-// GetUnprocessedImageMessageIDs 画像付きだがインデックス未処理のメッセージIDを取得する
-func (e *esEngine) GetUnprocessedImageMessageIDs(ctx context.Context, retryFailed bool) ([]uuid.UUID, error) {
-	hits, err := e.getImageMessageHits(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	indexedByMessage := make(map[uuid.UUID]map[uuid.UUID]bool, len(hits))
-	messageIDs := make([]uuid.UUID, 0, len(hits))
-	for _, hit := range hits {
-		messageID, err := uuid.FromString(hit.ID)
-		if err != nil {
-			e.l.Warn("invalid message ID in ES", zap.String("id", hit.ID))
-			continue
-		}
-		messageIDs = append(messageIDs, messageID)
-		for _, vector := range hit.Source.ImageVectors {
-			fileID, err := uuid.FromString(vector.FileID)
-			if err != nil {
-				continue
-			}
-			if indexedByMessage[messageID] == nil {
-				indexedByMessage[messageID] = make(map[uuid.UUID]bool)
-			}
-			indexedByMessage[messageID][fileID] = true
-		}
-	}
-
-	const batchSize = 100
-	var unprocessed []uuid.UUID
-	for start := 0; start < len(messageIDs); start += batchSize {
-		end := start + batchSize
-		if end > len(messageIDs) {
-			end = len(messageIDs)
-		}
-		batch := messageIDs[start:end]
-
-		messages, _, err := e.repo.GetMessages(ctx, repository.MessagesQuery{
-			IDIn:           optional.From(batch),
-			Limit:          len(batch),
-			DisablePreload: true,
-		})
-		if err != nil {
-			return nil, err
-		}
-
-		jobs, err := e.repo.GetImageEmbeddingJobsByMessageIDs(ctx, batch)
-		if err != nil {
-			return nil, err
-		}
-		jobStatusByMessage := make(map[uuid.UUID]map[uuid.UUID]model.ImageEmbeddingJobStatus)
-		for _, job := range jobs {
-			if jobStatusByMessage[job.MessageID] == nil {
-				jobStatusByMessage[job.MessageID] = make(map[uuid.UUID]model.ImageEmbeddingJobStatus)
-			}
-			jobStatusByMessage[job.MessageID][job.FileID] = job.Status
-		}
-
-		for _, msg := range messages {
-			attr := e.getAttributes(msg, message.Parse(msg.Text))
-			if len(attr.ImageFileIDs) == 0 {
-				continue
-			}
-
-			needsProcessing := false
-			for _, fileID := range attr.ImageFileIDs {
-				if indexedByMessage[msg.ID][fileID] {
-					continue
-				}
-				// 未完了/完了済みのジョブがあれば、重複登録を避けるためスキップする。
-				// 失敗済みジョブは --retry-failed 指定時のみ再試行する。
-				if status, ok := jobStatusByMessage[msg.ID][fileID]; ok {
-					if status != model.ImageEmbeddingJobFailed || !retryFailed {
-						continue
-					}
-				}
-				needsProcessing = true
-				break
-			}
-			if needsProcessing {
-				unprocessed = append(unprocessed, msg.ID)
-			}
-		}
-	}
-
-	return unprocessed, nil
-}
-
-// ClearImageIndex 全メッセージの画像ベクトルと画像埋め込みジョブを削除する
-func (e *esEngine) ClearImageIndex(ctx context.Context) error {
-	body := m{
-		"query": m{
-			"bool": m{
-				"should": []m{
-					{"term": m{"hasImage": m{"value": true}}},
-					{"exists": m{"field": "imageVector"}},
-				},
-				"minimum_should_match": 1,
-			},
-		},
-		"script": m{
-			"source": "if (ctx._source.imageVector != null) { ctx._source.remove('imageVector'); }",
-			"lang":   "painless",
-		},
-	}
-
-	b, err := jsonutil.Marshal(body)
-	if err != nil {
-		return fmt.Errorf("failed to marshal update_by_query body: %w", err)
-	}
-
-	res, err := e.client.UpdateByQuery(
-		[]string{getIndexName(esMessageIndex)},
-		e.client.UpdateByQuery.WithContext(ctx),
-		e.client.UpdateByQuery.WithBody(bytes.NewReader(b)),
-		e.client.UpdateByQuery.WithRefresh(true),
-	)
-	if err != nil {
-		return fmt.Errorf("failed to clear image index: %w", err)
-	}
-	defer res.Body.Close()
-
-	if res.IsError() {
-		return fmt.Errorf("ES update_by_query error: %s", res.String())
-	}
-
-	if err := e.repo.DeleteAllImageEmbeddingJobs(ctx); err != nil {
-		return fmt.Errorf("failed to delete image embedding jobs: %w", err)
-	}
-
-	e.l.Info("cleared image index data from all messages")
-	return nil
-}
-
-func syncDeletedMessages(e *esEngine, messages []*model.Message, lastDelete time.Time, lastSynced time.Time) (err error) {
+func syncDeletedMessages(ctx context.Context, e *esEngine, messages []*model.Message, lastDelete time.Time, lastSynced time.Time) (err error) {
 	bulkIndexer, err := esutil.NewBulkIndexer(esutil.BulkIndexerConfig{
 		Client: e.client,
 		Index:  getIndexName(esMessageIndex),
@@ -975,9 +379,12 @@ func syncDeletedMessages(e *esEngine, messages []*model.Message, lastDelete time
 	}
 
 	defer func() {
-		closeErr := bulkIndexer.Close(context.Background())
+		closeErr := bulkIndexer.Close(ctx)
 		if err != nil && closeErr != nil { // エラーが発生してからdeferに来た時、エラーの上書きを防ぐ
 			err = fmt.Errorf("error in bulk index: %w.\nerror in closing bulk indexer: %w", err, closeErr)
+			return
+		}
+		if err != nil {
 			return
 		}
 		if closeErr != nil {
@@ -993,7 +400,7 @@ func syncDeletedMessages(e *esEngine, messages []*model.Message, lastDelete time
 		if v.CreatedAt.After(lastSynced) {
 			continue
 		}
-		err = bulkIndexer.Add(context.Background(), esutil.BulkIndexerItem{
+		err = bulkIndexer.Add(ctx, esutil.BulkIndexerItem{
 			Action:     "delete",
 			DocumentID: v.ID.String(),
 		})
@@ -1006,24 +413,28 @@ func syncDeletedMessages(e *esEngine, messages []*model.Message, lastDelete time
 }
 
 // lastInsertedUpdated esに存在している、updatedAtが一番新しいメッセージの値を取得します
-func (e *esEngine) lastInsertedUpdated() (time.Time, error) {
+func (e *esEngine) lastInsertedUpdated(ctx context.Context) (time.Time, error) {
 	sr, err := e.client.Search(
+		e.client.Search.WithContext(ctx),
 		e.client.Search.WithIndex(getIndexName(esMessageIndex)),
 		e.client.Search.WithSort("updatedAt:desc"),
-		e.client.Search.WithSize(1))
+		e.client.Search.WithSize(1),
+		e.client.Search.WithSource("updatedAt"))
 	if err != nil {
 		return time.Time{}, err
 	}
 	defer sr.Body.Close()
 
+	if sr.IsError() {
+		return time.Time{}, fmt.Errorf("failed to search last updated message: [%d] %s", sr.StatusCode, readESErrorBody(sr.Body))
+	}
+
 	var res esSearchResponse
-	err = jsonutil.Decode(sr.Body, &res)
-	if err != nil {
+	if err := jsonutil.Decode(sr.Body, &res); err != nil {
 		return time.Time{}, err
 	}
 
 	lastUpdatedDoc := res.Hits.Hits
-
 	if len(lastUpdatedDoc) == 0 {
 		return time.Time{}, nil
 	}

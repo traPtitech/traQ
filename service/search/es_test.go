@@ -23,9 +23,24 @@ import (
 
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
+	"github.com/traPtitech/traQ/service/channel"
 	"github.com/traPtitech/traQ/service/message"
 	"github.com/traPtitech/traQ/utils/optional"
 )
+
+func TestNullEngine(t *testing.T) {
+	t.Parallel()
+
+	e := NewNullEngine()
+	assert.False(t, e.Available())
+	assert.NoError(t, e.Close())
+
+	_, err := e.Do(context.Background(), &Query{})
+	assert.ErrorIs(t, err, ErrServiceUnavailable)
+
+	err = e.HandleImageWebhook(context.Background(), uuid.Must(uuid.NewV4()))
+	assert.ErrorIs(t, err, ErrServiceUnavailable)
+}
 
 func TestESEngine_Do_From(t *testing.T) {
 	t.Parallel()
@@ -92,11 +107,7 @@ func TestESEngine_Do_From(t *testing.T) {
 						return nil, err
 					}
 					requestBody = string(body)
-					return &http.Response{
-						StatusCode: http.StatusOK,
-						Header:     http.Header{"X-Elastic-Product": []string{"Elasticsearch"}},
-						Body:       io.NopCloser(strings.NewReader(`{"hits":{"total":{"value":0},"hits":[]}}`)),
-					}, nil
+					return searchTestResponse(http.StatusOK, `{"hits":{"total":{"value":0},"hits":[]}}`), nil
 				}),
 			})
 			require.NoError(t, err)
@@ -164,11 +175,7 @@ func TestESEngine_Do_Context(t *testing.T) {
 						assert.ErrorIs(t, searchCtx.Err(), context.Canceled)
 						return nil, context.Canceled
 					}
-					return &http.Response{
-						StatusCode: http.StatusOK,
-						Header:     http.Header{"X-Elastic-Product": []string{"Elasticsearch"}},
-						Body:       io.NopCloser(strings.NewReader(`{"hits":{"total":{"value":0},"hits":[]}}`)),
-					}, nil
+					return searchTestResponse(http.StatusOK, `{"hits":{"total":{"value":0},"hits":[]}}`), nil
 				}),
 			})
 			require.NoError(t, err)
@@ -211,34 +218,29 @@ func TestESEngine_Do_HybridSearch(t *testing.T) {
 	t.Parallel()
 
 	var requestBody string
-	client, err := elasticsearch.NewClient(elasticsearch.Config{
-		Transport: searchTestTransport(func(req *http.Request) (*http.Response, error) {
-			assert.Equal(t, "/traq_message/_search", req.URL.Path)
-			body, err := io.ReadAll(req.Body)
-			if err != nil {
-				return nil, err
-			}
-			requestBody = string(body)
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Header:     http.Header{"X-Elastic-Product": []string{"Elasticsearch"}},
-				Body:       io.NopCloser(strings.NewReader(`{"hits":{"total":{"value":0},"hits":[]}}`)),
-			}, nil
-		}),
+	client := newSearchTestESClient(t, func(req *http.Request) (*http.Response, error) {
+		assert.Equal(t, "/traq_message/_search", req.URL.Path)
+		body, err := io.ReadAll(req.Body)
+		if err != nil {
+			return nil, err
+		}
+		requestBody = string(body)
+		return searchTestResponse(http.StatusOK, `{"hits":{"total":{"value":0},"hits":[]}}`), nil
 	})
-	require.NoError(t, err)
 	engine := &esEngine{
 		client: client,
 		repo:   &searchTestRepository{},
 		mm:     &searchTestMessageManager{},
 		l:      zap.NewNop(),
-		imageClient: &searchTestImageClient{
-			available: true,
-			vector:    []float64{0.1, 0.2, 0.3},
-		},
-		imageConfig: ImageSearchConfig{
-			KnnBoost:      5,
-			KnnSimilarity: 0.2,
+		images: &imageJobHandler{
+			imageClient: &searchTestImageClient{
+				available: true,
+				vector:    []float64{0.1, 0.2, 0.3},
+			},
+			imageConfig: ImageSearchConfig{
+				KnnSimilarity: 0.2,
+			},
+			l: zap.NewNop(),
 		},
 	}
 	query := &Query{
@@ -247,7 +249,7 @@ func TestESEngine_Do_HybridSearch(t *testing.T) {
 		Offset: optional.From(20),
 	}
 
-	_, err = engine.Do(context.Background(), query)
+	_, err := engine.Do(context.Background(), query)
 	require.NoError(t, err)
 
 	assert.JSONEq(t, `{
@@ -258,9 +260,8 @@ func TestESEngine_Do_HybridSearch(t *testing.T) {
 		"knn": {
 			"field": "imageVector.vector",
 			"query_vector": [0.1, 0.2, 0.3],
-			"k": 30,
-			"num_candidates": 100,
-			"boost": 5,
+			"k": 1000,
+			"num_candidates": 2000,
 			"similarity": 0.2,
 			"filter": {"bool": {"must": [{"term": {"isPublic": {"value": true}}}]}}
 		},
@@ -271,11 +272,137 @@ func TestESEngine_Do_HybridSearch(t *testing.T) {
 	}`, requestBody)
 }
 
-func TestNewESEngine_DisableSyncLoop(t *testing.T) {
+func TestESEngine_Do_HasImageFalseSkipsHybridSearch(t *testing.T) {
 	t.Parallel()
 
-	var searchCalled atomic.Bool
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var embedCalled atomic.Bool
+	var requestBody string
+	client := newSearchTestESClient(t, func(req *http.Request) (*http.Response, error) {
+		body, err := io.ReadAll(req.Body)
+		if err != nil {
+			return nil, err
+		}
+		requestBody = string(body)
+		return searchTestResponse(http.StatusOK, `{"hits":{"total":{"value":0},"hits":[]}}`), nil
+	})
+	engine := &esEngine{
+		client: client,
+		repo:   &searchTestRepository{},
+		mm:     &searchTestMessageManager{},
+		l:      zap.NewNop(),
+		images: &imageJobHandler{
+			imageClient: &searchTestImageClient{
+				available: true,
+				embedTextFn: func(context.Context, string) ([]float64, error) {
+					embedCalled.Store(true)
+					return []float64{0.1}, nil
+				},
+			},
+			l: zap.NewNop(),
+		},
+	}
+
+	_, err := engine.Do(context.Background(), &Query{
+		Word:     optional.From("cat"),
+		HasImage: optional.From(false),
+	})
+	require.NoError(t, err)
+	assert.False(t, embedCalled.Load(), "EmbedText must not be called when HasImage is false")
+	assert.NotContains(t, requestBody, `"knn"`)
+}
+
+func TestESEngine_Do_HybridSearchFallback(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name      string
+		embedErr  error
+		esHandler func(call int, req *http.Request) (*http.Response, error)
+		wantCalls int
+	}{
+		{
+			name:      "embed text error",
+			embedErr:  errors.New("embedding server timeout"),
+			wantCalls: 1,
+			esHandler: func(_ int, _ *http.Request) (*http.Response, error) {
+				return searchTestResponse(http.StatusOK, `{"hits":{"total":{"value":0},"hits":[]}}`), nil
+			},
+		},
+		{
+			name:      "es transport error",
+			wantCalls: 2,
+			esHandler: func(call int, _ *http.Request) (*http.Response, error) {
+				if call == 1 {
+					return nil, errors.New("connection reset")
+				}
+				return searchTestResponse(http.StatusOK, `{"hits":{"total":{"value":0},"hits":[]}}`), nil
+			},
+		},
+		{
+			name:      "es http error",
+			wantCalls: 2,
+			esHandler: func(call int, _ *http.Request) (*http.Response, error) {
+				if call == 1 {
+					return searchTestResponse(http.StatusBadRequest, `{"error":{"type":"illegal_argument_exception"}}`), nil
+				}
+				return searchTestResponse(http.StatusOK, `{"hits":{"total":{"value":0},"hits":[]}}`), nil
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var calls atomic.Int32
+			var lastBody string
+			client, err := elasticsearch.NewClient(elasticsearch.Config{
+				DisableRetry: true,
+				Transport: searchTestTransport(func(req *http.Request) (*http.Response, error) {
+					n := int(calls.Add(1))
+					body, err := io.ReadAll(req.Body)
+					if err != nil {
+						return nil, err
+					}
+					lastBody = string(body)
+					return tc.esHandler(n, req)
+				}),
+			})
+			require.NoError(t, err)
+
+			engine := &esEngine{
+				client: client,
+				repo:   &searchTestRepository{},
+				mm:     &searchTestMessageManager{},
+				l:      zap.NewNop(),
+				images: &imageJobHandler{
+					imageClient: &searchTestImageClient{
+						available: true,
+						embedTextFn: func(context.Context, string) ([]float64, error) {
+							if tc.embedErr != nil {
+								return nil, tc.embedErr
+							}
+							return []float64{0.1, 0.2}, nil
+						},
+					},
+					l: zap.NewNop(),
+				},
+			}
+
+			res, err := engine.Do(context.Background(), &Query{Word: optional.From("cat")})
+			require.NoError(t, err)
+			assert.NotNil(t, res)
+			assert.Equal(t, tc.wantCalls, int(calls.Load()))
+			assert.NotContains(t, lastBody, `"knn"`)
+		})
+	}
+}
+
+func TestNewESEngine_Close(t *testing.T) {
+	t.Parallel()
+
+	syncCalled := make(chan struct{}, 1)
+	reconcileCalled := make(chan struct{}, 1)
+
+	esSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Elastic-Product", "Elasticsearch")
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/":
@@ -287,6 +414,66 @@ func TestNewESEngine_DisableSyncLoop(t *testing.T) {
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(`{"acknowledged":true}`))
 		case r.URL.Path == "/traq_message/_search":
+			select {
+			case syncCalled <- struct{}{}:
+			default:
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"hits":{"total":{"value":0},"hits":[]}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(esSrv.Close)
+
+	embedSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(embedSrv.Close)
+
+	repo := &searchTestRepository{
+		onGetUnfinished: func() {
+			select {
+			case reconcileCalled <- struct{}{}:
+			default:
+			}
+		},
+	}
+
+	engine, err := NewESEngine(nil, nil, repo, nil, zap.NewNop(), ESEngineConfig{
+		URL: esSrv.URL,
+		ImageSearch: ImageSearchConfig{
+			URL: embedSrv.URL,
+		},
+	})
+	require.NoError(t, err)
+
+	select {
+	case <-syncCalled:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for syncLoop to start")
+	}
+	select {
+	case <-reconcileCalled:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for imageReconcileLoop to start")
+	}
+
+	require.NoError(t, engine.Close())
+	require.NoError(t, engine.Close(), "Close must be idempotent")
+}
+
+func TestNewImageIndexer_DoesNotStartSyncLoop(t *testing.T) {
+	t.Parallel()
+
+	var searchCalled atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Elastic-Product", "Elasticsearch")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"version":{"number":"8.12.0"}}`))
+		case r.URL.Path == "/traq_message/_search":
 			searchCalled.Store(true)
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(`{"hits":{"total":{"value":0},"hits":[]}}`))
@@ -296,27 +483,32 @@ func TestNewESEngine_DisableSyncLoop(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	engine, err := NewESEngine(nil, nil, &searchTestRepository{}, nil, zap.NewNop(), ESEngineConfig{
-		URL:             srv.URL,
-		DisableSyncLoop: true,
+	idx, err := NewImageIndexer(&searchTestRepository{}, nil, zap.NewNop(), ESEngineConfig{
+		URL: srv.URL,
 	})
 	require.NoError(t, err)
+	require.NotNil(t, idx)
 
-	time.Sleep(50 * time.Millisecond)
-	assert.False(t, searchCalled.Load(), "syncLoop should not run when DisableSyncLoop is true")
-	assert.NoError(t, engine.Close())
+	time.Sleep(30 * time.Millisecond)
+	assert.False(t, searchCalled.Load(), "NewImageIndexer must not start syncLoop")
 }
 
 type searchTestRepository struct {
 	repository.Repository
-	groups       map[uuid.UUID]*model.UserGroup
-	calls        int
-	requestedIDs []uuid.UUID
-	ctx          context.Context
-	err          error
-	jobsMu       sync.RWMutex
-	jobs         map[uuid.UUID]*model.ImageEmbeddingJob
-	files        map[uuid.UUID]*model.FileMeta
+	groups             map[uuid.UUID]*model.UserGroup
+	calls              int
+	requestedIDs       []uuid.UUID
+	ctx                context.Context
+	err                error
+	jobsMu             sync.RWMutex
+	jobs               map[uuid.UUID]*model.ImageEmbeddingJob
+	files              map[uuid.UUID]*model.FileMeta
+	messages           map[uuid.UUID]*model.Message
+	users              map[uuid.UUID]model.UserInfo
+	getUserErr         error
+	onGetUnfinished    func()
+	deletedBeforeCalls []time.Time
+	deleteAllCalls     int
 }
 
 // newSearchTestRepositoryWithJobs 画像埋め込みジョブを持つテスト用リポジトリを生成する
@@ -326,6 +518,37 @@ func newSearchTestRepositoryWithJobs(jobs ...*model.ImageEmbeddingJob) *searchTe
 		repo.jobs[job.JobID] = job
 	}
 	return repo
+}
+
+func (r *searchTestRepository) GetUser(_ context.Context, id uuid.UUID, _ bool) (model.UserInfo, error) {
+	if r.getUserErr != nil {
+		return nil, r.getUserErr
+	}
+	if u, ok := r.users[id]; ok {
+		return u, nil
+	}
+	return &model.User{ID: id}, nil
+}
+
+func (r *searchTestRepository) GetMessages(_ context.Context, query repository.MessagesQuery) ([]*model.Message, bool, error) {
+	if !query.IDIn.Valid {
+		return nil, false, nil
+	}
+	msgs := make([]*model.Message, 0, len(query.IDIn.V))
+	for _, id := range query.IDIn.V {
+		if msg, ok := r.messages[id]; ok {
+			msgs = append(msgs, msg)
+		}
+	}
+	return msgs, false, nil
+}
+
+func (r *searchTestRepository) GetUpdatedMessagesAfter(_ context.Context, _ time.Time, _ int) ([]*model.Message, bool, error) {
+	return nil, false, nil
+}
+
+func (r *searchTestRepository) GetDeletedMessagesAfter(_ context.Context, _ time.Time, _ int) ([]*model.Message, bool, error) {
+	return nil, false, nil
 }
 
 func (r *searchTestRepository) GetFileMeta(_ context.Context, fileID uuid.UUID) (*model.FileMeta, error) {
@@ -367,6 +590,9 @@ func (r *searchTestRepository) UpdateImageEmbeddingJobStatus(_ context.Context, 
 }
 
 func (r *searchTestRepository) GetUnfinishedImageEmbeddingJobs(_ context.Context, limit int) ([]*model.ImageEmbeddingJob, error) {
+	if r.onGetUnfinished != nil {
+		r.onGetUnfinished()
+	}
 	r.jobsMu.RLock()
 	defer r.jobsMu.RUnlock()
 	jobs := make([]*model.ImageEmbeddingJob, 0, len(r.jobs))
@@ -409,6 +635,26 @@ func (r *searchTestRepository) CountUnfinishedImageEmbeddingJobs(_ context.Conte
 	return count, nil
 }
 
+func (r *searchTestRepository) DeleteFinishedImageEmbeddingJobsBefore(_ context.Context, before time.Time) error {
+	r.jobsMu.Lock()
+	defer r.jobsMu.Unlock()
+	r.deletedBeforeCalls = append(r.deletedBeforeCalls, before)
+	for id, job := range r.jobs {
+		if job.Status.IsFinished() && job.UpdatedAt.Before(before) {
+			delete(r.jobs, id)
+		}
+	}
+	return nil
+}
+
+func (r *searchTestRepository) DeleteAllImageEmbeddingJobs(_ context.Context) error {
+	r.jobsMu.Lock()
+	defer r.jobsMu.Unlock()
+	r.deleteAllCalls++
+	r.jobs = make(map[uuid.UUID]*model.ImageEmbeddingJob)
+	return nil
+}
+
 func (r *searchTestRepository) GetUserGroupMemberIDs(ctx context.Context, groupIDs []uuid.UUID) (map[uuid.UUID][]uuid.UUID, error) {
 	r.calls++
 	r.requestedIDs = groupIDs
@@ -431,6 +677,15 @@ func (r *searchTestRepository) GetUserGroupMemberIDs(ctx context.Context, groupI
 	return members, nil
 }
 
+type searchTestChannelManager struct {
+	channel.Manager
+	public bool
+}
+
+func (m *searchTestChannelManager) IsPublicChannel(context.Context, uuid.UUID) bool {
+	return m.public
+}
+
 type searchTestMessageManager struct {
 	message.Manager
 	ctx       context.Context
@@ -449,10 +704,15 @@ type searchTestImageClient struct {
 	available     bool
 	vector        []float64
 	status        ImageJobStatus
+	embedTextFn   func(ctx context.Context, text string) ([]float64, error)
 	submitImageFn func(ctx context.Context, filename, mimeType string, image io.Reader, webhookURL string) (uuid.UUID, error)
+	getJobFn      func(ctx context.Context, jobID uuid.UUID) (ImageJobStatus, []float64, error)
 }
 
-func (c *searchTestImageClient) EmbedText(context.Context, string) ([]float64, error) {
+func (c *searchTestImageClient) EmbedText(ctx context.Context, text string) ([]float64, error) {
+	if c.embedTextFn != nil {
+		return c.embedTextFn(ctx, text)
+	}
 	return c.vector, nil
 }
 
@@ -463,7 +723,10 @@ func (c *searchTestImageClient) SubmitImageJob(ctx context.Context, filename, mi
 	return uuid.Nil, ErrImageSearchUnavailable
 }
 
-func (c *searchTestImageClient) GetJob(context.Context, uuid.UUID) (ImageJobStatus, []float64, error) {
+func (c *searchTestImageClient) GetJob(ctx context.Context, jobID uuid.UUID) (ImageJobStatus, []float64, error) {
+	if c.getJobFn != nil {
+		return c.getJobFn(ctx, jobID)
+	}
 	if c.status != "" {
 		return c.status, c.vector, nil
 	}

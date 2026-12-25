@@ -14,18 +14,20 @@ import (
 type ImageEmbeddingJobRepository interface {
 	// CreateImageEmbeddingJob 画像埋め込みジョブを作成します
 	//
-	// jobがnil、またはJobIDがuuid.Nilの場合、ErrNilIDを返します。
+	// jobがnil、またはJobID/MessageID/FileIDのいずれかがuuid.Nilの場合、ErrNilIDを返します。
 	// DBによるエラーを返すことがあります。
 	CreateImageEmbeddingJob(ctx context.Context, job *model.ImageEmbeddingJob) error
 
 	// GetImageEmbeddingJob 指定した画像埋め込みジョブを取得します
 	//
+	// jobIDにuuid.Nilを指定した場合、ErrNilIDを返します。
 	// 存在しなかった場合、ErrNotFoundを返します。
 	// DBによるエラーを返すことがあります。
 	GetImageEmbeddingJob(ctx context.Context, jobID uuid.UUID) (*model.ImageEmbeddingJob, error)
 
 	// UpdateImageEmbeddingJobStatus 指定した画像埋め込みジョブの状態を更新します
 	//
+	// 既に終了状態(completed/failed)のジョブは上書きしません。
 	// jobIDにuuid.Nilを指定した場合、ErrNilIDを返します。
 	// 存在しなかった場合、ErrNotFoundを返します。
 	// DBによるエラーを返すことがあります。
@@ -42,15 +44,10 @@ type ImageEmbeddingJobRepository interface {
 	// DBによるエラーを返すことがあります。
 	CountUnfinishedImageEmbeddingJobs(ctx context.Context) (int64, error)
 
-	// GetImageEmbeddingJobsByMessageIDs 指定したメッセージの画像埋め込みジョブを取得します
+	// GetImageEmbeddingJobsByMessageIDs 指定したメッセージの画像埋め込みジョブを作成日時の昇順で取得します
 	//
 	// DBによるエラーを返すことがあります。
 	GetImageEmbeddingJobsByMessageIDs(ctx context.Context, messageIDs []uuid.UUID) ([]*model.ImageEmbeddingJob, error)
-
-	// FailStaleImageEmbeddingJobs 指定した時刻より前に作成され、終了していないジョブを失敗にします
-	//
-	// DBによるエラーを返すことがあります。
-	FailStaleImageEmbeddingJobs(ctx context.Context, before time.Time) error
 
 	// DeleteFinishedImageEmbeddingJobsBefore 指定した時刻より前に更新され、終了したジョブを削除します
 	//

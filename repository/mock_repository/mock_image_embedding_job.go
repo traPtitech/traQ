@@ -94,20 +94,6 @@ func (mr *MockImageEmbeddingJobRepositoryMockRecorder) DeleteFinishedImageEmbedd
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteFinishedImageEmbeddingJobsBefore", reflect.TypeOf((*MockImageEmbeddingJobRepository)(nil).DeleteFinishedImageEmbeddingJobsBefore), ctx, before)
 }
 
-// FailStaleImageEmbeddingJobs mocks base method.
-func (m *MockImageEmbeddingJobRepository) FailStaleImageEmbeddingJobs(ctx context.Context, before time.Time) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "FailStaleImageEmbeddingJobs", ctx, before)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// FailStaleImageEmbeddingJobs indicates an expected call of FailStaleImageEmbeddingJobs.
-func (mr *MockImageEmbeddingJobRepositoryMockRecorder) FailStaleImageEmbeddingJobs(ctx, before interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FailStaleImageEmbeddingJobs", reflect.TypeOf((*MockImageEmbeddingJobRepository)(nil).FailStaleImageEmbeddingJobs), ctx, before)
-}
-
 // GetImageEmbeddingJob mocks base method.
 func (m *MockImageEmbeddingJobRepository) GetImageEmbeddingJob(ctx context.Context, jobID uuid.UUID) (*model.ImageEmbeddingJob, error) {
 	m.ctrl.T.Helper()

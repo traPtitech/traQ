@@ -12,7 +12,7 @@ import (
 
 // CreateImageEmbeddingJob implements ImageEmbeddingJobRepository interface.
 func (repo *Repository) CreateImageEmbeddingJob(ctx context.Context, job *model.ImageEmbeddingJob) error {
-	if job == nil || job.JobID == uuid.Nil {
+	if job == nil || job.JobID == uuid.Nil || job.MessageID == uuid.Nil || job.FileID == uuid.Nil {
 		return repository.ErrNilID
 	}
 	return repo.db.WithContext(ctx).Create(job).Error
@@ -35,14 +35,26 @@ func (repo *Repository) UpdateImageEmbeddingJobStatus(ctx context.Context, jobID
 	if jobID == uuid.Nil {
 		return repository.ErrNilID
 	}
-	result := repo.db.WithContext(ctx).
+	db := repo.db.WithContext(ctx)
+	result := db.
 		Model(&model.ImageEmbeddingJob{}).
 		Where("job_id = ?", jobID).
+		Where("status NOT IN ?", []model.ImageEmbeddingJobStatus{
+			model.ImageEmbeddingJobCompleted,
+			model.ImageEmbeddingJobFailed,
+		}).
 		Update("status", status)
 	if result.Error != nil {
 		return result.Error
 	}
-	if result.RowsAffected == 0 {
+	if result.RowsAffected > 0 {
+		return nil
+	}
+	var count int64
+	if err := db.Model(&model.ImageEmbeddingJob{}).Where("job_id = ?", jobID).Count(&count).Error; err != nil {
+		return err
+	}
+	if count == 0 {
 		return repository.ErrNotFound
 	}
 	return nil
@@ -88,24 +100,12 @@ func (repo *Repository) GetImageEmbeddingJobsByMessageIDs(ctx context.Context, m
 	}
 	if err := repo.db.WithContext(ctx).
 		Where("message_id IN ?", messageIDs).
+		Order("created_at ASC").
 		Find(&jobs).
 		Error; err != nil {
 		return nil, err
 	}
 	return jobs, nil
-}
-
-// FailStaleImageEmbeddingJobs implements ImageEmbeddingJobRepository interface.
-func (repo *Repository) FailStaleImageEmbeddingJobs(ctx context.Context, before time.Time) error {
-	return repo.db.WithContext(ctx).
-		Model(&model.ImageEmbeddingJob{}).
-		Where("status IN ?", []model.ImageEmbeddingJobStatus{
-			model.ImageEmbeddingJobPending,
-			model.ImageEmbeddingJobProcessing,
-		}).
-		Where("created_at < ?", before).
-		Update("status", model.ImageEmbeddingJobFailed).
-		Error
 }
 
 // DeleteFinishedImageEmbeddingJobsBefore implements ImageEmbeddingJobRepository interface.

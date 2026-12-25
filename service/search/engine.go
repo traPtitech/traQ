@@ -11,7 +11,6 @@ import (
 	vd "github.com/go-ozzo/ozzo-validation/v4"
 	"github.com/gofrs/uuid"
 
-	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/service/message"
 	"github.com/traPtitech/traQ/utils/optional"
 )
@@ -22,18 +21,6 @@ var ErrServiceUnavailable = errors.New("search service is unavailable")
 // ErrImageSearchUnavailable エラー 画像検索サービスが利用できません
 var ErrImageSearchUnavailable = errors.New("image search service is unavailable")
 
-// ProcessImagesOptions バッチ画像処理の流量制御オプション
-type ProcessImagesOptions struct {
-	// MaxPending 未完了ジョブ(pending/processing)数の上限。0以下は無制限
-	MaxPending int
-	// Interval 画像ジョブ投入の最小間隔。0以下は待機なし
-	Interval time.Duration
-	// Limit 投入する画像ジョブの最大件数。0以下は無制限
-	Limit int
-	// PendingPollInterval MaxPending超過時の再確認間隔。0以下はデフォルト値を使用
-	PendingPollInterval time.Duration
-}
-
 // Engine 検索エンジンインターフェイス
 type Engine interface {
 	// Do 与えられたクエリで検索を実行します
@@ -42,12 +29,6 @@ type Engine interface {
 	Available() bool
 	// Close 検索サービスを終了します
 	Close() error
-	// ProcessImagesForMessages バッチ用: 指定メッセージの画像を処理してインデックスを更新します
-	ProcessImagesForMessages(ctx context.Context, messages []*model.Message, opts ProcessImagesOptions) (int, error)
-	// GetUnprocessedImageMessageIDs 画像付きだがインデックス未処理のメッセージIDを取得します
-	GetUnprocessedImageMessageIDs(ctx context.Context, retryFailed bool) ([]uuid.UUID, error)
-	// ClearImageIndex 全メッセージの画像インデックスデータと画像埋め込みジョブをクリアします
-	ClearImageIndex(ctx context.Context) error
 	// HandleImageWebhook embedding-serverからの画像埋め込みジョブ通知を処理します
 	HandleImageWebhook(ctx context.Context, jobID uuid.UUID) error
 }

@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/elastic/go-elasticsearch/v8"
+	"github.com/elastic/go-elasticsearch/v8/esapi"
 	"github.com/gofrs/uuid"
 	"github.com/samber/lo"
 	"go.uber.org/zap"
@@ -25,6 +27,9 @@ const (
 	esIndexPrefix           = "traq_"
 	esMessageIndex          = "message"
 	esDateFormat            = "2006-01-02T15:04:05.000000000Z"
+
+	esKnnTopK          = 1000
+	esKnnNumCandidates = 2000
 )
 
 func getIndexName(index string) string {
@@ -41,22 +46,21 @@ type ESEngineConfig struct {
 	Password string
 	// ImageSearch 画像検索設定
 	ImageSearch ImageSearchConfig
-	// DisableSyncLoop バックグラウンドのsyncLoopを起動しない（CLIバッチ用）
-	DisableSyncLoop bool
 }
 
 // esEngine search.Engine 実装
 type esEngine struct {
-	client           *elasticsearch.Client
-	mm               message.Manager
-	cm               channel.Manager
-	repo             repository.Repository
-	fs               storage.FileStorage
-	imageClient      ImageSearchClient
-	imageConfig      ImageSearchConfig
-	lastImageCleanup time.Time
-	l                *zap.Logger
-	done             chan<- struct{}
+	client      *elasticsearch.Client
+	mm          message.Manager
+	cm          channel.Manager
+	repo        repository.Repository
+	images      *imageJobHandler
+	imageTaskCh chan imageProcessTask
+	l           *zap.Logger
+	ctx         context.Context
+	cancel      context.CancelFunc
+	wg          sync.WaitGroup
+	closeOnce   sync.Once
 }
 
 // esImageVector 画像ごとのEmbeddingベクトル
@@ -88,14 +92,15 @@ type esMessageDoc struct {
 
 // esMessageDocUpdate Update用 Elasticsearchに入るメッセージの部分的な情報
 type esMessageDocUpdate struct {
-	Text           string      `json:"text"`
-	UpdatedAt      time.Time   `json:"updatedAt"`
-	Citation       []uuid.UUID `json:"citation"`
-	HasURL         bool        `json:"hasURL"`
-	HasAttachments bool        `json:"hasAttachments"`
-	HasImage       bool        `json:"hasImage"`
-	HasVideo       bool        `json:"hasVideo"`
-	HasAudio       bool        `json:"hasAudio"`
+	Text           string           `json:"text"`
+	UpdatedAt      time.Time        `json:"updatedAt"`
+	Citation       []uuid.UUID      `json:"citation"`
+	HasURL         bool             `json:"hasURL"`
+	HasAttachments bool             `json:"hasAttachments"`
+	HasImage       bool             `json:"hasImage"`
+	HasVideo       bool             `json:"hasVideo"`
+	HasAudio       bool             `json:"hasAudio"`
+	ImageVectors   *[]esImageVector `json:"imageVector,omitempty"`
 }
 
 type esCreateIndexBody struct {
@@ -106,9 +111,15 @@ type esCreateIndexBody struct {
 type m map[string]any
 
 // imageSearchAvailable 画像検索が利用可能かどうかを返す
-// テストなどでimageClient未設定のまま構築されることがあるためnilチェックする
 func (e *esEngine) imageSearchAvailable() bool {
-	return e.imageClient != nil && e.imageClient.Available()
+	return e.images.available()
+}
+
+func (e *esEngine) baseContext() context.Context {
+	if e.ctx != nil {
+		return e.ctx
+	}
+	return context.Background()
 }
 
 // esMessageMapping Elasticsearchに入るメッセージのマッピングを生成する
@@ -217,9 +228,7 @@ var esSetting = m{
 	},
 }
 
-// NewESEngine Elasticsearch検索エンジンを生成します
-func NewESEngine(mm message.Manager, cm channel.Manager, repo repository.Repository, fs storage.FileStorage, logger *zap.Logger, config ESEngineConfig) (Engine, error) {
-	// esクライアント作成
+func newESClient(config ESEngineConfig, logger *zap.Logger) (*elasticsearch.Client, error) {
 	client, err := elasticsearch.NewClient(elasticsearch.Config{
 		Addresses: []string{config.URL},
 		Username:  config.Username,
@@ -229,23 +238,22 @@ func NewESEngine(mm message.Manager, cm channel.Manager, repo repository.Reposit
 		return nil, fmt.Errorf("failed to init Elasticsearch: %w", err)
 	}
 
-	// esバージョン確認
 	infoRes, err := client.Info()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get Elasticsearch info: %w", err)
 	}
+	defer infoRes.Body.Close()
+
 	if infoRes.IsError() {
 		return nil, fmt.Errorf("failed to get Elasticsearch info: %s", infoRes.String())
 	}
-	defer infoRes.Body.Close()
 
 	var r struct {
 		Version struct {
 			Number string `json:"number"`
 		} `json:"version"`
 	}
-	err = jsonutil.Decode(infoRes.Body, &r)
-	if err != nil {
+	if err := jsonutil.Decode(infoRes.Body, &r); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal Elasticsearch info: %w", err)
 	}
 
@@ -253,25 +261,27 @@ func NewESEngine(mm message.Manager, cm channel.Manager, repo repository.Reposit
 		return nil, fmt.Errorf("failed to init Elasticsearch: unsupported version (%s). expected major version %s", r.Version.Number, esRequiredVersionPrefix)
 	}
 	logger.Info(fmt.Sprintf("Using elasticsearch version %s", r.Version.Number))
+	return client, nil
+}
 
-	// index確認
+func ensureMessageIndex(client *elasticsearch.Client, logger *zap.Logger) error {
 	existsRes, err := client.Indices.Exists([]string{getIndexName(esMessageIndex)})
 	if err != nil {
-		return nil, fmt.Errorf("failed to check index exists: %w", err)
-	}
-	if existsRes.IsError() && existsRes.StatusCode != http.StatusNotFound {
-		return nil, fmt.Errorf("failed to check index exists: %s", existsRes.String())
+		return fmt.Errorf("failed to check index exists: %w", err)
 	}
 	defer existsRes.Body.Close()
 
-	// indexが存在しなかったら作成
+	if existsRes.IsError() && existsRes.StatusCode != http.StatusNotFound {
+		return fmt.Errorf("failed to check index exists: %s", existsRes.String())
+	}
+
 	if existsRes.StatusCode == http.StatusNotFound {
 		reqBody, err := jsonutil.Marshal(esCreateIndexBody{
 			Mappings: esMessageMapping(),
 			Settings: esSetting,
 		})
 		if err != nil {
-			return nil, fmt.Errorf("failed to init Elasticsearch: %w", err)
+			return fmt.Errorf("failed to init Elasticsearch: %w", err)
 		}
 
 		createIndexRes, err := client.Indices.Create(
@@ -279,49 +289,86 @@ func NewESEngine(mm message.Manager, cm channel.Manager, repo repository.Reposit
 			client.Indices.Create.WithBody(bytes.NewBuffer(reqBody)),
 			client.Indices.Create.WithContext(context.Background()))
 		if err != nil {
-			return nil, fmt.Errorf("failed to create Elasticsearch index: %w", err)
-		}
-		if createIndexRes.IsError() || createIndexRes.StatusCode != http.StatusOK {
-			return nil, fmt.Errorf("failed to create Elasticsearch index: StatusCode: %v, ResponseBody: %v", createIndexRes.StatusCode, createIndexRes.Body)
+			return fmt.Errorf("failed to create Elasticsearch index: %w", err)
 		}
 		defer createIndexRes.Body.Close()
-	} else {
-		// 既存のindexには画像検索用のマッピングが無い可能性があるため追加する
-		reqBody, err := jsonutil.Marshal(m{"properties": m{"imageVector": esImageVectorMapping()}})
-		if err != nil {
-			return nil, fmt.Errorf("failed to init Elasticsearch: %w", err)
-		}
 
-		putMappingRes, err := client.Indices.PutMapping(
-			[]string{getIndexName(esMessageIndex)},
-			bytes.NewReader(reqBody),
-			client.Indices.PutMapping.WithContext(context.Background()))
-		if err != nil {
-			return nil, fmt.Errorf("failed to update Elasticsearch index mapping: %w", err)
+		if createIndexRes.IsError() || createIndexRes.StatusCode != http.StatusOK {
+			return fmt.Errorf("failed to create Elasticsearch index: StatusCode: %v, ResponseBody: %s", createIndexRes.StatusCode, readESErrorBody(createIndexRes.Body))
 		}
-		if putMappingRes.IsError() {
-			logger.Warn("failed to update Elasticsearch index mapping", zap.String("response", putMappingRes.String()))
-		}
-		putMappingRes.Body.Close()
+		return nil
 	}
 
-	imageClient := NewImageSearchClient(config.ImageSearch, logger)
+	// 既存のindexには画像検索用のマッピングが無い可能性があるため追加する
+	reqBody, err := jsonutil.Marshal(m{"properties": m{"imageVector": esImageVectorMapping()}})
+	if err != nil {
+		return fmt.Errorf("failed to init Elasticsearch: %w", err)
+	}
+
+	putMappingRes, err := client.Indices.PutMapping(
+		[]string{getIndexName(esMessageIndex)},
+		bytes.NewReader(reqBody),
+		client.Indices.PutMapping.WithContext(context.Background()))
+	if err != nil {
+		return fmt.Errorf("failed to update Elasticsearch index mapping: %w", err)
+	}
+	defer putMappingRes.Body.Close()
+
+	if putMappingRes.IsError() {
+		logger.Warn("failed to update Elasticsearch index mapping", zap.String("response", putMappingRes.String()))
+	}
+	return nil
+}
+
+// NewESEngine Elasticsearch検索エンジンを生成します
+func NewESEngine(mm message.Manager, cm channel.Manager, repo repository.Repository, fs storage.FileStorage, logger *zap.Logger, config ESEngineConfig) (Engine, error) {
+	client, err := newESClient(config, logger)
+	if err != nil {
+		return nil, err
+	}
+	if err := ensureMessageIndex(client, logger); err != nil {
+		return nil, err
+	}
+
+	searchLogger := logger.Named("search")
+	imageClient := NewImageSearchClient(config.ImageSearch)
+	ctx, cancel := context.WithCancel(context.Background())
 
 	engine := &esEngine{
-		client:      client,
-		mm:          mm,
-		cm:          cm,
-		repo:        repo,
-		fs:          fs,
-		imageClient: imageClient,
-		imageConfig: config.ImageSearch,
-		l:           logger.Named("search"),
+		client: client,
+		mm:     mm,
+		cm:     cm,
+		repo:   repo,
+		images: &imageJobHandler{
+			client:      client,
+			repo:        repo,
+			fs:          fs,
+			imageClient: imageClient,
+			imageConfig: config.ImageSearch,
+			l:           searchLogger,
+		},
+		l:      searchLogger,
+		ctx:    ctx,
+		cancel: cancel,
 	}
 
-	if !config.DisableSyncLoop {
-		done := make(chan struct{})
-		engine.done = done
-		go engine.syncLoop(done)
+	engine.wg.Add(1)
+	go func() {
+		defer engine.wg.Done()
+		engine.syncLoop(ctx)
+	}()
+
+	if engine.imageSearchAvailable() {
+		engine.imageTaskCh = make(chan imageProcessTask, imageTaskQueueSize)
+		engine.wg.Add(2)
+		go func() {
+			defer engine.wg.Done()
+			engine.images.submitWorker(ctx, engine.imageTaskCh)
+		}()
+		go func() {
+			defer engine.wg.Done()
+			engine.images.reconcileLoop(ctx)
+		}()
 	}
 
 	return engine, nil
@@ -486,9 +533,9 @@ func (e *esEngine) Do(ctx context.Context, q *Query) (Result, error) {
 	// NOTE: 現状`sort.Key`はそのままesのソートキーとして使える前提
 	sort := q.GetSortKey()
 
-	// ベクトル検索が可能かチェックし、ハイブリッド検索を試みる
-	if q.Word.Valid && e.imageSearchAvailable() {
-		queryVector, err := e.imageClient.EmbedText(ctx, q.Word.V)
+	hasImageExcluded := q.HasImage.Valid && !q.HasImage.V
+	if q.Word.Valid && !hasImageExcluded && e.imageSearchAvailable() {
+		queryVector, err := e.images.imageClient.EmbedText(ctx, q.Word.V)
 		if err == nil && queryVector != nil {
 			return e.doHybridSearch(ctx, musts, queryVector, sort, limit, offset)
 		}
@@ -516,31 +563,19 @@ func (e *esEngine) doTextSearch(ctx context.Context, musts []searchQuery, sort s
 	if err != nil {
 		return nil, err
 	}
-	if sr.IsError() {
-		return nil, fmt.Errorf("failed to get search result")
-	}
 	defer sr.Body.Close()
 
-	var res esSearchResponse
-	err = jsonutil.Decode(sr.Body, &res)
-	if err != nil {
-		return nil, err
+	if sr.IsError() {
+		return nil, fmt.Errorf("failed to get search result: [%d] %s", sr.StatusCode, readESErrorBody(sr.Body))
 	}
 
-	e.l.Debug("search result", zap.Reflect("hits", res.Hits))
-	return e.parseResultFromResponse(ctx, res)
+	return e.decodeSearchResult(ctx, sr, "search result")
 }
 
-// doHybridSearch テキスト検索とknn検索をスコア加算で統合するハイブリッド検索を実行する
+// doHybridSearch テキスト検索とknn検索を和集合（OR）で統合し、指定されたソートキー順で返す
 func (e *esEngine) doHybridSearch(ctx context.Context, musts []searchQuery, queryVector []float64, sort string, limit, offset int) (Result, error) {
-	// queryとknnの結果はORで統合され、両方にマッチした場合はスコアが加算される
-	// ページング時は from+size 分の結果が必要になる
-	windowSize := limit + offset
-	if windowSize < 1 || windowSize > 10000 {
-		return e.doTextSearch(ctx, musts, sort, limit, offset)
-	}
-
-	// テキスト検索クエリ
+	// queryとknnはORで統合され、指定されたタイムスタンプ順（createdAt/updatedAt）でソートされる。
+	// 固定のkを使うことで、ページングを跨いでも結果集合とtotalHitsが一貫するようにする。
 	textQuery := newSearchBody(musts)
 
 	// knnにもテキスト検索以外のフィルタを適用する（公開範囲外のメッセージを除外するため）
@@ -552,25 +587,14 @@ func (e *esEngine) doHybridSearch(ctx context.Context, musts []searchQuery, quer
 		filters = append(filters, q)
 	}
 
-	// knnクエリ（nested field用）
-	numCandidates := windowSize * 2
-	if numCandidates < 100 {
-		numCandidates = 100
-	}
-	if numCandidates > 10000 {
-		numCandidates = 10000
-	}
 	knnQuery := m{
 		"field":          "imageVector.vector",
 		"query_vector":   queryVector,
-		"k":              windowSize,
-		"num_candidates": numCandidates,
+		"k":              esKnnTopK,
+		"num_candidates": esKnnNumCandidates,
 	}
-	if e.imageConfig.KnnBoost > 0 {
-		knnQuery["boost"] = e.imageConfig.KnnBoost
-	}
-	if e.imageConfig.KnnSimilarity > 0 {
-		knnQuery["similarity"] = e.imageConfig.KnnSimilarity
+	if e.images.imageConfig.KnnSimilarity > 0 {
+		knnQuery["similarity"] = e.images.imageConfig.KnnSimilarity
 	}
 	if len(filters) > 0 {
 		knnQuery["filter"] = searchQuery{"bool": boolQuery{Must: filters}}
@@ -601,19 +625,25 @@ func (e *esEngine) doHybridSearch(ctx context.Context, musts []searchQuery, quer
 		return e.doTextSearch(ctx, musts, sort, limit, offset)
 	}
 	if sr.IsError() {
-		e.l.Warn("hybrid search returned error, falling back to text search")
+		errBody := readESErrorBody(sr.Body)
 		sr.Body.Close()
+		e.l.Warn("hybrid search returned error, falling back to text search",
+			zap.Int("statusCode", sr.StatusCode),
+			zap.String("body", errBody))
 		return e.doTextSearch(ctx, musts, sort, limit, offset)
 	}
 	defer sr.Body.Close()
 
+	return e.decodeSearchResult(ctx, sr, "hybrid search result")
+}
+
+func (e *esEngine) decodeSearchResult(ctx context.Context, sr *esapi.Response, logLabel string) (Result, error) {
 	var res esSearchResponse
-	err = jsonutil.Decode(sr.Body, &res)
-	if err != nil {
+	if err := jsonutil.Decode(sr.Body, &res); err != nil {
 		return nil, err
 	}
 
-	e.l.Debug("hybrid search result", zap.Reflect("hits", res.Hits))
+	e.l.Debug(logLabel, zap.Reflect("hits", res.Hits))
 	return e.parseResultFromResponse(ctx, res)
 }
 
@@ -623,8 +653,19 @@ func (e *esEngine) Available() bool {
 }
 
 func (e *esEngine) Close() error {
-	if e.done != nil {
-		e.done <- struct{}{}
-	}
+	e.closeOnce.Do(func() {
+		if e.cancel != nil {
+			e.cancel()
+		}
+		e.wg.Wait()
+	})
 	return nil
+}
+
+// HandleImageWebhook embedding-serverからの完了通知を処理する
+func (e *esEngine) HandleImageWebhook(ctx context.Context, jobID uuid.UUID) error {
+	if e.images == nil {
+		return ErrImageSearchUnavailable
+	}
+	return e.images.handleImageWebhook(ctx, jobID)
 }

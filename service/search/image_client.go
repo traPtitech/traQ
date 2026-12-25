@@ -17,7 +17,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/gofrs/uuid"
-	"go.uber.org/zap"
 
 	"github.com/traPtitech/traQ/utils/jsonutil"
 )
@@ -30,22 +29,21 @@ const (
 	maxEmbeddingImageSize  = 20 << 20
 )
 
+// errImageJobNotFound embedding-server上にジョブが存在しない(404)ことを表す
+var errImageJobNotFound = errors.New("image embedding job not found")
+
 // ImageSearchConfig 画像検索用外部サーバー設定
 type ImageSearchConfig struct {
 	// URL 外部サーバーのURL (空の場合は画像検索無効)
 	URL string
-	// APIKey 公開APIキー
+	// APIKey 外部サーバーのAPIキー
 	APIKey string
 	// WebhookURL ジョブ完了通知を受け取るURL (空の場合は通知を要求しない)
 	WebhookURL string
 	// TextTimeout テキスト埋め込みのタイムアウト
 	TextTimeout time.Duration
-	// JobPollInterval 画像ジョブのポーリング間隔
-	JobPollInterval time.Duration
 	// JobTimeout 画像ジョブの完了待ち上限
 	JobTimeout time.Duration
-	// KnnBoost ハイブリッド検索でknnスコアに掛ける重み
-	KnnBoost float64
 	// KnnSimilarity knn検索で要求する最小類似度 (0以下で無効)
 	KnnSimilarity float64
 }
@@ -77,30 +75,33 @@ type ImageSearchClient interface {
 }
 
 type httpImageSearchClient struct {
-	config ImageSearchConfig
-	client *http.Client
-	l      *zap.Logger
+	baseURL     string
+	apiKey      string
+	textTimeout time.Duration
+	client      *http.Client
 }
 
 // NewImageSearchClient 画像検索クライアントを生成する
-func NewImageSearchClient(config ImageSearchConfig, logger *zap.Logger) ImageSearchClient {
-	if config.URL == "" {
+func NewImageSearchClient(config ImageSearchConfig) ImageSearchClient {
+	baseURL := strings.TrimRight(strings.TrimSpace(config.URL), "/")
+	if baseURL == "" {
 		return &nullImageSearchClient{}
 	}
 	return &httpImageSearchClient{
-		config: config,
+		baseURL:     baseURL,
+		apiKey:      config.APIKey,
+		textTimeout: config.TextTimeout,
 		client: &http.Client{
 			Timeout: 60 * time.Second,
 			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 				return http.ErrUseLastResponse
 			},
 		},
-		l: logger.Named("image-search-client"),
 	}
 }
 
 func (c *httpImageSearchClient) endpoint(path string) string {
-	return strings.TrimRight(c.config.URL, "/") + path
+	return c.baseURL + path
 }
 
 func (c *httpImageSearchClient) newRequest(ctx context.Context, method, path string, body io.Reader) (*http.Request, error) {
@@ -108,8 +109,8 @@ func (c *httpImageSearchClient) newRequest(ctx context.Context, method, path str
 	if err != nil {
 		return nil, err
 	}
-	if c.config.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+c.config.APIKey)
+	if c.apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+c.apiKey)
 	}
 	return req, nil
 }
@@ -131,7 +132,7 @@ func (c *httpImageSearchClient) EmbedText(ctx context.Context, text string) ([]f
 		return nil, fmt.Errorf("embedding text is too long (max %d characters)", maxEmbeddingTextLength)
 	}
 
-	timeout := c.config.TextTimeout
+	timeout := c.textTimeout
 	if timeout <= 0 {
 		timeout = 5 * time.Second
 	}
@@ -143,7 +144,7 @@ func (c *httpImageSearchClient) EmbedText(ctx context.Context, text string) ([]f
 		return nil, err
 	}
 
-	for attempt := 0; attempt < 2; attempt++ {
+	for attempt := range 2 {
 		vector, retryAfter, err := c.postText(ctx, body)
 		if err != nil {
 			return nil, err
@@ -153,17 +154,17 @@ func (c *httpImageSearchClient) EmbedText(ctx context.Context, text string) ([]f
 		}
 
 		// 503の場合はRetry-Afterに従って1回だけ再試行する
-		if attempt == 0 {
-			if retryAfter > 0 {
-				select {
-				case <-time.After(retryAfter):
-				case <-ctx.Done():
-					return nil, ctx.Err()
-				}
-			}
-			continue
+		if attempt > 0 {
+			break
 		}
-		return nil, errors.New("embedding server is busy")
+		if retryAfter > 0 {
+			if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= retryAfter {
+				return nil, errors.New("embedding server is busy")
+			}
+			if err := waitWithContext(ctx, retryAfter); err != nil {
+				return nil, err
+			}
+		}
 	}
 	return nil, errors.New("embedding server is busy")
 }
@@ -206,11 +207,18 @@ func (c *httpImageSearchClient) SubmitImageJob(ctx context.Context, filename, co
 	if filename == "" {
 		filename = "image"
 	}
-	header := make(textproto.MIMEHeader)
-	header.Set("Content-Disposition", mime.FormatMediaType("form-data", map[string]string{
+	contentDisposition := mime.FormatMediaType("form-data", map[string]string{
 		"name":     "images",
 		"filename": filename,
-	}))
+	})
+	if contentDisposition == "" {
+		contentDisposition = mime.FormatMediaType("form-data", map[string]string{
+			"name":     "images",
+			"filename": "image",
+		})
+	}
+	header := make(textproto.MIMEHeader)
+	header.Set("Content-Disposition", contentDisposition)
 	if contentType != "" {
 		header.Set("Content-Type", contentType)
 	}
@@ -218,8 +226,12 @@ func (c *httpImageSearchClient) SubmitImageJob(ctx context.Context, filename, co
 	if err != nil {
 		return uuid.Nil, err
 	}
-	if _, err := io.Copy(part, r); err != nil {
+	n, err := io.Copy(part, io.LimitReader(r, maxEmbeddingImageSize+1))
+	if err != nil {
 		return uuid.Nil, err
+	}
+	if n > maxEmbeddingImageSize {
+		return uuid.Nil, fmt.Errorf("image size exceeds limit (%d bytes)", maxEmbeddingImageSize)
 	}
 	if webhookURL != "" {
 		if err := writer.WriteField("webhook_url", webhookURL); err != nil {
@@ -271,6 +283,9 @@ func (c *httpImageSearchClient) GetJob(ctx context.Context, jobID uuid.UUID) (Im
 	}
 	defer res.Body.Close()
 
+	if res.StatusCode == http.StatusNotFound {
+		return "", nil, fmt.Errorf("%w: %w", errImageJobNotFound, c.responseError(res))
+	}
 	if res.StatusCode != http.StatusOK {
 		return "", nil, c.responseError(res)
 	}
@@ -298,7 +313,7 @@ func (c *httpImageSearchClient) GetJob(ctx context.Context, jobID uuid.UUID) (Im
 }
 
 func (c *httpImageSearchClient) Available() bool {
-	return c.config.URL != ""
+	return c.baseURL != ""
 }
 
 func (c *httpImageSearchClient) responseError(res *http.Response) error {
@@ -315,11 +330,16 @@ func parseRetryAfter(value string) time.Duration {
 	if value == "" {
 		return 5 * time.Second
 	}
-	seconds, err := strconv.Atoi(value)
-	if err != nil || seconds < 0 {
-		return 5 * time.Second
+	if seconds, err := strconv.Atoi(value); err == nil {
+		if seconds < 0 {
+			return 5 * time.Second
+		}
+		return time.Duration(seconds) * time.Second
 	}
-	return time.Duration(seconds) * time.Second
+	if t, err := http.ParseTime(value); err == nil {
+		return max(time.Until(t), 0)
+	}
+	return 5 * time.Second
 }
 
 // nullImageSearchClient 画像検索無効時のnull実装

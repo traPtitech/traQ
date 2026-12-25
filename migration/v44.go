@@ -1,22 +1,35 @@
 package migration
 
 import (
-	"github.com/go-gormigrate/gormigrate/v2"
-	"gorm.io/gorm"
+	"time"
 
-	"github.com/traPtitech/traQ/model"
+	"github.com/go-gormigrate/gormigrate/v2"
+	"github.com/gofrs/uuid"
+	"gorm.io/gorm"
 )
 
 // v44 画像埋め込みジョブテーブルを追加
-// 新規テーブルのためAutoMigrateで安全に追加できる
 func v44() *gormigrate.Migration {
 	return &gormigrate.Migration{
 		ID: "44",
 		Migrate: func(db *gorm.DB) error {
-			return db.AutoMigrate(&model.ImageEmbeddingJob{})
+			return db.AutoMigrate(&v44ImageEmbeddingJob{})
 		},
 		Rollback: func(db *gorm.DB) error {
-			return db.Migrator().DropTable(&model.ImageEmbeddingJob{})
+			return db.Migrator().DropTable(&v44ImageEmbeddingJob{})
 		},
 	}
+}
+
+type v44ImageEmbeddingJob struct {
+	JobID     uuid.UUID `gorm:"type:char(36);not null;primaryKey"`
+	MessageID uuid.UUID `gorm:"type:char(36);not null;index"`
+	FileID    uuid.UUID `gorm:"type:char(36);not null;index"`
+	Status    string    `gorm:"type:varchar(20);not null;index:idx_image_embedding_jobs_status_created_at,priority:1;index:idx_image_embedding_jobs_status_updated_at,priority:1"`
+	CreatedAt time.Time `gorm:"precision:6;index:idx_image_embedding_jobs_status_created_at,priority:2"`
+	UpdatedAt time.Time `gorm:"precision:6;index:idx_image_embedding_jobs_status_updated_at,priority:2"`
+}
+
+func (*v44ImageEmbeddingJob) TableName() string {
+	return "image_embedding_jobs"
 }

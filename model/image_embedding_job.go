@@ -30,9 +30,9 @@ type ImageEmbeddingJob struct {
 	JobID     uuid.UUID               `gorm:"type:char(36);not null;primaryKey"`
 	MessageID uuid.UUID               `gorm:"type:char(36);not null;index"`
 	FileID    uuid.UUID               `gorm:"type:char(36);not null;index"`
-	Status    ImageEmbeddingJobStatus `gorm:"type:varchar(20);not null;index"`
-	CreatedAt time.Time               `gorm:"precision:6"`
-	UpdatedAt time.Time               `gorm:"precision:6"`
+	Status    ImageEmbeddingJobStatus `gorm:"type:varchar(20);not null;index:idx_image_embedding_jobs_status_created_at,priority:1;index:idx_image_embedding_jobs_status_updated_at,priority:1"`
+	CreatedAt time.Time               `gorm:"precision:6;index:idx_image_embedding_jobs_status_created_at,priority:2"`
+	UpdatedAt time.Time               `gorm:"precision:6;index:idx_image_embedding_jobs_status_updated_at,priority:2"`
 }
 
 // TableName 画像埋め込みジョブテーブル名を取得します
