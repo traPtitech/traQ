@@ -105,7 +105,7 @@ func TestYouTubeMetadata(t *testing.T) {
 	require.NoError(t, err)
 
 	newParser := func(t *testing.T, body string) *Parser {
-		p := NewParser("test-key", nil)
+		p := NewParser(Config{YouTubeAPIKey: "test-key"}, nil)
 		p.client = &http.Client{
 			Transport: youtubeTransport(func(r *http.Request) (*http.Response, error) {
 				require.Equal(t, http.MethodGet, r.Method)
@@ -354,7 +354,7 @@ func TestYouTubeFallback(t *testing.T) {
 
 			calls := 0
 			core, logs := observer.New(zap.WarnLevel)
-			p := NewParser(key, zap.New(core))
+			p := NewParser(Config{YouTubeAPIKey: key}, zap.New(core))
 			p.client = &http.Client{
 				Transport: youtubeTransport(func(r *http.Request) (*http.Response, error) {
 					calls++

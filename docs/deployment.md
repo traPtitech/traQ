@@ -173,11 +173,14 @@ livekit:
   # LiveKit api secret
   apiSecret: livekitAPISecret
 
-# (optional) YouTube Data API v3 key for link previews (TRAQ_OGP_YOUTUBE_APIKEY).
-# If unset or the API request fails, traQ reads metadata from the HTML page.
+# (optional) OGP link preview settings.
+# - youtube.apiKey (TRAQ_OGP_YOUTUBE_APIKEY): YouTube Data API v3 key. Falls back to HTML when unset or failed.
+# - twitter.fxTwitterBaseUrl (TRAQ_OGP_TWITTER_FXTWITTERBASEURL): FxTwitter-compatible JSON API base URL (e.g. https://api.fxtwitter.com). Status URLs fall back to X oEmbed when unset or failed; profile URLs require FxTwitter.
 ogp:
   youtube:
     apiKey: ""
+  twitter:
+    fxTwitterBaseUrl: ""
 
 # (optional) JWT settings.
 # Used to issue QR codes to authenticate user.

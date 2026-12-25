@@ -41,7 +41,10 @@ type ServiceImpl struct {
 }
 
 func NewServiceImpl(repo repository.Repository, logger *zap.Logger, config Config) (Service, error) {
-	parser := ogpparser.NewParser(config.YouTubeAPIKey, logger)
+	parser := ogpparser.NewParser(ogpparser.Config{
+		YouTubeAPIKey:    config.YouTubeAPIKey,
+		FxTwitterBaseURL: config.FxTwitterBaseURL,
+	}, logger)
 
 	return newServiceImpl(repo, logger, parser)
 }

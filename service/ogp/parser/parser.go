@@ -30,22 +30,30 @@ type DefaultPageMeta struct {
 	Title, Description, URL, Image string
 }
 
-// Parser URLからOGPとページのメタデータを取得する。
-type Parser struct {
-	client        *http.Client
-	youtubeAPIKey string
-	logger        *zap.Logger
+// Config パーサーのドメイン固有設定
+type Config struct {
+	YouTubeAPIKey    string
+	FxTwitterBaseURL string
 }
 
-func NewParser(youtubeAPIKey string, logger *zap.Logger) *Parser {
+// Parser URLからOGPとページのメタデータを取得する。
+type Parser struct {
+	client           *http.Client
+	youtubeAPIKey    string
+	fxTwitterBaseURL string
+	logger           *zap.Logger
+}
+
+func NewParser(config Config, logger *zap.Logger) *Parser {
 	if logger == nil {
 		logger = zap.NewNop()
 	}
 
 	return &Parser{
-		client:        &client,
-		youtubeAPIKey: youtubeAPIKey,
-		logger:        logger,
+		client:           &client,
+		youtubeAPIKey:    config.YouTubeAPIKey,
+		fxTwitterBaseURL: strings.TrimRight(strings.TrimSpace(config.FxTwitterBaseURL), "/"),
+		logger:           logger,
 	}
 }
 
@@ -54,9 +62,9 @@ func (p *Parser) ParseMetaForURL(u *url.URL) (*opengraph.OpenGraph, *DefaultPage
 	_ = requestLimiter.Acquire(context.Background(), 1)
 	defer requestLimiter.Release(1)
 
-	og, meta, isSpecialDomain, err := p.FetchSpecialDomainInfo(u)
-	if isSpecialDomain && err == nil {
-		return og, meta, nil
+	og, meta, handled, err := p.FetchSpecialDomainInfo(u)
+	if handled {
+		return og, meta, err
 	}
 
 	req, err := http.NewRequest("GET", u.String(), nil)

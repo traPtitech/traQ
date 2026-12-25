@@ -110,14 +110,7 @@ func (p *Parser) FetchYouTubeInfo(u *url.URL) (*opengraph.OpenGraph, *DefaultPag
 }
 
 func truncateYouTubeDescription(description string) string {
-	count := 0
-	for i := range description {
-		if count == maxYouTubeDescriptionRunes {
-			return description[:i] + "..."
-		}
-		count++
-	}
-	return description
+	return truncateRunes(description, maxYouTubeDescriptionRunes)
 }
 
 func isYouTubeHost(host string) bool {

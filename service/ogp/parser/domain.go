@@ -7,7 +7,6 @@ import (
 	"github.com/dyatlov/go-opengraph/opengraph"
 )
 
-// X(Twitter)のOGPを取得するのにuserAgentの中にbotという文字列が入っている必要がある
 // Spotifyの新しいOGPを取得するのにuserAgentの中にcurl-botという文字列が入っている必要がある
 const userAgent = "traq-ogp-fetcher-curl-bot; contact: github.com/traPtitech/traQ"
 
@@ -36,7 +35,7 @@ func canonicalHost(u *url.URL) (string, bool) {
 	return host, true
 }
 
-func (p *Parser) FetchSpecialDomainInfo(u *url.URL) (og *opengraph.OpenGraph, meta *DefaultPageMeta, isSpecialDomain bool, err error) {
+func (p *Parser) FetchSpecialDomainInfo(u *url.URL) (og *opengraph.OpenGraph, meta *DefaultPageMeta, handled bool, err error) {
 	host, ok := canonicalHost(u)
 	if !ok {
 		return nil, nil, false, nil
@@ -44,12 +43,35 @@ func (p *Parser) FetchSpecialDomainInfo(u *url.URL) (og *opengraph.OpenGraph, me
 
 	switch {
 	case host == "vrchat.com":
-		og, meta, err = p.FetchVRChatInfo(u)
-		return og, meta, true, err
+		if og, meta, err = p.FetchVRChatInfo(u); err == nil {
+			return og, meta, true, nil
+		}
+
+		return nil, nil, false, nil
 	case isYouTubeHost(host):
-		og, meta, err = p.FetchYouTubeInfo(u)
+		if og, meta, err = p.FetchYouTubeInfo(u); err == nil {
+			return og, meta, true, nil
+		}
+
+		return nil, nil, false, nil
+	case isTwitterHost(host):
+		// X(Twitter)のHTMLはSPAの空シェルを200で返すため、失敗時もHTMLフォールバックさせない
+		og, meta, err = p.FetchTwitterInfo(u)
 		return og, meta, true, err
 	}
 
 	return nil, nil, false, nil
+}
+
+func truncateRunes(s string, maxRunes int) string {
+	count := 0
+	for i := range s {
+		if count == maxRunes {
+			return s[:i] + "..."
+		}
+
+		count++
+	}
+
+	return s
 }

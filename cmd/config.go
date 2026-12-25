@@ -221,6 +221,11 @@ type Config struct {
 			// APIKey YouTube Data APIのAPIキー
 			APIKey string `mapstructure:"apiKey" yaml:"apiKey"`
 		} `mapstructure:"youtube" yaml:"youtube"`
+		// Twitter X(Twitter)設定
+		Twitter struct {
+			// FxTwitterBaseURL FxTwitter互換JSON APIのベースURL
+			FxTwitterBaseURL string `mapstructure:"fxTwitterBaseUrl" yaml:"fxTwitterBaseUrl"`
+		} `mapstructure:"twitter" yaml:"twitter"`
 	} `mapstructure:"ogp" yaml:"ogp"`
 
 	// LiveKit LiveKit設定
@@ -351,6 +356,7 @@ func init() {
 	viper.SetDefault("externalAuth.slack.allowedTeamId", "")
 	viper.SetDefault("skyway.secretKey", "")
 	viper.SetDefault("ogp.youtube.apiKey", "")
+	viper.SetDefault("ogp.twitter.fxTwitterBaseUrl", "")
 	viper.SetDefault("livekit.host", "")
 	viper.SetDefault("livekit.apiKey", "")
 	viper.SetDefault("livekit.apiSecret", "")
@@ -504,7 +510,8 @@ func provideESEngineConfig(c *Config) search.ESEngineConfig {
 
 func provideOGPConfig(c *Config) ogp.Config {
 	return ogp.Config{
-		YouTubeAPIKey: c.OGP.YouTube.APIKey,
+		YouTubeAPIKey:    c.OGP.YouTube.APIKey,
+		FxTwitterBaseURL: c.OGP.Twitter.FxTwitterBaseURL,
 	}
 }
 
