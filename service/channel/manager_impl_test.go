@@ -958,8 +958,8 @@ func TestManagerImpl_CreateThreadChannelArchiveFirst(t *testing.T) {
 		GetChannel(gomock.Any(), cA).
 		DoAndReturn(func(context.Context, uuid.UUID) (*model.Channel, error) {
 			// The parent must be read while archiving is excluded, without a nested Tree lock.
-			if cm.T.TryLock() {
-				cm.T.Unlock()
+			if cm.T.TryRLock() {
+				cm.T.RUnlock()
 				t.Error("parent lookup did not hold the Tree write lock")
 			}
 			close(parentRead)
@@ -1057,8 +1057,8 @@ func TestManagerImpl_CreateThreadChannelCreateFirst(t *testing.T) {
 		GetChannel(gomock.Any(), cA).
 		DoAndReturn(func(context.Context, uuid.UUID) (*model.Channel, error) {
 			// The parent must be read while archiving is excluded, without a nested Tree lock.
-			if cm.T.TryLock() {
-				cm.T.Unlock()
+			if cm.T.TryRLock() {
+				cm.T.RUnlock()
 				t.Error("parent lookup did not hold the Tree write lock")
 			}
 
@@ -1087,8 +1087,8 @@ func TestManagerImpl_CreateThreadChannelCreateFirst(t *testing.T) {
 	channels.EXPECT().
 		CreateThread(gomock.Any(), gomock.Any(), model.Thread{MessageID: mid}).
 		DoAndReturn(func(_ context.Context, ch model.Channel, th model.Thread) (*model.Thread, error) {
-			if cm.T.TryLock() {
-				cm.T.Unlock()
+			if cm.T.TryRLock() {
+				cm.T.RUnlock()
 				t.Error("thread insert did not hold the Tree write lock")
 			}
 			close(inserting)
