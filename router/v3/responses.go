@@ -20,18 +20,31 @@ type Channel struct {
 	Children        []uuid.UUID            `json:"children"`
 	Archived        bool                   `json:"archived"`
 	Force           bool                   `json:"force"`
+	ThreadCount     *int64                 `json:"threadCount,omitempty"`
 }
 
-func formatChannel(channel *model.Channel, childrenID []uuid.UUID) *Channel {
-	return &Channel{
+func formatChannel(channel *model.Channel, includeArchivedThreads bool) *Channel {
+	children := channel.ChildrenID
+	if children == nil {
+		children = []uuid.UUID{}
+	}
+	res := &Channel{
 		ID:       channel.ID,
 		Name:     channel.Name,
 		ParentID: optional.New(channel.ParentID, channel.ParentID != uuid.Nil),
 		Topic:    channel.Topic,
-		Children: childrenID,
+		Children: children,
 		Archived: channel.IsArchived(),
 		Force:    channel.IsForced,
 	}
+	if channel.IsPublic() {
+		if includeArchivedThreads {
+			res.ThreadCount = new(channel.TotalThreadCount)
+		} else {
+			res.ThreadCount = new(channel.VisibleThreadCount)
+		}
+	}
+	return res
 }
 
 type Thread struct {

@@ -31,6 +31,7 @@ func (h *Handlers) GetChannels(c *echo.Context) error {
 	}
 
 	var res map[string]any
+	includeArchivedThreads := isTrue(c.QueryParam("include-archived-threads"))
 
 	if channelPath := c.QueryParam("path"); channelPath != "" {
 		targetChannel, err := h.ChannelManager.GetChannelFromPath(ctx, channelPath)
@@ -40,16 +41,14 @@ func (h *Handlers) GetChannels(c *echo.Context) error {
 			}
 			return herror.InternalServerError(err)
 		}
-		res = map[string]any{
-			"public": []*Channel{
-				formatChannel(targetChannel, h.ChannelManager.PublicChannelTree(ctx).GetChildrenIDs(targetChannel.ID)),
-			},
-		}
+		formatted := formatChannel(targetChannel, includeArchivedThreads)
+		res = map[string]any{"public": []*Channel{formatted}}
 		return extension.ServeJSONWithETag(c, res)
 	}
 
+	tree := h.ChannelManager.PublicChannelTree(ctx)
 	res = map[string]any{
-		"public": h.ChannelManager.PublicChannelTree(ctx),
+		"public": tree.CachedJSON(includeArchivedThreads),
 	}
 	if isTrue(c.QueryParam("include-dm")) {
 		mapping, err := h.ChannelManager.GetDMChannelMapping(ctx, getRequestUserID(c))
@@ -114,7 +113,7 @@ func (h *Handlers) CreateChannels(c *echo.Context) error {
 		}
 	}
 
-	return c.JSON(http.StatusCreated, formatChannel(ch, make([]uuid.UUID, 0)))
+	return c.JSON(http.StatusCreated, formatChannel(ch, false))
 }
 
 // CreateThreads POST /threads
@@ -210,7 +209,7 @@ func (h *Handlers) EditThread(c *echo.Context) error {
 func (h *Handlers) GetChannel(c *echo.Context) error {
 	ctx := c.Request().Context()
 	ch := getParamChannel(c)
-	res := formatChannel(ch, h.ChannelManager.PublicChannelTree(ctx).GetChildrenIDs(ch.ID))
+	res := formatChannel(ch, isTrue(c.QueryParam("include-archived-threads")))
 	if ch.IsThread() {
 		thread, err := h.Repo.GetThread(ctx, ch.ID)
 		if err != nil {

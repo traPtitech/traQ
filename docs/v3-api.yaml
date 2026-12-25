@@ -2294,6 +2294,12 @@ paths:
             type: boolean
             default: false
           in: query
+          name: include-archived-threads
+          description: threadCountにアーカイブ済みのスレッドも含めるかどうか
+        - schema:
+            type: boolean
+            default: false
+          in: query
           name: include-dm
           description: ダイレクトメッセージチャンネルをレスポンスに含めるかどうか
         - schema:
@@ -3806,6 +3812,13 @@ paths:
       - $ref: "#/components/parameters/channelIdInPath"
     get:
       summary: チャンネル情報を取得
+      parameters:
+        - schema:
+            type: boolean
+            default: false
+          in: query
+          name: include-archived-threads
+          description: threadCountにアーカイブ済みのスレッドも含めるかどうか
       tags:
         - channel
       responses:
@@ -5305,6 +5318,11 @@ components:
           items:
             type: string
             format: uuid
+        threadCount:
+          type: integer
+          format: int64
+          minimum: 0
+          description: 直下のスレッド数(パブリックチャンネルの場合のみ)
       required:
         - id
         - parentId

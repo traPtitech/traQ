@@ -419,13 +419,40 @@ func (repo *Repository) GetThreadChannels(ctx context.Context, query repository.
 }
 
 // GetPublicChannels implements ChannelRepository interface.
-func (repo *Repository) GetPublicChannels(ctx context.Context) (channels []*model.Channel, err error) {
-	channels = make([]*model.Channel, 0)
-	return channels, repo.db.
-		WithContext(ctx).
-		Where(&model.Channel{Type: model.ChannelTypePublic}).
-		Find(&channels).
-		Error
+func (repo *Repository) GetPublicChannels(ctx context.Context) ([]*model.Channel, error) {
+	db := repo.db.WithContext(ctx)
+	counts := db.Table("channels AS tc").
+		Select(`tc.parent_id,
+			COUNT(CASE WHEN tc.is_visible = TRUE THEN 1 END) AS visible_count,
+			COUNT(*) AS total_count`).
+		Joins("JOIN threads ON threads.channel_id = tc.id").
+		Where("tc.type = ? AND tc.deleted_at IS NULL", model.ChannelTypeThread).
+		Group("tc.parent_id")
+
+	var rows []struct {
+		Channel      model.Channel `gorm:"embedded"`
+		VisibleCount int64
+		TotalCount   int64
+	}
+	err := db.Model(&model.Channel{}).
+		Select(`channels.*,
+			COALESCE(thread_counts.visible_count, 0) AS visible_count,
+			COALESCE(thread_counts.total_count, 0) AS total_count`).
+		Joins("LEFT JOIN (?) AS thread_counts ON thread_counts.parent_id = channels.id", counts).
+		Where("channels.type = ?", model.ChannelTypePublic).
+		Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+
+	channels := make([]*model.Channel, 0, len(rows))
+	for i := range rows {
+		row := &rows[i]
+		row.Channel.VisibleThreadCount = row.VisibleCount
+		row.Channel.TotalThreadCount = row.TotalCount
+		channels = append(channels, &row.Channel)
+	}
+	return channels, nil
 }
 
 // GetDirectMessageChannel implements ChannelRepository interface.
