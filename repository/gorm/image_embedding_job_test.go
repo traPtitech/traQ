@@ -13,7 +13,7 @@ import (
 
 func TestRepositoryImpl_ImageEmbeddingJob(t *testing.T) {
 	t.Parallel()
-	repo, assert, require := setup(t, common)
+	repo, _, require := setup(t, common)
 	ctx := context.Background()
 
 	jobID := uuid.Must(uuid.NewV4())
@@ -21,28 +21,34 @@ func TestRepositoryImpl_ImageEmbeddingJob(t *testing.T) {
 	fileID := uuid.Must(uuid.NewV4())
 
 	t.Run("create nil job", func(t *testing.T) {
+		assert, _ := assertAndRequire(t)
 		assert.EqualError(repo.CreateImageEmbeddingJob(ctx, nil), repository.ErrNilID.Error())
 	})
 
 	t.Run("create without job id", func(t *testing.T) {
+		assert, _ := assertAndRequire(t)
 		assert.EqualError(repo.CreateImageEmbeddingJob(ctx, &model.ImageEmbeddingJob{MessageID: messageID, FileID: fileID}), repository.ErrNilID.Error())
 	})
 
 	t.Run("get nil id", func(t *testing.T) {
+		assert, _ := assertAndRequire(t)
 		_, err := repo.GetImageEmbeddingJob(ctx, uuid.Nil)
 		assert.EqualError(err, repository.ErrNilID.Error())
 	})
 
 	t.Run("update nil id", func(t *testing.T) {
+		assert, _ := assertAndRequire(t)
 		assert.EqualError(repo.UpdateImageEmbeddingJobStatus(ctx, uuid.Nil, model.ImageEmbeddingJobFailed), repository.ErrNilID.Error())
 	})
 
 	t.Run("get not found", func(t *testing.T) {
+		assert, _ := assertAndRequire(t)
 		_, err := repo.GetImageEmbeddingJob(ctx, uuid.Must(uuid.NewV4()))
 		assert.EqualError(err, repository.ErrNotFound.Error())
 	})
 
 	t.Run("update not found", func(t *testing.T) {
+		assert, _ := assertAndRequire(t)
 		assert.EqualError(repo.UpdateImageEmbeddingJobStatus(ctx, uuid.Must(uuid.NewV4()), model.ImageEmbeddingJobFailed), repository.ErrNotFound.Error())
 	})
 
@@ -57,12 +63,14 @@ func TestRepositoryImpl_ImageEmbeddingJob(t *testing.T) {
 	require.NoError(repo.CreateImageEmbeddingJob(ctx, job))
 
 	t.Run("get created job", func(t *testing.T) {
+		assert, require := assertAndRequire(t)
 		got, err := repo.GetImageEmbeddingJob(ctx, jobID)
 		require.NoError(err)
 		assert.Equal(model.ImageEmbeddingJobPending, got.Status)
 	})
 
 	t.Run("update status", func(t *testing.T) {
+		assert, require := assertAndRequire(t)
 		require.NoError(repo.UpdateImageEmbeddingJobStatus(ctx, jobID, model.ImageEmbeddingJobProcessing))
 		got, err := repo.GetImageEmbeddingJob(ctx, jobID)
 		require.NoError(err)
@@ -70,6 +78,7 @@ func TestRepositoryImpl_ImageEmbeddingJob(t *testing.T) {
 	})
 
 	t.Run("get unfinished ignores non-positive limit", func(t *testing.T) {
+		assert, require := assertAndRequire(t)
 		for _, limit := range []int{1000, 0, -1} {
 			jobs, err := repo.GetUnfinishedImageEmbeddingJobs(ctx, limit)
 			require.NoError(err)
@@ -85,6 +94,7 @@ func TestRepositoryImpl_ImageEmbeddingJob(t *testing.T) {
 	})
 
 	t.Run("get by message ids", func(t *testing.T) {
+		assert, require := assertAndRequire(t)
 		byMessage, err := repo.GetImageEmbeddingJobsByMessageIDs(ctx, []uuid.UUID{messageID})
 		require.NoError(err)
 		require.Len(byMessage, 1)
@@ -92,12 +102,14 @@ func TestRepositoryImpl_ImageEmbeddingJob(t *testing.T) {
 	})
 
 	t.Run("get by empty message ids", func(t *testing.T) {
+		assert, require := assertAndRequire(t)
 		byMessage, err := repo.GetImageEmbeddingJobsByMessageIDs(ctx, nil)
 		require.NoError(err)
 		assert.Empty(byMessage)
 	})
 
 	t.Run("fail stale and delete finished", func(t *testing.T) {
+		assert, require := assertAndRequire(t)
 		require.NoError(repo.FailStaleImageEmbeddingJobs(ctx, time.Now().Add(-time.Hour)))
 		got, err := repo.GetImageEmbeddingJob(ctx, jobID)
 		require.NoError(err)
@@ -109,6 +121,7 @@ func TestRepositoryImpl_ImageEmbeddingJob(t *testing.T) {
 	})
 
 	t.Run("delete all", func(t *testing.T) {
+		assert, require := assertAndRequire(t)
 		job2 := &model.ImageEmbeddingJob{
 			JobID:     uuid.Must(uuid.NewV4()),
 			MessageID: uuid.Must(uuid.NewV4()),
