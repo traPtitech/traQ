@@ -37,6 +37,21 @@ func (m *MockImageEmbeddingJobRepository) EXPECT() *MockImageEmbeddingJobReposit
 	return m.recorder
 }
 
+// CountUnfinishedImageEmbeddingJobs mocks base method.
+func (m *MockImageEmbeddingJobRepository) CountUnfinishedImageEmbeddingJobs(ctx context.Context) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CountUnfinishedImageEmbeddingJobs", ctx)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CountUnfinishedImageEmbeddingJobs indicates an expected call of CountUnfinishedImageEmbeddingJobs.
+func (mr *MockImageEmbeddingJobRepositoryMockRecorder) CountUnfinishedImageEmbeddingJobs(ctx interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CountUnfinishedImageEmbeddingJobs", reflect.TypeOf((*MockImageEmbeddingJobRepository)(nil).CountUnfinishedImageEmbeddingJobs), ctx)
+}
+
 // CreateImageEmbeddingJob mocks base method.
 func (m *MockImageEmbeddingJobRepository) CreateImageEmbeddingJob(ctx context.Context, job *model.ImageEmbeddingJob) error {
 	m.ctrl.T.Helper()

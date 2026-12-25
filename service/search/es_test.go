@@ -7,8 +7,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/elastic/go-elasticsearch/v8"
 	"github.com/gofrs/uuid"
@@ -267,6 +271,42 @@ func TestESEngine_Do_HybridSearch(t *testing.T) {
 	}`, requestBody)
 }
 
+func TestNewESEngine_DisableSyncLoop(t *testing.T) {
+	t.Parallel()
+
+	var searchCalled atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Elastic-Product", "Elasticsearch")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"version":{"number":"8.12.0"}}`))
+		case r.Method == http.MethodHead && r.URL.Path == "/traq_message":
+			w.WriteHeader(http.StatusOK)
+		case r.Method == http.MethodPut && r.URL.Path == "/traq_message/_mapping":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"acknowledged":true}`))
+		case r.URL.Path == "/traq_message/_search":
+			searchCalled.Store(true)
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"hits":{"total":{"value":0},"hits":[]}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	engine, err := NewESEngine(nil, nil, &searchTestRepository{}, nil, zap.NewNop(), ESEngineConfig{
+		URL:             srv.URL,
+		DisableSyncLoop: true,
+	})
+	require.NoError(t, err)
+
+	time.Sleep(50 * time.Millisecond)
+	assert.False(t, searchCalled.Load(), "syncLoop should not run when DisableSyncLoop is true")
+	assert.NoError(t, engine.Close())
+}
+
 type searchTestRepository struct {
 	repository.Repository
 	groups       map[uuid.UUID]*model.UserGroup
@@ -274,7 +314,9 @@ type searchTestRepository struct {
 	requestedIDs []uuid.UUID
 	ctx          context.Context
 	err          error
+	jobsMu       sync.RWMutex
 	jobs         map[uuid.UUID]*model.ImageEmbeddingJob
+	files        map[uuid.UUID]*model.FileMeta
 }
 
 // newSearchTestRepositoryWithJobs 画像埋め込みジョブを持つテスト用リポジトリを生成する
@@ -286,7 +328,26 @@ func newSearchTestRepositoryWithJobs(jobs ...*model.ImageEmbeddingJob) *searchTe
 	return repo
 }
 
+func (r *searchTestRepository) GetFileMeta(_ context.Context, fileID uuid.UUID) (*model.FileMeta, error) {
+	if meta, ok := r.files[fileID]; ok {
+		return meta, nil
+	}
+	return nil, repository.ErrNotFound
+}
+
+func (r *searchTestRepository) CreateImageEmbeddingJob(_ context.Context, job *model.ImageEmbeddingJob) error {
+	r.jobsMu.Lock()
+	defer r.jobsMu.Unlock()
+	if r.jobs == nil {
+		r.jobs = make(map[uuid.UUID]*model.ImageEmbeddingJob)
+	}
+	r.jobs[job.JobID] = job
+	return nil
+}
+
 func (r *searchTestRepository) GetImageEmbeddingJob(_ context.Context, jobID uuid.UUID) (*model.ImageEmbeddingJob, error) {
+	r.jobsMu.RLock()
+	defer r.jobsMu.RUnlock()
 	job, ok := r.jobs[jobID]
 	if !ok {
 		return nil, repository.ErrNotFound
@@ -295,6 +356,8 @@ func (r *searchTestRepository) GetImageEmbeddingJob(_ context.Context, jobID uui
 }
 
 func (r *searchTestRepository) UpdateImageEmbeddingJobStatus(_ context.Context, jobID uuid.UUID, status model.ImageEmbeddingJobStatus) error {
+	r.jobsMu.Lock()
+	defer r.jobsMu.Unlock()
 	job, ok := r.jobs[jobID]
 	if !ok {
 		return repository.ErrNotFound
@@ -304,6 +367,8 @@ func (r *searchTestRepository) UpdateImageEmbeddingJobStatus(_ context.Context, 
 }
 
 func (r *searchTestRepository) GetUnfinishedImageEmbeddingJobs(_ context.Context, limit int) ([]*model.ImageEmbeddingJob, error) {
+	r.jobsMu.RLock()
+	defer r.jobsMu.RUnlock()
 	jobs := make([]*model.ImageEmbeddingJob, 0, len(r.jobs))
 	for _, job := range r.jobs {
 		if !job.Status.IsFinished() {
@@ -314,6 +379,34 @@ func (r *searchTestRepository) GetUnfinishedImageEmbeddingJobs(_ context.Context
 		jobs = jobs[:limit]
 	}
 	return jobs, nil
+}
+
+func (r *searchTestRepository) GetImageEmbeddingJobsByMessageIDs(_ context.Context, messageIDs []uuid.UUID) ([]*model.ImageEmbeddingJob, error) {
+	r.jobsMu.RLock()
+	defer r.jobsMu.RUnlock()
+	idSet := make(map[uuid.UUID]struct{}, len(messageIDs))
+	for _, id := range messageIDs {
+		idSet[id] = struct{}{}
+	}
+	jobs := make([]*model.ImageEmbeddingJob, 0)
+	for _, job := range r.jobs {
+		if _, ok := idSet[job.MessageID]; ok {
+			jobs = append(jobs, job)
+		}
+	}
+	return jobs, nil
+}
+
+func (r *searchTestRepository) CountUnfinishedImageEmbeddingJobs(_ context.Context) (int64, error) {
+	r.jobsMu.RLock()
+	defer r.jobsMu.RUnlock()
+	var count int64
+	for _, job := range r.jobs {
+		if !job.Status.IsFinished() {
+			count++
+		}
+	}
+	return count, nil
 }
 
 func (r *searchTestRepository) GetUserGroupMemberIDs(ctx context.Context, groupIDs []uuid.UUID) (map[uuid.UUID][]uuid.UUID, error) {
@@ -353,16 +446,20 @@ func (m *searchTestMessageManager) GetIn(ctx context.Context, _ []uuid.UUID) ([]
 }
 
 type searchTestImageClient struct {
-	available bool
-	vector    []float64
-	status    ImageJobStatus
+	available     bool
+	vector        []float64
+	status        ImageJobStatus
+	submitImageFn func(ctx context.Context, filename, mimeType string, image io.Reader, webhookURL string) (uuid.UUID, error)
 }
 
 func (c *searchTestImageClient) EmbedText(context.Context, string) ([]float64, error) {
 	return c.vector, nil
 }
 
-func (c *searchTestImageClient) SubmitImageJob(context.Context, string, string, io.Reader, string) (uuid.UUID, error) {
+func (c *searchTestImageClient) SubmitImageJob(ctx context.Context, filename, mimeType string, image io.Reader, webhookURL string) (uuid.UUID, error) {
+	if c.submitImageFn != nil {
+		return c.submitImageFn(ctx, filename, mimeType, image, webhookURL)
+	}
 	return uuid.Nil, ErrImageSearchUnavailable
 }
 

@@ -52,6 +52,9 @@ func TestRepositoryImpl_ImageEmbeddingJob(t *testing.T) {
 		assert.EqualError(repo.UpdateImageEmbeddingJobStatus(ctx, uuid.Must(uuid.NewV4()), model.ImageEmbeddingJobFailed), repository.ErrNotFound.Error())
 	})
 
+	initialCount, err := repo.CountUnfinishedImageEmbeddingJobs(ctx)
+	require.NoError(err)
+
 	job := &model.ImageEmbeddingJob{
 		JobID:     jobID,
 		MessageID: messageID,
@@ -67,6 +70,10 @@ func TestRepositoryImpl_ImageEmbeddingJob(t *testing.T) {
 		got, err := repo.GetImageEmbeddingJob(ctx, jobID)
 		require.NoError(err)
 		assert.Equal(model.ImageEmbeddingJobPending, got.Status)
+
+		count, err := repo.CountUnfinishedImageEmbeddingJobs(ctx)
+		require.NoError(err)
+		assert.Equal(initialCount+1, count)
 	})
 
 	t.Run("update status", func(t *testing.T) {
@@ -75,6 +82,10 @@ func TestRepositoryImpl_ImageEmbeddingJob(t *testing.T) {
 		got, err := repo.GetImageEmbeddingJob(ctx, jobID)
 		require.NoError(err)
 		assert.Equal(model.ImageEmbeddingJobProcessing, got.Status)
+
+		count, err := repo.CountUnfinishedImageEmbeddingJobs(ctx)
+		require.NoError(err)
+		assert.Equal(initialCount+1, count)
 	})
 
 	t.Run("get unfinished ignores non-positive limit", func(t *testing.T) {
@@ -114,6 +125,10 @@ func TestRepositoryImpl_ImageEmbeddingJob(t *testing.T) {
 		got, err := repo.GetImageEmbeddingJob(ctx, jobID)
 		require.NoError(err)
 		assert.Equal(model.ImageEmbeddingJobFailed, got.Status)
+
+		count, err := repo.CountUnfinishedImageEmbeddingJobs(ctx)
+		require.NoError(err)
+		assert.Equal(initialCount, count)
 
 		require.NoError(repo.DeleteFinishedImageEmbeddingJobsBefore(ctx, time.Now().Add(time.Hour)))
 		_, err = repo.GetImageEmbeddingJob(ctx, jobID)

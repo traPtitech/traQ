@@ -25,10 +25,12 @@ const (
 	syncInterval    = 1 * time.Minute
 	syncMessageBulk = 250
 
-	imageJobReconcileLimit  = 500
-	imageJobRetention       = 7 * 24 * time.Hour
-	imageJobCleanupInterval = 24 * time.Hour
-	imageJobSubmitTimeout   = 1 * time.Minute
+	imageJobReconcileLimit      = 500
+	imageJobRetention           = 7 * 24 * time.Hour
+	imageJobCleanupInterval     = 24 * time.Hour
+	imageJobSubmitTimeout       = 1 * time.Minute
+	imageJobPendingPollInterval = 5 * time.Second
+	imageJobWaitLogInterval     = 30 * time.Second
 )
 
 var embeddableImageMIMETypes = map[string]struct{}{
@@ -390,9 +392,9 @@ func (e *esEngine) submitImageTask(ctx context.Context, task imageProcessTask) (
 
 // ProcessImagesForMessages バッチ用: 指定メッセージの画像ジョブを投入する
 // 完了待ちはせず、結果の反映はwebhook/reconcileに任せる
-func (e *esEngine) ProcessImagesForMessages(ctx context.Context, messages []*model.Message) error {
+func (e *esEngine) ProcessImagesForMessages(ctx context.Context, messages []*model.Message, opts ProcessImagesOptions) (int, error) {
 	if len(messages) == 0 {
-		return nil
+		return 0, nil
 	}
 
 	messageIDs := make([]uuid.UUID, 0, len(messages))
@@ -401,23 +403,65 @@ func (e *esEngine) ProcessImagesForMessages(ctx context.Context, messages []*mod
 	}
 	indexed, err := e.getIndexedImageFileIDs(ctx, messageIDs)
 	if err != nil {
-		return err
+		return 0, err
 	}
 
+	existingJobs, err := e.repo.GetImageEmbeddingJobsByMessageIDs(ctx, messageIDs)
+	if err != nil {
+		return 0, err
+	}
+	activeJobByMessage := make(map[uuid.UUID]map[uuid.UUID]bool)
+	for _, job := range existingJobs {
+		if job.Status == model.ImageEmbeddingJobFailed {
+			continue
+		}
+		if activeJobByMessage[job.MessageID] == nil {
+			activeJobByMessage[job.MessageID] = make(map[uuid.UUID]bool)
+		}
+		activeJobByMessage[job.MessageID][job.FileID] = true
+	}
+
+	submitted := 0
+	var lastAttemptAt time.Time
+	var lastWaitLogAt time.Time
+
 	for _, msg := range messages {
+		if opts.Limit > 0 && submitted >= opts.Limit {
+			return submitted, nil
+		}
+
 		parseResult := message.Parse(msg.Text)
 		attr := e.getAttributes(msg, parseResult)
 
 		for _, fileID := range attr.ImageFileIDs {
-			if indexed[msg.ID][fileID] {
+			if opts.Limit > 0 && submitted >= opts.Limit {
+				return submitted, nil
+			}
+			if indexed[msg.ID][fileID] || activeJobByMessage[msg.ID][fileID] {
 				continue
+			}
+
+			if opts.MaxPending > 0 {
+				if err := e.waitForPendingSlot(ctx, opts.MaxPending, opts.PendingPollInterval, &lastWaitLogAt); err != nil {
+					return submitted, err
+				}
+			}
+
+			if opts.Interval > 0 && !lastAttemptAt.IsZero() {
+				if wait := opts.Interval - time.Since(lastAttemptAt); wait > 0 {
+					if err := waitWithContext(ctx, wait); err != nil {
+						return submitted, err
+					}
+				}
 			}
 
 			task := imageProcessTask{
 				MessageID: msg.ID,
 				FileID:    fileID,
 			}
-			if _, err := e.submitImageTask(ctx, task); err != nil {
+			_, err := e.submitImageTask(ctx, task)
+			lastAttemptAt = time.Now()
+			if err != nil {
 				e.l.Warn("batch: failed to submit image task",
 					zap.Stringer("messageID", msg.ID),
 					zap.Stringer("fileID", fileID),
@@ -425,14 +469,58 @@ func (e *esEngine) ProcessImagesForMessages(ctx context.Context, messages []*mod
 				continue
 			}
 
+			submitted++
+			if activeJobByMessage[msg.ID] == nil {
+				activeJobByMessage[msg.ID] = make(map[uuid.UUID]bool)
+			}
+			activeJobByMessage[msg.ID][fileID] = true
+
 			select {
 			case <-ctx.Done():
-				return ctx.Err()
+				return submitted, ctx.Err()
 			default:
 			}
 		}
 	}
-	return nil
+	return submitted, nil
+}
+
+func (e *esEngine) waitForPendingSlot(ctx context.Context, maxPending int, pollInterval time.Duration, lastLogAt *time.Time) error {
+	if pollInterval <= 0 {
+		pollInterval = imageJobPendingPollInterval
+	}
+	for {
+		count, err := e.repo.CountUnfinishedImageEmbeddingJobs(ctx)
+		if err != nil {
+			return fmt.Errorf("failed to count unfinished image embedding jobs: %w", err)
+		}
+		if count < int64(maxPending) {
+			return nil
+		}
+		if lastLogAt.IsZero() || time.Since(*lastLogAt) >= imageJobWaitLogInterval {
+			e.l.Info("waiting for unfinished image embedding jobs to decrease",
+				zap.Int64("unfinished", count),
+				zap.Int("maxPending", maxPending))
+			*lastLogAt = time.Now()
+		}
+		if err := waitWithContext(ctx, pollInterval); err != nil {
+			return err
+		}
+	}
+}
+
+func waitWithContext(ctx context.Context, d time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 // reconcileImageJobs 未完了の画像ジョブを確認し、結果を反映する

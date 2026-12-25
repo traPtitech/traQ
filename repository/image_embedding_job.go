@@ -37,6 +37,11 @@ type ImageEmbeddingJobRepository interface {
 	// DBによるエラーを返すことがあります。
 	GetUnfinishedImageEmbeddingJobs(ctx context.Context, limit int) ([]*model.ImageEmbeddingJob, error)
 
+	// CountUnfinishedImageEmbeddingJobs 終了していない画像埋め込みジョブの件数を取得します
+	//
+	// DBによるエラーを返すことがあります。
+	CountUnfinishedImageEmbeddingJobs(ctx context.Context) (int64, error)
+
 	// GetImageEmbeddingJobsByMessageIDs 指定したメッセージの画像埋め込みジョブを取得します
 	//
 	// DBによるエラーを返すことがあります。

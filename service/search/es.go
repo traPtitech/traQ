@@ -41,6 +41,8 @@ type ESEngineConfig struct {
 	Password string
 	// ImageSearch 画像検索設定
 	ImageSearch ImageSearchConfig
+	// DisableSyncLoop バックグラウンドのsyncLoopを起動しない（CLIバッチ用）
+	DisableSyncLoop bool
 }
 
 // esEngine search.Engine 実装
@@ -305,7 +307,6 @@ func NewESEngine(mm message.Manager, cm channel.Manager, repo repository.Reposit
 
 	imageClient := NewImageSearchClient(config.ImageSearch, logger)
 
-	done := make(chan struct{})
 	engine := &esEngine{
 		client:      client,
 		mm:          mm,
@@ -315,10 +316,13 @@ func NewESEngine(mm message.Manager, cm channel.Manager, repo repository.Reposit
 		imageClient: imageClient,
 		imageConfig: config.ImageSearch,
 		l:           logger.Named("search"),
-		done:        done,
 	}
 
-	go engine.syncLoop(done)
+	if !config.DisableSyncLoop {
+		done := make(chan struct{})
+		engine.done = done
+		go engine.syncLoop(done)
+	}
 
 	return engine, nil
 }
@@ -619,6 +623,8 @@ func (e *esEngine) Available() bool {
 }
 
 func (e *esEngine) Close() error {
-	e.done <- struct{}{}
+	if e.done != nil {
+		e.done <- struct{}{}
+	}
 	return nil
 }

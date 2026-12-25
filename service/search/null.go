@@ -29,8 +29,8 @@ func (n *nullEngine) Close() error {
 	return nil
 }
 
-func (n *nullEngine) ProcessImagesForMessages(context.Context, []*model.Message) error {
-	return ErrServiceUnavailable
+func (n *nullEngine) ProcessImagesForMessages(context.Context, []*model.Message, ProcessImagesOptions) (int, error) {
+	return 0, ErrServiceUnavailable
 }
 
 func (n *nullEngine) GetUnprocessedImageMessageIDs(context.Context, bool) ([]uuid.UUID, error) {

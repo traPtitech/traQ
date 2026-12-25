@@ -66,6 +66,20 @@ func (repo *Repository) GetUnfinishedImageEmbeddingJobs(ctx context.Context, lim
 	return jobs, nil
 }
 
+// CountUnfinishedImageEmbeddingJobs implements ImageEmbeddingJobRepository interface.
+func (repo *Repository) CountUnfinishedImageEmbeddingJobs(ctx context.Context) (int64, error) {
+	var count int64
+	err := repo.db.WithContext(ctx).
+		Model(&model.ImageEmbeddingJob{}).
+		Where("status IN ?", []model.ImageEmbeddingJobStatus{
+			model.ImageEmbeddingJobPending,
+			model.ImageEmbeddingJobProcessing,
+		}).
+		Count(&count).
+		Error
+	return count, err
+}
+
 // GetImageEmbeddingJobsByMessageIDs implements ImageEmbeddingJobRepository interface.
 func (repo *Repository) GetImageEmbeddingJobsByMessageIDs(ctx context.Context, messageIDs []uuid.UUID) ([]*model.ImageEmbeddingJob, error) {
 	jobs := make([]*model.ImageEmbeddingJob, 0)
