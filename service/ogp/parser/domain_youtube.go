@@ -131,15 +131,12 @@ func isYouTubeHost(host string) bool {
 
 // extractYouTubeVideoID YouTubeの動画URLから動画IDを抽出する。対象外または不正なURLの場合は空文字列を返す。
 func extractYouTubeVideoID(u *url.URL) string {
-	if u.Scheme != "https" && u.Scheme != "http" {
+	host, ok := canonicalHost(u)
+	if !ok || !isYouTubeHost(host) {
 		return ""
 	}
 
 	path := strings.TrimSuffix(u.Path, "/")
-	host := strings.ToLower(u.Host)
-	if !isYouTubeHost(host) {
-		return ""
-	}
 
 	var id string
 	switch host {

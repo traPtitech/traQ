@@ -53,34 +53,37 @@ func TestExtractYouTubeVideoID(t *testing.T) {
 	}
 
 	for _, s := range []string{
-		"youtu.be/" + id + "/",
-		"youtube.com/shorts/" + id + "/",
-		"youtube.com/watch/?v=" + id,
+		"https://youtu.be/" + id + "/",
+		"https://youtu.be:443/" + id,
+		"http://youtube.com:80/watch?v=" + id,
+		"https://youtube.com/shorts/" + id + "/",
+		"https://youtube.com/watch/?v=" + id,
 	} {
-		u, err := url.Parse("https://" + s)
+		u, err := url.Parse(s)
 		require.NoError(t, err)
 
 		require.Equal(t, id, extractYouTubeVideoID(u), s)
 	}
 
 	for _, s := range []string{
-		"youtube.com:8443/watch?v=" + id,
-		"youtu.be:443/" + id,
-		"youtube-nocookie.com/other/" + id,
-		"youtube.com.evil.org/watch?v=" + id,
-		"youtube.com@evil.org/watch?v=" + id,
-		"youtu.be/" + id + "/x",
-		"youtu.be/abc_DEF-12",
-		"youtu.be/abc_DEF-1234",
-		"youtu.be/abc.DEF-123",
-		"youtube.com/watch",
-		"youtube.com/channel/" + id,
-		"youtube.com/playlist?list=" + id,
-		"youtube.com/results?v=" + id,
-		"youtube-nocookie.com/watch?v=" + id,
-		"music.youtube.com/live/" + id,
+		"https://youtube.com:8443/watch?v=" + id,
+		"https://youtube.com:80/watch?v=" + id,
+		"http://youtu.be:443/" + id,
+		"https://youtube-nocookie.com/other/" + id,
+		"https://youtube.com.evil.org/watch?v=" + id,
+		"https://youtube.com@evil.org/watch?v=" + id,
+		"https://youtu.be/" + id + "/x",
+		"https://youtu.be/abc_DEF-12",
+		"https://youtu.be/abc_DEF-1234",
+		"https://youtu.be/abc.DEF-123",
+		"https://youtube.com/watch",
+		"https://youtube.com/channel/" + id,
+		"https://youtube.com/playlist?list=" + id,
+		"https://youtube.com/results?v=" + id,
+		"https://youtube-nocookie.com/watch?v=" + id,
+		"https://music.youtube.com/live/" + id,
 	} {
-		u, err := url.Parse("https://" + s)
+		u, err := url.Parse(s)
 		require.NoError(t, err)
 
 		require.Empty(t, extractYouTubeVideoID(u), s)

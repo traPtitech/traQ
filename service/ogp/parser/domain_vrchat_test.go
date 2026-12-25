@@ -11,12 +11,23 @@ import (
 )
 
 func TestVRChatExplicitPort(t *testing.T) {
-	u, err := url.Parse("https://vrchat.com:8443/home/world/wrld_test")
-	require.NoError(t, err)
+	t.Run("non-default port is ignored", func(t *testing.T) {
+		u, err := url.Parse("https://vrchat.com:8443/home/world/wrld_test")
+		require.NoError(t, err)
 
-	_, _, isSpecialDomain, err := NewParser("", nil).FetchSpecialDomainInfo(u)
-	require.NoError(t, err)
-	assert.False(t, isSpecialDomain)
+		_, _, isSpecialDomain, err := NewParser("", nil).FetchSpecialDomainInfo(u)
+		require.NoError(t, err)
+		assert.False(t, isSpecialDomain)
+	})
+
+	t.Run("mismatched default port is ignored", func(t *testing.T) {
+		u, err := url.Parse("http://vrchat.com:443/home/world/wrld_test")
+		require.NoError(t, err)
+
+		_, _, isSpecialDomain, err := NewParser("", nil).FetchSpecialDomainInfo(u)
+		require.NoError(t, err)
+		assert.False(t, isSpecialDomain)
+	})
 }
 
 func Test_fetchVRChatWorldInfo(t *testing.T) {
