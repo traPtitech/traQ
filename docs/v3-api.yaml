@@ -103,6 +103,7 @@ paths:
       parameters:
         - schema:
             type: string
+            maxLength: 1000
           in: query
           name: word
           description: |
