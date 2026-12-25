@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/dyatlov/go-opengraph/opengraph"
 	"github.com/lthibault/jitterbug/v2"
 	"github.com/motoki317/sc"
 	"go.uber.org/zap"
@@ -24,8 +25,12 @@ type fetchResult struct {
 	expiresAt time.Time
 }
 
+type metaParser interface {
+	ParseMetaForURL(u *url.URL) (*opengraph.OpenGraph, *ogpparser.DefaultPageMeta, error)
+}
+
 type ServiceImpl struct {
-	parser *ogpparser.Parser
+	parser metaParser
 	repo   repository.Repository
 	logger *zap.Logger
 
@@ -36,8 +41,14 @@ type ServiceImpl struct {
 }
 
 func NewServiceImpl(repo repository.Repository, logger *zap.Logger, config Config) (Service, error) {
+	parser := ogpparser.NewParser(config.YouTubeAPIKey, logger)
+
+	return newServiceImpl(repo, logger, parser)
+}
+
+func newServiceImpl(repo repository.Repository, logger *zap.Logger, parser metaParser) (*ServiceImpl, error) {
 	s := &ServiceImpl{
-		parser: ogpparser.NewParser(config.YouTubeAPIKey, logger),
+		parser: parser,
 		repo:   repo,
 		logger: logger,
 
@@ -127,7 +138,7 @@ func (s *ServiceImpl) getMetaOrCreate(ctx context.Context, urlStr string) (res f
 		switch err {
 		case ogpparser.ErrClient, ogpparser.ErrParse, ogpparser.ErrNetwork, ogpparser.ErrContentTypeNotSupported, ogpparser.ErrNotAllowed:
 			// 4xxエラー、パースエラー、名前解決などのネットワークエラーの場合はネガティブキャッシュを作成
-			cache, createErr := s.repo.CreateOgpCache(ctx, urlStr, nil, DefaultCacheDuration)
+			cache, createErr := s.repo.CreateOgpCache(ctx, urlStr, nil, DefaultNegativeCacheDuration)
 			if createErr != nil {
 				return fetchResult{}, createErr
 			}

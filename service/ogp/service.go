@@ -8,7 +8,10 @@ import (
 	"github.com/traPtitech/traQ/model"
 )
 
-const DefaultCacheDuration = time.Hour * 24 * 7
+const (
+	DefaultCacheDuration         = time.Hour * 24 * 7
+	DefaultNegativeCacheDuration = time.Hour * 24
+)
 
 // Service OGPサービス
 type Service interface {
