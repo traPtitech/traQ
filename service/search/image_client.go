@@ -3,7 +3,6 @@ package search
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -19,6 +18,8 @@ import (
 
 	"github.com/gofrs/uuid"
 	"go.uber.org/zap"
+
+	"github.com/traPtitech/traQ/utils/jsonutil"
 )
 
 // EmbeddingDimension embedding-serverが返すベクトルの次元数
@@ -137,7 +138,7 @@ func (c *httpImageSearchClient) EmbedText(ctx context.Context, text string) ([]f
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	body, err := json.Marshal(map[string]string{"text": text})
+	body, err := jsonutil.Marshal(map[string]string{"text": text})
 	if err != nil {
 		return nil, err
 	}
@@ -189,7 +190,7 @@ func (c *httpImageSearchClient) postText(ctx context.Context, body []byte) (vect
 	}
 
 	var result embeddingResult
-	if err := json.NewDecoder(res.Body).Decode(&result); err != nil {
+	if err := jsonutil.Decode(res.Body, &result); err != nil {
 		return nil, 0, fmt.Errorf("failed to decode embedding response: %w", err)
 	}
 	if len(result.Vector) != EmbeddingDimension {
@@ -248,7 +249,7 @@ func (c *httpImageSearchClient) SubmitImageJob(ctx context.Context, filename, co
 	var result struct {
 		ID string `json:"id"`
 	}
-	if err := json.NewDecoder(res.Body).Decode(&result); err != nil {
+	if err := jsonutil.Decode(res.Body, &result); err != nil {
 		return uuid.Nil, fmt.Errorf("failed to decode embedding job response: %w", err)
 	}
 	jobID, err := uuid.FromString(result.ID)
@@ -279,7 +280,7 @@ func (c *httpImageSearchClient) GetJob(ctx context.Context, jobID uuid.UUID) (Im
 		Status ImageJobStatus   `json:"status"`
 		Result *embeddingResult `json:"result"`
 	}
-	if err := json.NewDecoder(res.Body).Decode(&result); err != nil {
+	if err := jsonutil.Decode(res.Body, &result); err != nil {
 		return "", nil, fmt.Errorf("failed to decode embedding job status: %w", err)
 	}
 
@@ -303,7 +304,7 @@ func (c *httpImageSearchClient) Available() bool {
 func (c *httpImageSearchClient) responseError(res *http.Response) error {
 	body, _ := io.ReadAll(io.LimitReader(res.Body, 4096))
 	var e embeddingErrorResponse
-	if json.Unmarshal(body, &e) == nil && e.Message != "" {
+	if jsonutil.Unmarshal(body, &e) == nil && e.Message != "" {
 		return fmt.Errorf("embedding server returned %d: %s", res.StatusCode, e.Message)
 	}
 	return fmt.Errorf("embedding server returned %d: %s", res.StatusCode, strings.TrimSpace(string(body)))

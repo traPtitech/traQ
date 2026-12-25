@@ -62,8 +62,6 @@ func TestIsEmbeddableImage(t *testing.T) {
 	}
 }
 
-
-
 func TestESEngine_CompleteImageJob_DocumentMissing(t *testing.T) {
 	t.Parallel()
 
@@ -163,5 +161,3 @@ func TestESEngine_ReconcileImageJobs_FailsAfterTimeout(t *testing.T) {
 		})
 	}
 }
-
-

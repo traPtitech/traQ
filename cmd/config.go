@@ -25,6 +25,7 @@ import (
 	"github.com/traPtitech/traQ/service/fcm"
 	"github.com/traPtitech/traQ/service/imaging"
 	"github.com/traPtitech/traQ/service/message"
+	"github.com/traPtitech/traQ/service/ogp"
 	"github.com/traPtitech/traQ/service/oidc"
 	"github.com/traPtitech/traQ/service/qall"
 	"github.com/traPtitech/traQ/service/rbac"
@@ -233,6 +234,15 @@ type Config struct {
 		SecretKey string `mapstructure:"secretKey" yaml:"secretKey"`
 	} `mapstructure:"skyway" yaml:"skyway"`
 
+	// OGP OGP設定
+	OGP struct {
+		// YouTube YouTube設定
+		YouTube struct {
+			// APIKey YouTube Data APIのAPIキー
+			APIKey string `mapstructure:"apiKey" yaml:"apiKey"`
+		} `mapstructure:"youtube" yaml:"youtube"`
+	} `mapstructure:"ogp" yaml:"ogp"`
+
 	// LiveKit LiveKit設定
 	LiveKit struct {
 		// Host ホスト名
@@ -368,6 +378,7 @@ func init() {
 	viper.SetDefault("externalAuth.slack.allowSignUp", false)
 	viper.SetDefault("externalAuth.slack.allowedTeamId", "")
 	viper.SetDefault("skyway.secretKey", "")
+	viper.SetDefault("ogp.youtube.apiKey", "")
 	viper.SetDefault("livekit.host", "")
 	viper.SetDefault("livekit.apiKey", "")
 	viper.SetDefault("livekit.apiSecret", "")
@@ -526,6 +537,12 @@ func provideESEngineConfig(c *Config) search.ESEngineConfig {
 			KnnBoost:        c.ImageSearch.KnnBoost,
 			KnnSimilarity:   c.ImageSearch.KnnSimilarity,
 		},
+	}
+}
+
+func provideOGPConfig(c *Config) ogp.Config {
+	return ogp.Config{
+		YouTubeAPIKey: c.OGP.YouTube.APIKey,
 	}
 }
 

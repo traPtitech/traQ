@@ -8,8 +8,6 @@ import (
 	"strings"
 	"time"
 
-	json "github.com/json-iterator/go"
-
 	"github.com/elastic/go-elasticsearch/v8"
 	"github.com/gofrs/uuid"
 	"github.com/samber/lo"
@@ -18,6 +16,7 @@ import (
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/service/channel"
 	"github.com/traPtitech/traQ/service/message"
+	"github.com/traPtitech/traQ/utils/jsonutil"
 	"github.com/traPtitech/traQ/utils/storage"
 )
 
@@ -243,7 +242,7 @@ func NewESEngine(mm message.Manager, cm channel.Manager, repo repository.Reposit
 			Number string `json:"number"`
 		} `json:"version"`
 	}
-	err = json.NewDecoder(infoRes.Body).Decode(&r)
+	err = jsonutil.Decode(infoRes.Body, &r)
 	if err != nil {
 		return nil, fmt.Errorf("failed to unmarshal Elasticsearch info: %w", err)
 	}
@@ -265,7 +264,7 @@ func NewESEngine(mm message.Manager, cm channel.Manager, repo repository.Reposit
 
 	// indexが存在しなかったら作成
 	if existsRes.StatusCode == http.StatusNotFound {
-		reqBody, err := json.Marshal(esCreateIndexBody{
+		reqBody, err := jsonutil.Marshal(esCreateIndexBody{
 			Mappings: esMessageMapping(),
 			Settings: esSetting,
 		})
@@ -286,7 +285,7 @@ func NewESEngine(mm message.Manager, cm channel.Manager, repo repository.Reposit
 		defer createIndexRes.Body.Close()
 	} else {
 		// 既存のindexには画像検索用のマッピングが無い可能性があるため追加する
-		reqBody, err := json.Marshal(m{"properties": m{"imageVector": esImageVectorMapping()}})
+		reqBody, err := jsonutil.Marshal(m{"properties": m{"imageVector": esImageVectorMapping()}})
 		if err != nil {
 			return nil, fmt.Errorf("failed to init Elasticsearch: %w", err)
 		}
@@ -497,7 +496,7 @@ func (e *esEngine) Do(ctx context.Context, q *Query) (Result, error) {
 
 // doTextSearch 通常のテキスト検索を実行する
 func (e *esEngine) doTextSearch(ctx context.Context, musts []searchQuery, sort string, limit, offset int) (Result, error) {
-	b, err := json.Marshal(newSearchBody(musts))
+	b, err := jsonutil.Marshal(newSearchBody(musts))
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal search query: %w", err)
 	}
@@ -519,7 +518,7 @@ func (e *esEngine) doTextSearch(ctx context.Context, musts []searchQuery, sort s
 	defer sr.Body.Close()
 
 	var res esSearchResponse
-	err = json.NewDecoder(sr.Body).Decode(&res)
+	err = jsonutil.Decode(sr.Body, &res)
 	if err != nil {
 		return nil, err
 	}
@@ -582,7 +581,7 @@ func (e *esEngine) doHybridSearch(ctx context.Context, musts []searchQuery, quer
 		"_source": esSearchSourceExcludes,
 	}
 
-	b, err := json.Marshal(hybridBody)
+	b, err := jsonutil.Marshal(hybridBody)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal hybrid search query: %w", err)
 	}
@@ -605,7 +604,7 @@ func (e *esEngine) doHybridSearch(ctx context.Context, musts []searchQuery, quer
 	defer sr.Body.Close()
 
 	var res esSearchResponse
-	err = json.NewDecoder(sr.Body).Decode(&res)
+	err = jsonutil.Decode(sr.Body, &res)
 	if err != nil {
 		return nil, err
 	}

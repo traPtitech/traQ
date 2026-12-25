@@ -12,11 +12,11 @@ import (
 
 	"github.com/elastic/go-elasticsearch/v8/esutil"
 	"github.com/gofrs/uuid"
-	json "github.com/json-iterator/go"
 	"go.uber.org/zap"
 
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
+	"github.com/traPtitech/traQ/utils/jsonutil"
 	"github.com/traPtitech/traQ/utils/message"
 	"github.com/traPtitech/traQ/utils/optional"
 )
@@ -305,7 +305,7 @@ func syncNewMessages(e *esEngine, messages []*model.Message, lastInsert time.Tim
 				})
 			}
 
-			data, err := json.Marshal(*doc)
+			data, err := jsonutil.Marshal(*doc)
 			if err != nil {
 				return err
 			}
@@ -321,7 +321,7 @@ func syncNewMessages(e *esEngine, messages []*model.Message, lastInsert time.Tim
 		} else {
 			doc := e.convertMessageUpdated(v, message.Parse(v.Text))
 
-			data, err := json.Marshal(map[string]any{"doc": *doc})
+			data, err := jsonutil.Marshal(map[string]any{"doc": *doc})
 			if err != nil {
 				return err
 			}
@@ -580,7 +580,7 @@ if (!found) {
 		},
 	}
 
-	data, err := json.Marshal(body)
+	data, err := jsonutil.Marshal(body)
 	if err != nil {
 		return fmt.Errorf("failed to marshal image update: %w", err)
 	}
@@ -618,7 +618,7 @@ func isESDocumentMissingError(body []byte) bool {
 			Type string `json:"type"`
 		} `json:"error"`
 	}
-	return json.Unmarshal(body, &res) == nil && res.Error.Type == "document_missing_exception"
+	return jsonutil.Unmarshal(body, &res) == nil && res.Error.Type == "document_missing_exception"
 }
 
 // getIndexedImageFileIDs ESに登録済みの画像ファイルIDをメッセージごとに取得する
@@ -638,7 +638,7 @@ func (e *esEngine) getIndexedImageFileIDs(ctx context.Context, messageIDs []uuid
 		"_source": []string{"imageVector"},
 		"size":    len(ids),
 	}
-	b, err := json.Marshal(body)
+	b, err := jsonutil.Marshal(body)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal query: %w", err)
 	}
@@ -657,7 +657,7 @@ func (e *esEngine) getIndexedImageFileIDs(ctx context.Context, messageIDs []uuid
 	}
 
 	var res esSearchResponse
-	if err := json.NewDecoder(sr.Body).Decode(&res); err != nil {
+	if err := jsonutil.Decode(sr.Body, &res); err != nil {
 		return nil, fmt.Errorf("failed to decode search response: %w", err)
 	}
 
@@ -697,7 +697,7 @@ func (e *esEngine) getImageMessageHits(ctx context.Context) ([]esSearchHit, erro
 			body["search_after"] = searchAfter
 		}
 
-		b, err := json.Marshal(body)
+		b, err := jsonutil.Marshal(body)
 		if err != nil {
 			return nil, fmt.Errorf("failed to marshal query: %w", err)
 		}
@@ -717,7 +717,7 @@ func (e *esEngine) getImageMessageHits(ctx context.Context) ([]esSearchHit, erro
 		}
 
 		var res esSearchResponse
-		if err := json.NewDecoder(sr.Body).Decode(&res); err != nil {
+		if err := jsonutil.Decode(sr.Body, &res); err != nil {
 			sr.Body.Close()
 			return nil, fmt.Errorf("failed to decode search response: %w", err)
 		}
@@ -849,7 +849,7 @@ func (e *esEngine) ClearImageIndex(ctx context.Context) error {
 		},
 	}
 
-	b, err := json.Marshal(body)
+	b, err := jsonutil.Marshal(body)
 	if err != nil {
 		return fmt.Errorf("failed to marshal update_by_query body: %w", err)
 	}
@@ -929,7 +929,7 @@ func (e *esEngine) lastInsertedUpdated() (time.Time, error) {
 	defer sr.Body.Close()
 
 	var res esSearchResponse
-	err = json.NewDecoder(sr.Body).Decode(&res)
+	err = jsonutil.Decode(sr.Body, &res)
 	if err != nil {
 		return time.Time{}, err
 	}
