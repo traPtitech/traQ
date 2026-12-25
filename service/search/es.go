@@ -278,12 +278,15 @@ func newSearchBody(andQueries []searchQuery) searchBody {
 	}
 }
 
+// ~N によるあいまい検索 (FUZZY) と近接検索 (NEAR/SLOP) は無効にする。
+const simpleQueryFlags = "AND|NOT|OR|PREFIX|PHRASE|PRECEDENCE|ESCAPE|WHITESPACE"
+
 type simpleQueryString struct {
 	Query            string   `json:"query"`
 	Fields           []string `json:"fields"`
 	DefaultOperator  string   `json:"default_operator"`
-	QuoteFieldSuffix string   `json:"quote_field_suffix,omitempty"`
-	Flags            string   `json:"flags,omitempty"`
+	QuoteFieldSuffix string   `json:"quote_field_suffix"`
+	Flags            string   `json:"flags"`
 }
 
 type boolQuery struct {
@@ -310,22 +313,14 @@ func (e *esEngine) Do(ctx context.Context, q *Query) (Result, error) {
 	var musts []searchQuery
 
 	if q.Word.Valid {
-		word := q.Word.V
 		body := simpleQueryString{
-			Query:           word,
-			Fields:          []string{"text"},
-			DefaultOperator: "AND",
+			Query:            escapeQuotedParentheses(q.Word.V),
+			Fields:           []string{"text"},
+			DefaultOperator:  "AND",
+			QuoteFieldSuffix: ".literal",
+			Flags:            simpleQueryFlags,
 		}
-		if strings.ContainsRune(word, '"') {
-			body.Query = rewriteLiteralQuoteQuery(word)
-			body.QuoteFieldSuffix = ".literal"
-			body.Flags = simpleQueryFlagsWithoutNear
-		}
-
-		// 空の引用符などを取り除いて検索語がなくなったら、本文の条件を加えない。
-		if body.Query == word || strings.TrimSpace(body.Query) != "" {
-			musts = append(musts, searchQuery{"simple_query_string": body})
-		}
+		musts = append(musts, searchQuery{"simple_query_string": body})
 	}
 
 	switch {
