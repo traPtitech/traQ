@@ -276,7 +276,9 @@ func TestHandlers_GetChannels(t *testing.T) {
 
 		public := obj.Value("public").Array()
 		public.Length().IsEqual(1)
-		channelEquals(t, subchannel, public.Value(0).Object())
+		channel := public.Value(0).Object()
+		channelEquals(t, subchannel, channel)
+		channel.NotContainsKey("parentMessageId").NotContainsKey("creatorId")
 	})
 
 	for _, tt := range []struct {
@@ -507,6 +509,7 @@ func TestHandlers_CreateChannels(t *testing.T) {
 		obj.Value("name").String().IsEqual(cname2)
 		obj.Value("children").Array().Length().IsEqual(0)
 		obj.Value("threadCount").Number().IsEqual(0)
+		obj.NotContainsKey("parentMessageId").NotContainsKey("creatorId")
 
 		ch, err := env.CM.GetChannel(context.TODO(), c1)
 		require.NoError(t, err)
@@ -756,25 +759,44 @@ func TestHandlers_GetChannel(t *testing.T) {
 			Object()
 
 		channelEquals(t, channel, obj)
-		obj.Value("parentMessageId").IsNull()
 		obj.Value("threadCount").Number().IsEqual(0)
+		obj.NotContainsKey("parentMessageId").NotContainsKey("creatorId")
 	})
 
-	t.Run("success (DM)", func(t *testing.T) {
+	t.Run("success (pretty)", func(t *testing.T) {
 		t.Parallel()
-		otherUser := env.CreateUser(t, rand)
-		dm := env.CreateDMChannel(t, user.GetID(), otherUser.GetID())
-
-		e := env.R(t)
-		obj := e.GET(path, dm.ID.String()).
+		obj := env.R(t).GET(path, channel.ID.String()).
 			WithCookie(session.CookieName, commonSession).
-			WithQuery("include-archived-threads", true).
+			WithQuery("pretty", true).
 			Expect().
 			Status(http.StatusOK).
 			JSON().
 			Object()
+		obj.Value("threadCount").Number().IsEqual(0)
+		obj.NotContainsKey("parentMessageId").NotContainsKey("creatorId")
+	})
 
-		obj.NotContainsKey("threadCount")
+	t.Run("success (dm)", func(t *testing.T) {
+		t.Parallel()
+		other := env.CreateUser(t, rand)
+		dm := env.CreateDMChannel(t, user.GetID(), other.GetID())
+
+		for _, tt := range []struct {
+			name                   string
+			includeArchivedThreads bool
+		}{
+			{name: "default"},
+			{name: "include archived threads", includeArchivedThreads: true},
+		} {
+			t.Run(tt.name, func(t *testing.T) {
+				req := env.R(t).GET(path, dm.ID.String()).WithCookie(session.CookieName, commonSession)
+				if tt.includeArchivedThreads {
+					req.WithQuery("include-archived-threads", true)
+				}
+				obj := req.Expect().Status(http.StatusOK).JSON().Object()
+				obj.NotContainsKey("parentMessageId").NotContainsKey("creatorId").NotContainsKey("threadCount")
+			})
+		}
 	})
 
 	t.Run("success (thread counts)", func(t *testing.T) {
@@ -837,7 +859,8 @@ func TestHandlers_GetChannel(t *testing.T) {
 			t.Parallel()
 			parent := env.CreateChannel(t, rand)
 			parentMessage := env.CreateMessage(t, user.GetID(), parent.ID, rand)
-			thread, err := env.CM.CreateThreadChannel(context.TODO(), random.AlphaNumeric(20), parentMessage.GetID(), user.GetID())
+			creator := env.CreateUser(t, rand)
+			thread, err := env.CM.CreateThreadChannel(context.TODO(), random.AlphaNumeric(20), parentMessage.GetID(), creator.GetID())
 			require.NoError(t, err)
 			if tt.deleteParent {
 				env.DeleteMessage(t, parentMessage.GetID())
@@ -862,6 +885,7 @@ func TestHandlers_GetChannel(t *testing.T) {
 
 			channelEquals(t, &threadChannel, obj)
 			obj.Value("parentMessageId").String().IsEqual(parentMessage.GetID().String())
+			obj.Value("creatorId").String().IsEqual(creator.GetID().String())
 			obj.NotContainsKey("threadCount")
 			e.GET(path, thread.ChannelID.String()).
 				Expect().

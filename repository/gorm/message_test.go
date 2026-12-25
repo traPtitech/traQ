@@ -360,7 +360,24 @@ func TestRepositoryImpl_GetUnreadMessagesByUserID(t *testing.T) {
 
 func TestRepositoryImpl_GetUserUnreadChannels(t *testing.T) {
 	t.Parallel()
-	repo, assert, _, user, channel := setupWithUserAndChannel(t, common3, false)
+	repo, _, _, user, channel := setupWithUserAndChannel(t, common3, false)
+
+	subchannel, err := repo.CreateChannel(context.TODO(), model.Channel{
+		Name:      channel.Name + "-child",
+		ParentID:  channel.ID,
+		IsVisible: true,
+	}, nil, model.ChannelTypePublic)
+	require.NoError(t, err)
+	otherUser := mustMakeUser(t, repo, rand, false)
+	dm, err := repo.CreateChannel(context.TODO(), model.Channel{
+		Name:      "dm_" + channel.Name,
+		IsVisible: true,
+	}, set.UUIDSetFromArray([]uuid.UUID{user.GetID(), otherUser.GetID()}), model.ChannelTypeDM)
+	require.NoError(t, err)
+	for _, ch := range []*model.Channel{subchannel, dm} {
+		m := mustMakeMessage(t, repo, otherUser.GetID(), ch.ID)
+		mustMakeMessageUnread(t, repo, user.GetID(), m.ID)
+	}
 
 	messages := make([]*model.Message, 10)
 	for i := range 10 {
@@ -373,23 +390,39 @@ func TestRepositoryImpl_GetUserUnreadChannels(t *testing.T) {
 		t.Parallel()
 
 		unreads, err := repo.GetUserUnreadChannels(context.TODO(), uuid.Nil)
-		assert.NoError(err)
-		assert.Len(unreads, 0)
+		require.NoError(t, err)
+		assert.Empty(t, unreads)
 	})
 
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
 
 		unreads, err := repo.GetUserUnreadChannels(context.TODO(), user.GetID())
-		assert.NoError(err)
-		assert.Len(unreads, 1)
+		require.NoError(t, err)
+		require.Len(t, unreads, 3)
+		byID := make(map[uuid.UUID]*repository.UserUnreadChannel, len(unreads))
+		for _, unread := range unreads {
+			byID[unread.ChannelID] = unread
+		}
 
-		unread := unreads[0]
-		assert.Equal(channel.ID, unread.ChannelID)
-		assert.Equal(10, unread.Count)
-		assert.Equal(true, messages[0].CreatedAt.Equal(unread.Since))
-		assert.Equal(true, messages[9].CreatedAt.Equal(unread.UpdatedAt))
-		assert.Equal(messages[0].ID, unread.OldestMessageID)
+		rootUnread := byID[channel.ID]
+		require.NotNil(t, rootUnread)
+		assert.Equal(t, channel.Name, rootUnread.Name)
+		assert.Equal(t, uuid.Nil, rootUnread.ParentID)
+		assert.Equal(t, 10, rootUnread.Count)
+		assert.True(t, messages[0].CreatedAt.Equal(rootUnread.Since))
+		assert.True(t, messages[9].CreatedAt.Equal(rootUnread.UpdatedAt))
+		assert.Equal(t, messages[0].ID, rootUnread.OldestMessageID)
+
+		subchannelUnread := byID[subchannel.ID]
+		require.NotNil(t, subchannelUnread)
+		assert.Equal(t, subchannel.Name, subchannelUnread.Name)
+		assert.Equal(t, channel.ID, subchannelUnread.ParentID)
+
+		dmUnread := byID[dm.ID]
+		require.NotNil(t, dmUnread)
+		assert.Equal(t, dm.Name, dmUnread.Name)
+		assert.Equal(t, uuid.Must(uuid.FromString(model.DirectMessageChannelRootID)), dmUnread.ParentID)
 	})
 }
 

@@ -5295,7 +5295,10 @@ components:
           type: string
           format: uuid
           description: 親メッセージUUID(スレッドチャンネルの場合)
-          nullable: true
+        creatorId:
+          type: string
+          format: uuid
+          description: 作成者UUID(スレッドチャンネルの場合)
         archived:
           type: boolean
           description: チャンネルがアーカイブされているかどうか
@@ -5323,7 +5326,6 @@ components:
       required:
         - id
         - parentId
-        - parentMessageId
         - archived
         - force
         - topic
@@ -6738,6 +6740,13 @@ components:
           type: string
           description: チャンネルUUID
           format: uuid
+        parentId:
+          type: string
+          description: 親チャンネルUUID
+          format: uuid
+        name:
+          type: string
+          description: チャンネル名
         count:
           type: integer
           description: 未読メッセージ数
@@ -6759,10 +6768,11 @@ components:
           format: uuid
       required:
         - channelId
+        - parentId
+        - name
         - count
         - noticeable
         - since
-        - until
         - updatedAt
         - oldestMessageId
     PostLoginRequest:
