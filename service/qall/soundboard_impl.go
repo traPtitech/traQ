@@ -44,9 +44,8 @@ func (m *soundboardManager) SaveSoundboardItem(ctx context.Context, soundID uuid
 	}
 
 	// ファイルの秒数をチェック
-	if err := checkAudioDuration(b, contentType, 30); err != nil {
-		m.l.Error("failed to check audio duration", zap.Error(err))
-		return err
+	if err := checkAudioDuration(b, contentType, MaxSoundboardDurationSeconds); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidSoundboardAudio, err)
 	}
 
 	// ファイルを保存
@@ -128,7 +127,7 @@ func checkAudioDuration(fileBytes []byte, contentType string, maxSeconds float64
 		}
 		return nil
 
-	case "audio/wav", "audio/x-wav":
+	case "audio/wav", "audio/x-wav", "audio/wave", "audio/vnd.wave":
 		dur, err := getWavDuration(fileBytes)
 		if err != nil {
 			return fmt.Errorf("wav decode error: %w", err)
@@ -160,10 +159,10 @@ func getMp3Duration(data []byte) (float64, error) {
 	if err != nil {
 		return 0, err
 	}
-	// decoder.Length() はサンプル数
+	// decoder.Length() はバイト数。常に 16bit・2ch に展開されるので、1サンプルは4バイト
 	// decoder.SampleRate() はサンプリングレート(例: 44100)
 	sampleRate := float64(decoder.SampleRate())
-	totalSamples := float64(decoder.Length())
+	totalSamples := float64(decoder.Length()) / 4
 	if sampleRate <= 0 {
 		return 0, errors.New("invalid mp3 sample rate")
 	}
@@ -183,7 +182,7 @@ func getWavDuration(data []byte) (float64, error) {
 		return 0, errors.New("invalid wav format or buffer")
 	}
 	sampleRate := float64(buf.Format.SampleRate)
-	sampleCount := float64(len(buf.Data)) // PCMBufferのサンプル数
+	sampleCount := float64(buf.NumFrames()) // buf.Data には全チャンネルのサンプルが並ぶ
 	if sampleRate <= 0 {
 		return 0, errors.New("invalid wav sample rate")
 	}
