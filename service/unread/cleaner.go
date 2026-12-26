@@ -5,20 +5,16 @@ import (
 	"errors"
 	"time"
 
-	"github.com/lthibault/jitterbug/v2"
 	"go.uber.org/zap"
 
 	"github.com/traPtitech/traQ/repository"
 )
 
 const (
-	deleteInitialMinDelay = time.Minute
-	deleteInitialMaxDelay = 5 * time.Minute
-	deleteInterval        = 24 * time.Hour
-	deleteMinInterval     = 23 * time.Hour
-	deleteTimeout         = 10 * time.Minute
-	deleteBatchSize       = 5000
-	deleteBatchPause      = 100 * time.Millisecond
+	deleteInterval   = 24 * time.Hour
+	deleteTimeout    = 10 * time.Minute
+	deleteBatchSize  = 5000
+	deleteBatchPause = 100 * time.Millisecond
 )
 
 // Service 凍結ユーザーの未読を定期的に削除するサービス。
@@ -42,25 +38,7 @@ func NewService(repo repository.Repository, logger *zap.Logger) *Service {
 	go func() {
 		defer close(s.done)
 
-		// 再起動が多くても清掃が先送りされ続けないよう、初回だけ短く待機する。
-		delay := (&jitterbug.Uniform{Min: deleteInitialMinDelay}).Jitter(deleteInitialMaxDelay)
-		timer := time.NewTimer(delay)
-		defer timer.Stop()
-		select {
-		case <-timer.C:
-			if ctx.Err() != nil {
-				return
-			}
-		case <-ctx.Done():
-			return
-		}
-
-		s.deleteOnce(ctx)
-		if ctx.Err() != nil {
-			return
-		}
-
-		ticker := jitterbug.New(deleteInterval, &jitterbug.Uniform{Min: deleteMinInterval})
+		ticker := time.NewTicker(deleteInterval)
 		defer ticker.Stop()
 		s.run(ctx, ticker.C)
 	}()
