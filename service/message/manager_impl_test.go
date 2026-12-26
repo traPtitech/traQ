@@ -247,6 +247,7 @@ func TestManager_GetTimeline(t *testing.T) {
 
 		q2 := repository.FilesQuery{
 			IDIn: optional.From([]uuid.UUID{fid}),
+			Type: model.FileTypeUserFile,
 		}
 
 		repo.MockMessageRepository.EXPECT().GetMessages(gomock.Any(), q1).DoAndReturn(func(_ context.Context, mq repository.MessagesQuery) ([]*model.Message, bool, error) {
@@ -478,6 +479,7 @@ func TestManager_GetTimeline(t *testing.T) {
 
 		q3 := repository.FilesQuery{
 			IDIn: optional.From([]uuid.UUID{fid}),
+			Type: model.FileTypeUserFile,
 		}
 
 		repo.MockMessageRepository.EXPECT().GetMessages(gomock.Any(), q1).DoAndReturn(func(_ context.Context, mq repository.MessagesQuery) ([]*model.Message, bool, error) {
@@ -559,6 +561,7 @@ func TestManager_GetTimeline(t *testing.T) {
 
 		q3 := repository.FilesQuery{
 			IDIn: optional.From([]uuid.UUID{fid}),
+			Type: model.FileTypeUserFile,
 		}
 
 		repo.MockMessageRepository.EXPECT().GetMessages(gomock.Any(), q1).DoAndReturn(func(_ context.Context, mq repository.MessagesQuery) ([]*model.Message, bool, error) {
