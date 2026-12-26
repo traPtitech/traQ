@@ -44,7 +44,7 @@ func (repo *Repository) CreateWebhook(ctx context.Context, name, description str
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// チャンネル検証
 		var ch model.Channel
-		if err := tx.First(&ch, &model.Channel{ID: channelID}).Error; err != nil {
+		if err := forUpdate(tx).First(&ch, &model.Channel{ID: channelID}).Error; err != nil {
 			if err == gorm.ErrRecordNotFound {
 				return repository.ArgError("channelID", "the Channel is not found")
 			}
@@ -87,7 +87,7 @@ func (repo *Repository) UpdateWebhook(ctx context.Context, id uuid.UUID, args re
 		userUpdated bool
 	)
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where(&model.WebhookBot{ID: id}).First(&w).Error; err != nil {
+		if err := forUpdate(tx).Where(&model.WebhookBot{ID: id}).First(&w).Error; err != nil {
 			return convertError(err)
 		}
 
@@ -98,7 +98,7 @@ func (repo *Repository) UpdateWebhook(ctx context.Context, id uuid.UUID, args re
 		if args.ChannelID.Valid {
 			// チャンネル検証
 			var ch model.Channel
-			if err := tx.First(&ch, &model.Channel{ID: args.ChannelID.V}).Error; err != nil {
+			if err := forUpdate(tx).First(&ch, &model.Channel{ID: args.ChannelID.V}).Error; err != nil {
 				if err == gorm.ErrRecordNotFound {
 					return repository.ArgError("args.ChannelID", "the Channel is not found")
 				}
@@ -115,9 +115,9 @@ func (repo *Repository) UpdateWebhook(ctx context.Context, id uuid.UUID, args re
 		}
 		if args.CreatorID.Valid {
 			// 作成者検証
-			user, err := repo.GetUser(ctx, args.CreatorID.V, false)
-			if err != nil {
-				if err == repository.ErrNotFound {
+			var user model.User
+			if err := forUpdate(tx).First(&user, "id = ?", args.CreatorID.V).Error; err != nil {
+				if err == gorm.ErrRecordNotFound {
 					return repository.ArgError("args.CreatorID", "the Creator is not found")
 				}
 				return err
@@ -170,7 +170,7 @@ func (repo *Repository) DeleteWebhook(ctx context.Context, id uuid.UUID) error {
 	}
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var b model.WebhookBot
-		if err := tx.Take(&b, &model.WebhookBot{ID: id}).Error; err != nil {
+		if err := forUpdate(tx).Take(&b, &model.WebhookBot{ID: id}).Error; err != nil {
 			return convertError(err)
 		}
 

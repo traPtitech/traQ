@@ -171,6 +171,7 @@ const (
 	// 	Fields:
 	// 		user_id: uuid.UUID
 	// 		channel_id: uuid.UUID
+	// 		until: optional.Of[ReadBoundary]
 	// 		read_messages_num: int
 	ChannelRead = "channel.read"
 	// ChannelStared チャンネルがスターされた

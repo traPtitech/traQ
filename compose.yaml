@@ -48,13 +48,14 @@ services:
       - backend
 
   mysql:
-    image: mariadb:10.11.19@sha256:e5fe75b2b9de0eb9f6f9a4d9c97272fb3a7480e389ccd487a786bab2a12cc0d7
+    image: mariadb:12.3.4@sha256:b34e1f2b9d369e43e98f3345357ad009bbbe05ccba97c83f1ee616b6f614d021
     restart: always
     environment:
-      MYSQL_ROOT_PASSWORD: password
-      MYSQL_DATABASE: traq
+      MARIADB_ROOT_PASSWORD: password
+      MARIADB_DATABASE: traq
+      MARIADB_AUTO_UPGRADE: "1"
     # conohaのDBのデフォルトCharsetはutf8
-    command: mysqld --character-set-server=utf8mb4 --collation-server=utf8mb4_general_ci
+    command: mariadbd --character-set-server=utf8mb4 --collation-server=utf8mb4_general_ci
     expose:
       - "3306"
     ports:
@@ -62,7 +63,7 @@ services:
     volumes:
       - mysql:/var/lib/mysql
     healthcheck:
-      test: mysql --user=root --password=password --execute "SHOW DATABASES;"
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
       interval: 1s
       timeout: 10s
       retries: 60
@@ -87,7 +88,7 @@ services:
       retries: 60
 
   adminer:
-    image: adminer:6.3.1@sha256:b793494e7f5efd44eafbf1ffde301340182571c37fbbfd91a034f22deaf046d9
+    image: adminer:6.3.2@sha256:9e38317aec122ba839744361d2d05d0ada789a2374973c78692473cb7b3785ae
     restart: always
     environment:
       ADMINER_DEFAULT_SERVER: mysql
@@ -98,14 +99,14 @@ services:
       - "3001:8080"
 
   botdebugger:
-    image: golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280
+    image: golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa
     restart: always
     volumes:
       - ./dev/bin:/app
     command: go run /app/bot_debugger.go -p 80
 
   s3:
-    image: rustfs/rustfs:1.0.6@sha256:ee717072290bec9b11abfc0365f8310b00df1cd9b3639943edae47bdef05044a
+    image: rustfs/rustfs:1.1.0@sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620
     restart: always
     ports:
       - "9000:9000"
@@ -124,7 +125,7 @@ services:
       retries: 60
 
   s3-init:
-    image: rustfs/rc:v0.1.38@sha256:3c080aff53f0d3b06554fd08711d05c80be40bd7e56001874d7df5e18d5ec88a
+    image: rustfs/rc:v0.1.40@sha256:2efea3a709947d58b6d501aa62272dad09970de8225664875e7b3f733d558f43
     depends_on:
       s3:
         condition: service_healthy

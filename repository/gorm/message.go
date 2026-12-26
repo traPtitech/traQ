@@ -2,6 +2,7 @@ package gorm
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/utils/message"
+	"github.com/traPtitech/traQ/utils/optional"
 )
 
 // CreateMessage implements MessageRepository interface.
@@ -76,7 +78,7 @@ func (repo *Repository) UpdateMessage(ctx context.Context, messageID uuid.UUID, 
 		newMes model.Message
 	)
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.First(&oldMes, &model.Message{ID: messageID}).Error; err != nil {
+		if err := forUpdate(tx).First(&oldMes, &model.Message{ID: messageID}).Error; err != nil {
 			return convertError(err)
 		}
 
@@ -120,11 +122,11 @@ func (repo *Repository) DeleteMessage(ctx context.Context, messageID uuid.UUID) 
 		unreads []*model.Unread
 	)
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where(&model.Message{ID: messageID}).First(&m).Error; err != nil {
+		if err := forUpdate(tx).Where(&model.Message{ID: messageID}).First(&m).Error; err != nil {
 			return convertError(err)
 		}
 
-		if err := tx.Find(&unreads, &model.Unread{MessageID: messageID}).Error; err != nil {
+		if err := forUpdate(tx).Find(&unreads, &model.Unread{MessageID: messageID}).Error; err != nil {
 			return err
 		}
 
@@ -141,6 +143,10 @@ func (repo *Repository) DeleteMessage(ctx context.Context, messageID uuid.UUID) 
 			return err
 		}
 
+		// 同じチャンネルでの投稿・削除と競合しないよう、最新メッセージを選び直す前に更新先をロックする。
+		if err := forUpdate(tx).Where("channel_id = ?", m.ChannelID).Find(&model.ChannelLatestMessage{}).Error; err != nil {
+			return err
+		}
 		var mes []model.Message
 		if err := tx.
 			Where(&model.Message{ChannelID: m.ChannelID}).
@@ -149,8 +155,8 @@ func (repo *Repository) DeleteMessage(ctx context.Context, messageID uuid.UUID) 
 			Find(&mes).Error; err != nil {
 			return err
 		}
-		if len(mes) != 1 {
-			return nil
+		if len(mes) == 0 {
+			return tx.Delete(&model.ChannelLatestMessage{ChannelID: m.ChannelID}).Error
 		}
 		return tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&model.ChannelLatestMessage{
 			ChannelID: mes[0].ChannelID,
@@ -300,13 +306,14 @@ func (repo *Repository) SetMessageUnreads(ctx context.Context, userNoticeableMap
 	unreadListToInsert := make([]*model.Unread, 0, len(userNoticeableMap))
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var msg model.Message
-		err := tx.First(&msg, &model.Message{ID: messageID}).Error
+		err := forUpdate(tx).First(&msg, &model.Message{ID: messageID}).Error
 		if err != nil {
 			return err
 		}
 
+		// ReadChannel による削除と競合する既存行をロックし、READ COMMITTED でギャップロックを避ける。
 		var unreadList []model.Unread
-		if err := tx.Where("user_id IN (?) AND message_id = ?", userIDs, messageID).Find(&unreadList).Error; err != nil {
+		if err := forUpdate(tx).Where("user_id IN (?) AND channel_id = ? AND message_id = ?", userIDs, msg.ChannelID, messageID).Find(&unreadList).Error; err != nil {
 			if !errors.Is(err, gorm.ErrRecordNotFound) {
 				return err
 			}
@@ -350,18 +357,18 @@ func (repo *Repository) SetMessageUnreads(ctx context.Context, userNoticeableMap
 		}
 
 		if len(userIDListToBeNoticeable) != 0 {
-			if err := tx.Model(model.Unread{}).Where("user_id IN ?", userIDListToBeNoticeable).Update("noticeable", true).Error; err != nil {
+			if err := tx.Model(model.Unread{}).Where("channel_id = ? AND message_id = ? AND user_id IN ?", msg.ChannelID, messageID, userIDListToBeNoticeable).Update("noticeable", true).Error; err != nil {
 				return err
 			}
 		}
 		if len(userIDListToBeUnnoticeable) != 0 {
-			if err := tx.Model(model.Unread{}).Where("user_id IN ?", userIDListToBeUnnoticeable).Update("noticeable", false).Error; err != nil {
+			if err := tx.Model(model.Unread{}).Where("channel_id = ? AND message_id = ? AND user_id IN ?", msg.ChannelID, messageID, userIDListToBeUnnoticeable).Update("noticeable", false).Error; err != nil {
 				return err
 			}
 		}
 
 		return nil
-	})
+	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return err
 	}
@@ -424,22 +431,47 @@ func (repo *Repository) GetUserUnreadChannels(ctx context.Context, userID uuid.U
 	`, userID).Scan(&res).Error
 }
 
-// DeleteUnreadsByChannelID implements MessageRepository interface.
-func (repo *Repository) DeleteUnreadsByChannelID(ctx context.Context, channelID, userID uuid.UUID) error {
-	if channelID == uuid.Nil || userID == uuid.Nil {
+// ReadChannel implements MessageRepository interface.
+func (repo *Repository) ReadChannel(ctx context.Context, query repository.ReadChannelQuery) error {
+	if query.ChannelID == uuid.Nil || query.UserID == uuid.Nil || (query.Until.Valid && query.Until.V == uuid.Nil) {
 		return repository.ErrNilID
 	}
-	result := repo.db.WithContext(ctx).Where("user_id = ?", userID).Where("channel_id = ?", channelID).Delete(&model.Unread{})
+
+	db := repo.db.WithContext(ctx)
+	unreads := db.Where("user_id = ? AND channel_id = ?", query.UserID, query.ChannelID)
+	var until optional.Of[event.ReadBoundary]
+
+	if query.Until.Valid {
+		var boundary event.ReadBoundary
+		err := db.Unscoped().Model(&model.Message{}).
+			Select("id", "created_at").
+			Where("id = ? AND channel_id = ?", query.Until.V, query.ChannelID).
+			Take(&boundary).Error
+		if err != nil {
+			return convertError(err)
+		}
+
+		until = optional.From(boundary)
+		unreads = unreads.Where(
+			"message_created_at < ? OR (message_created_at = ? AND message_id <= ?)",
+			boundary.CreatedAt, boundary.CreatedAt, boundary.ID,
+		)
+	}
+
+	result := unreads.Delete(&model.Unread{})
 	if result.Error != nil {
 		return result.Error
 	}
+
 	if result.RowsAffected > 0 {
 		event.Publish(repo.hub, event.ChannelReadPayload{
-			ChannelID:       channelID,
-			UserID:          userID,
+			ChannelID:       query.ChannelID,
+			UserID:          query.UserID,
+			Until:           until,
 			ReadMessagesNum: int(result.RowsAffected),
 		})
 	}
+
 	return nil
 }
 
@@ -519,8 +551,7 @@ func (repo *Repository) RemoveStampsFromMessage(ctx context.Context, messageID, 
 	}
 	var stamps []model.MessageStamp
 	err = repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.
-			Clauses(clause.Locking{Strength: "UPDATE"}).
+		if err := forUpdate(tx).
 			Where("message_id = ? AND stamp_id = ? AND user_id IN (?)", messageID, stampID, userIDs).
 			Find(&stamps).
 			Error; err != nil {

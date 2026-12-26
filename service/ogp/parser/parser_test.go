@@ -221,7 +221,7 @@ func TestFetchTwitterOGP(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			u, _ := url.Parse(tt.url)
-			got, _, err := ParseMetaForURL(u)
+			got, _, err := NewParser("", nil).ParseMetaForURL(u)
 			if !tt.wantErr(t, err, fmt.Sprintf("ParseMetaForURL(%v)", tt.url)) {
 				return
 			}

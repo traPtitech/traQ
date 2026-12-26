@@ -1,13 +1,13 @@
 [tools]
-go = "1.27.4"
+go = "1.27.5"
 "go:github.com/google/wire/cmd/wire" = "0.7.0"
 "go:github.com/golang/mock/mockgen" = "1.6.0"
-golangci-lint = "2.15.0"
+golangci-lint = "2.16.0"
 
 [vars]
 test_db_port = "3100"
 # renovate:image-full-digest
-tbls_image = "ghcr.io/k1low/tbls:v1.97.0@sha256:4d602901a7f47821735d4cf75faf528ee300c40a4ed56dcd88c4cabf8403d1c3"
+tbls_image = "ghcr.io/k1low/tbls:v1.98.0@sha256:a0c8b9d6f8a26a6209d41cf87eba4eb298639990ebdd4825d057804e02671bbf"
 # renovate:image-full-digest
 spectral_image = "index.docker.io/stoplight/spectral:6.17.1@sha256:3b05e6cd9d43375c454cc0c022e91b3285851043b05c3e738342ea3f84cde76d"
 
