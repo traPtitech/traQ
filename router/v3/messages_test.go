@@ -2,6 +2,7 @@ package v3
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -10,8 +11,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/router/session"
-	"github.com/traPtitech/traQ/service/message"
 )
 
 func TestHandlers_GetMyUnreadChannels(t *testing.T) {
@@ -22,7 +23,7 @@ func TestHandlers_GetMyUnreadChannels(t *testing.T) {
 	user := env.CreateUser(t, rand)
 	ch := env.CreateChannel(t, rand)
 	m := env.CreateMessage(t, user.GetID(), ch.ID, rand)
-	env.MakeMessageUnread(t, user.GetID(), m.GetID())
+	env.MakeMessageUnread(t, user.GetID(), m.ID)
 	s := env.S(t, user.GetID())
 
 	t.Run("not logged in", func(t *testing.T) {
@@ -51,7 +52,7 @@ func TestHandlers_GetMyUnreadChannels(t *testing.T) {
 		first.Value("noticeable").Boolean().IsFalse()
 		first.Value("since").String().NotEmpty()
 		first.Value("updatedAt").String().NotEmpty()
-		first.Value("oldestMessageId").String().IsEqual(m.GetID().String())
+		first.Value("oldestMessageId").String().IsEqual(m.ID.String())
 	})
 }
 
@@ -93,7 +94,7 @@ func TestHandlers_ReadChannel(t *testing.T) {
 	user := env.CreateUser(t, rand)
 	ch := env.CreateChannel(t, rand)
 	m := env.CreateMessage(t, user.GetID(), ch.ID, rand)
-	env.MakeMessageUnread(t, user.GetID(), m.GetID())
+	env.MakeMessageUnread(t, user.GetID(), m.ID)
 	s := env.S(t, user.GetID())
 
 	t.Run("not logged in", func(t *testing.T) {
@@ -128,9 +129,9 @@ func TestHandlers_ReadChannelUntil(t *testing.T) {
 	first := env.CreateMessage(t, other.GetID(), ch.ID, rand)
 	boundary := env.CreateMessage(t, user.GetID(), ch.ID, rand)
 	last := env.CreateMessage(t, other.GetID(), ch.ID, rand)
-	env.MakeMessageUnread(t, user.GetID(), first.GetID())
-	env.MakeMessageUnread(t, user.GetID(), last.GetID())
-	env.DeleteMessage(t, boundary.GetID())
+	env.MakeMessageUnread(t, user.GetID(), first.ID)
+	env.MakeMessageUnread(t, user.GetID(), last.ID)
+	env.DeleteMessage(t, boundary.ID)
 
 	e := env.R(t)
 	s := env.S(t, user.GetID())
@@ -140,7 +141,7 @@ func TestHandlers_ReadChannelUntil(t *testing.T) {
 	}
 
 	e.DELETE(path, ch.ID).WithCookie(session.CookieName, s).
-		WithQuery("until", first.GetID()).WithQuery("until", last.GetID()).
+		WithQuery("until", first.ID).WithQuery("until", last.ID).
 		Expect().Status(http.StatusBadRequest)
 	e.DELETE(path, ch.ID).WithCookie(session.CookieName, s).
 		WithQuery("until", uuid.Must(uuid.NewV7())).Expect().Status(http.StatusNotFound)
@@ -148,21 +149,21 @@ func TestHandlers_ReadChannelUntil(t *testing.T) {
 	dm := env.CreateDMChannel(t, other.GetID(), env.CreateUser(t, rand).GetID())
 	private := env.CreateMessage(t, other.GetID(), dm.ID, rand)
 	e.DELETE(path, dm.ID).WithCookie(session.CookieName, s).
-		WithQuery("until", private.GetID()).Expect().Status(http.StatusNotFound)
+		WithQuery("until", private.ID).Expect().Status(http.StatusNotFound)
 	e.DELETE(path, ch.ID).WithCookie(session.CookieName, s).
-		WithQuery("until", private.GetID()).Expect().Status(http.StatusNotFound)
+		WithQuery("until", private.ID).Expect().Status(http.StatusNotFound)
 
 	unreads, err := env.Repository.GetUnreadMessagesByUserID(t.Context(), user.GetID())
 	require.NoError(t, err)
 	require.Len(t, unreads, 2)
 
 	e.DELETE(path, ch.ID).WithCookie(session.CookieName, s).
-		WithQuery("until", boundary.GetID()).Expect().Status(http.StatusNoContent)
+		WithQuery("until", boundary.ID).Expect().Status(http.StatusNoContent)
 
 	unreads, err = env.Repository.GetUnreadMessagesByUserID(t.Context(), user.GetID())
 	require.NoError(t, err)
 	require.Len(t, unreads, 1)
-	assert.Equal(t, last.GetID(), unreads[0].ID)
+	assert.Equal(t, last.ID, unreads[0].ID)
 }
 
 func TestHandlers_GetMessage(t *testing.T) {
@@ -182,7 +183,7 @@ func TestHandlers_GetMessage(t *testing.T) {
 	t.Run("not logged in", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
-		e.GET(path, m.GetID()).
+		e.GET(path, m.ID).
 			Expect().
 			Status(http.StatusUnauthorized)
 	})
@@ -190,7 +191,7 @@ func TestHandlers_GetMessage(t *testing.T) {
 	t.Run("not found (dm)", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
-		e.GET(path, dmm.GetID()).
+		e.GET(path, dmm.ID).
 			WithCookie(session.CookieName, s).
 			Expect().
 			Status(http.StatusNotFound)
@@ -208,7 +209,7 @@ func TestHandlers_GetMessage(t *testing.T) {
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
-		obj := e.GET(path, m.GetID()).
+		obj := e.GET(path, m.ID).
 			WithCookie(session.CookieName, s).
 			Expect().
 			Status(http.StatusOK).
@@ -298,7 +299,7 @@ func TestHandlers_EditMessage(t *testing.T) {
 	t.Run("not logged in", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
-		e.PUT(path, m.GetID()).
+		e.PUT(path, m.ID).
 			WithJSON(&PostMessageRequest{Content: "po"}).
 			Expect().
 			Status(http.StatusUnauthorized)
@@ -307,7 +308,7 @@ func TestHandlers_EditMessage(t *testing.T) {
 	t.Run("bad request", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
-		e.PUT(path, m.GetID()).
+		e.PUT(path, m.ID).
 			WithCookie(session.CookieName, s).
 			WithJSON(&PostMessageRequest{Content: ""}).
 			Expect().
@@ -326,7 +327,7 @@ func TestHandlers_EditMessage(t *testing.T) {
 
 	tests := []struct {
 		name   string
-		m      message.Message
+		m      *model.Message
 		expect int
 	}{
 		{
@@ -401,7 +402,7 @@ func TestHandlers_EditMessage(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			e := env.R(t)
-			e.PUT(path, tt.m.GetID()).
+			e.PUT(path, tt.m.ID).
 				WithCookie(session.CookieName, s).
 				WithJSON(&PostMessageRequest{Content: "po", Embed: true}).
 				Expect().
@@ -448,7 +449,7 @@ func TestHandlers_DeleteMessage(t *testing.T) {
 	t.Run("not logged in", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
-		e.DELETE(path, m.GetID()).
+		e.DELETE(path, m.ID).
 			Expect().
 			Status(http.StatusUnauthorized)
 	})
@@ -464,7 +465,7 @@ func TestHandlers_DeleteMessage(t *testing.T) {
 
 	tests := []struct {
 		name   string
-		m      message.Message
+		m      *model.Message
 		expect int
 	}{
 		{
@@ -539,7 +540,7 @@ func TestHandlers_DeleteMessage(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			e := env.R(t)
-			e.DELETE(path, tt.m.GetID()).
+			e.DELETE(path, tt.m.ID).
 				WithCookie(session.CookieName, s).
 				Expect().
 				Status(tt.expect)
@@ -556,14 +557,14 @@ func TestHandlers_GetPin(t *testing.T) {
 	ch := env.CreateChannel(t, rand)
 	m := env.CreateMessage(t, user.GetID(), ch.ID, rand)
 	m2 := env.CreateMessage(t, user.GetID(), ch.ID, rand)
-	_, err := env.MM.Pin(context.TODO(), m.GetID(), user.GetID())
+	_, err := env.MM.Pin(context.TODO(), m.ID, user.GetID())
 	require.NoError(t, err)
 	s := env.S(t, user.GetID())
 
 	t.Run("not logged in", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
-		e.GET(path, m.GetID()).
+		e.GET(path, m.ID).
 			Expect().
 			Status(http.StatusUnauthorized)
 	})
@@ -580,7 +581,7 @@ func TestHandlers_GetPin(t *testing.T) {
 	t.Run("ping not found", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
-		e.GET(path, m2.GetID()).
+		e.GET(path, m2.ID).
 			WithCookie(session.CookieName, s).
 			Expect().
 			Status(http.StatusNotFound)
@@ -589,7 +590,7 @@ func TestHandlers_GetPin(t *testing.T) {
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
-		obj := e.GET(path, m.GetID()).
+		obj := e.GET(path, m.ID).
 			WithCookie(session.CookieName, s).
 			Expect().
 			Status(http.StatusOK).
@@ -613,14 +614,14 @@ func TestHandlers_CreatePin(t *testing.T) {
 	m2 := env.CreateMessage(t, user.GetID(), ch.ID, rand)
 	archivedM := env.CreateMessage(t, user.GetID(), archived.ID, rand)
 	require.NoError(t, env.CM.ArchiveChannel(context.TODO(), archived.ID, user.GetID()))
-	_, err := env.MM.Pin(context.TODO(), m2.GetID(), user.GetID())
+	_, err := env.MM.Pin(context.TODO(), m2.ID, user.GetID())
 	require.NoError(t, err)
 	s := env.S(t, user.GetID())
 
 	t.Run("not logged in", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
-		e.POST(path, m.GetID()).
+		e.POST(path, m.ID).
 			Expect().
 			Status(http.StatusUnauthorized)
 	})
@@ -637,7 +638,7 @@ func TestHandlers_CreatePin(t *testing.T) {
 	t.Run("already pinned", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
-		e.POST(path, m2.GetID()).
+		e.POST(path, m2.ID).
 			WithCookie(session.CookieName, s).
 			Expect().
 			Status(http.StatusBadRequest)
@@ -646,7 +647,7 @@ func TestHandlers_CreatePin(t *testing.T) {
 	t.Run("archived", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
-		e.POST(path, archivedM.GetID()).
+		e.POST(path, archivedM.ID).
 			WithCookie(session.CookieName, s).
 			Expect().
 			Status(http.StatusBadRequest)
@@ -655,7 +656,7 @@ func TestHandlers_CreatePin(t *testing.T) {
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
-		obj := e.POST(path, m.GetID()).
+		obj := e.POST(path, m.ID).
 			WithCookie(session.CookieName, s).
 			Expect().
 			Status(http.StatusCreated).
@@ -677,10 +678,10 @@ func TestHandlers_RemovePin(t *testing.T) {
 	archived := env.CreateChannel(t, rand)
 	m := env.CreateMessage(t, user.GetID(), ch.ID, rand)
 	m2 := env.CreateMessage(t, user.GetID(), ch.ID, rand)
-	_, err := env.MM.Pin(context.TODO(), m.GetID(), user.GetID())
+	_, err := env.MM.Pin(context.TODO(), m.ID, user.GetID())
 	require.NoError(t, err)
 	archivedM := env.CreateMessage(t, user.GetID(), archived.ID, rand)
-	_, err = env.MM.Pin(context.TODO(), archivedM.GetID(), user.GetID())
+	_, err = env.MM.Pin(context.TODO(), archivedM.ID, user.GetID())
 	require.NoError(t, err)
 	require.NoError(t, env.CM.ArchiveChannel(context.TODO(), archived.ID, user.GetID()))
 	s := env.S(t, user.GetID())
@@ -688,7 +689,7 @@ func TestHandlers_RemovePin(t *testing.T) {
 	t.Run("not logged in", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
-		e.DELETE(path, m.GetID()).
+		e.DELETE(path, m.ID).
 			Expect().
 			Status(http.StatusUnauthorized)
 	})
@@ -705,7 +706,7 @@ func TestHandlers_RemovePin(t *testing.T) {
 	t.Run("pin not found", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
-		e.DELETE(path, m2.GetID()).
+		e.DELETE(path, m2.ID).
 			WithCookie(session.CookieName, s).
 			Expect().
 			Status(http.StatusNotFound)
@@ -714,7 +715,7 @@ func TestHandlers_RemovePin(t *testing.T) {
 	t.Run("archived", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
-		e.DELETE(path, archivedM.GetID()).
+		e.DELETE(path, archivedM.ID).
 			WithCookie(session.CookieName, s).
 			Expect().
 			Status(http.StatusBadRequest)
@@ -723,14 +724,14 @@ func TestHandlers_RemovePin(t *testing.T) {
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
-		e.DELETE(path, m.GetID()).
+		e.DELETE(path, m.ID).
 			WithCookie(session.CookieName, s).
 			Expect().
 			Status(http.StatusNoContent)
 
-		m, err := env.MM.Get(context.TODO(), m.GetID())
+		m, err := env.MM.Get(context.TODO(), m.ID)
 		require.NoError(t, err)
-		assert.Nil(t, m.GetPin())
+		assert.Nil(t, m.Pin)
 	})
 }
 
@@ -743,18 +744,18 @@ func TestHandlers_GetMessageStamps(t *testing.T) {
 	ch := env.CreateChannel(t, rand)
 	m := env.CreateMessage(t, user.GetID(), ch.ID, rand)
 	stamp := env.CreateStamp(t, user.GetID(), rand)
-	env.AddStampToMessage(t, m.GetID(), stamp.ID, user.GetID())
+	env.AddStampToMessage(t, m.ID, stamp.ID, user.GetID())
 	s := env.S(t, user.GetID())
 
 	var err error
-	m, err = env.MM.Get(context.TODO(), m.GetID())
+	m, err = env.MM.Get(context.TODO(), m.ID)
 	require.NoError(t, err)
-	require.Len(t, m.GetStamps(), 1)
+	require.Len(t, m.Stamps, 1)
 
 	t.Run("not logged in", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
-		e.GET(path, m.GetID()).
+		e.GET(path, m.ID).
 			Expect().
 			Status(http.StatusUnauthorized)
 	})
@@ -771,7 +772,7 @@ func TestHandlers_GetMessageStamps(t *testing.T) {
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
-		obj := e.GET(path, m.GetID()).
+		obj := e.GET(path, m.ID).
 			WithCookie(session.CookieName, s).
 			Expect().
 			Status(http.StatusOK).
@@ -781,7 +782,7 @@ func TestHandlers_GetMessageStamps(t *testing.T) {
 		obj.Length().IsEqual(1)
 
 		first := obj.Value(0).Object()
-		messageStampEquals(t, m.GetStamps()[0], first)
+		messageStampEquals(t, m.Stamps[0], first)
 	})
 }
 
@@ -846,7 +847,7 @@ func TestHandlers_AddMessageStamp(t *testing.T) {
 	t.Run("not logged in", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
-		e.POST(path, m.GetID(), stamp.ID).
+		e.POST(path, m.ID, stamp.ID).
 			WithJSON(map[string]interface{}{}).
 			Expect().
 			Status(http.StatusUnauthorized)
@@ -865,7 +866,7 @@ func TestHandlers_AddMessageStamp(t *testing.T) {
 	t.Run("stamp not found", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
-		e.POST(path, m.GetID(), uuid.Must(uuid.NewV4())).
+		e.POST(path, m.ID, uuid.Must(uuid.NewV4())).
 			WithCookie(session.CookieName, s).
 			WithJSON(map[string]interface{}{}).
 			Expect().
@@ -875,7 +876,7 @@ func TestHandlers_AddMessageStamp(t *testing.T) {
 	t.Run("bad request", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
-		e.POST(path, m.GetID(), stamp.ID).
+		e.POST(path, m.ID, stamp.ID).
 			WithCookie(session.CookieName, s).
 			WithJSON(&PostMessageStampRequest{Count: 1000}).
 			Expect().
@@ -885,7 +886,7 @@ func TestHandlers_AddMessageStamp(t *testing.T) {
 	t.Run("archived", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
-		e.POST(path, archivedM.GetID(), stamp.ID).
+		e.POST(path, archivedM.ID, stamp.ID).
 			WithCookie(session.CookieName, s).
 			WithJSON(map[string]interface{}{}).
 			Expect().
@@ -895,20 +896,20 @@ func TestHandlers_AddMessageStamp(t *testing.T) {
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
-		e.POST(path, m.GetID(), stamp.ID).
+		e.POST(path, m.ID, stamp.ID).
 			WithCookie(session.CookieName, s).
 			WithJSON(map[string]interface{}{}).
 			Expect().
 			Status(http.StatusNoContent)
 
-		m, err := env.MM.Get(context.TODO(), m.GetID())
+		m, err := env.MM.Get(context.TODO(), m.ID)
 		require.NoError(t, err)
 
-		if assert.Len(t, m.GetStamps(), 1) {
-			s := m.GetStamps()[0]
+		if assert.Len(t, m.Stamps, 1) {
+			s := m.Stamps[0]
 			assert.EqualValues(t, 1, s.Count)
 			assert.EqualValues(t, stamp.ID, s.StampID)
-			assert.EqualValues(t, m.GetID(), s.MessageID)
+			assert.EqualValues(t, m.ID, s.MessageID)
 			assert.EqualValues(t, user.GetID(), s.UserID)
 		}
 	})
@@ -932,21 +933,21 @@ func TestHandlers_RemoveMessageStamp(t *testing.T) {
 	otherUsersM := env.CreateMessage(t, user.GetID(), ch.ID, rand)
 	archivedM := env.CreateMessage(t, user.GetID(), archived.ID, rand)
 	stamp := env.CreateStamp(t, user.GetID(), rand)
-	env.AddStampToMessage(t, m.GetID(), stamp.ID, user.GetID())
-	env.AddStampToMessage(t, humanExplicitM.GetID(), stamp.ID, user.GetID())
-	env.AddStampToMessage(t, humanExplicitM.GetID(), stamp.ID, user2.GetID())
-	env.AddStampToMessage(t, botM.GetID(), stamp.ID, user.GetID())
-	env.AddStampToMessage(t, botM.GetID(), stamp.ID, user2.GetID())
-	env.AddStampToMessage(t, botM.GetID(), stamp.ID, user3.GetID())
-	env.AddStampToMessage(t, otherUsersM.GetID(), stamp.ID, user2.GetID())
-	env.AddStampToMessage(t, archivedM.GetID(), stamp.ID, user.GetID())
+	env.AddStampToMessage(t, m.ID, stamp.ID, user.GetID())
+	env.AddStampToMessage(t, humanExplicitM.ID, stamp.ID, user.GetID())
+	env.AddStampToMessage(t, humanExplicitM.ID, stamp.ID, user2.GetID())
+	env.AddStampToMessage(t, botM.ID, stamp.ID, user.GetID())
+	env.AddStampToMessage(t, botM.ID, stamp.ID, user2.GetID())
+	env.AddStampToMessage(t, botM.ID, stamp.ID, user3.GetID())
+	env.AddStampToMessage(t, otherUsersM.ID, stamp.ID, user2.GetID())
+	env.AddStampToMessage(t, archivedM.ID, stamp.ID, user.GetID())
 	require.NoError(t, env.CM.ArchiveChannel(context.TODO(), archived.ID, user.GetID()))
 	s := env.S(t, user.GetID())
 	botSession := env.S(t, bot.BotUserID)
 
 	t.Run("not logged in", func(t *testing.T) {
 		e := env.R(t)
-		e.DELETE(path, m.GetID(), stamp.ID).
+		e.DELETE(path, m.ID, stamp.ID).
 			Expect().
 			Status(http.StatusUnauthorized)
 	})
@@ -961,7 +962,7 @@ func TestHandlers_RemoveMessageStamp(t *testing.T) {
 
 	t.Run("stamp not found", func(t *testing.T) {
 		e := env.R(t)
-		e.DELETE(path, m.GetID(), uuid.Must(uuid.NewV4())).
+		e.DELETE(path, m.ID, uuid.Must(uuid.NewV4())).
 			WithCookie(session.CookieName, s).
 			Expect().
 			Status(http.StatusNotFound)
@@ -969,7 +970,7 @@ func TestHandlers_RemoveMessageStamp(t *testing.T) {
 
 	t.Run("archived", func(t *testing.T) {
 		e := env.R(t)
-		e.DELETE(path, archivedM.GetID(), stamp.ID).
+		e.DELETE(path, archivedM.ID, stamp.ID).
 			WithCookie(session.CookieName, s).
 			Expect().
 			Status(http.StatusBadRequest)
@@ -977,15 +978,15 @@ func TestHandlers_RemoveMessageStamp(t *testing.T) {
 
 	t.Run("omitted userIds keeps the existing requester-only behavior", func(t *testing.T) {
 		e := env.R(t)
-		e.DELETE(path, m.GetID(), stamp.ID).
+		e.DELETE(path, m.ID, stamp.ID).
 			WithCookie(session.CookieName, s).
 			Expect().
 			Status(http.StatusNoContent)
 
-		m, err := env.MM.Get(context.TODO(), m.GetID())
+		m, err := env.MM.Get(context.TODO(), m.ID)
 		require.NoError(t, err)
 
-		assert.Len(t, m.GetStamps(), 0)
+		assert.Len(t, m.Stamps, 0)
 	})
 
 	for _, tc := range []struct {
@@ -1006,10 +1007,10 @@ func TestHandlers_RemoveMessageStamp(t *testing.T) {
 			}
 			t.Run("explicit requester ID for "+name, func(t *testing.T) {
 				msg := env.CreateMessage(t, tc.ownerID, ch.ID, rand)
-				env.AddStampToMessage(t, msg.GetID(), stamp.ID, tc.requesterID)
-				env.AddStampToMessage(t, msg.GetID(), stamp.ID, user3.GetID())
+				env.AddStampToMessage(t, msg.ID, stamp.ID, tc.requesterID)
+				env.AddStampToMessage(t, msg.ID, stamp.ID, user3.GetID())
 
-				r := env.R(t).DELETE(path, msg.GetID(), stamp.ID).
+				r := env.R(t).DELETE(path, msg.ID, stamp.ID).
 					WithQuery("userIds", tc.requesterID).
 					WithCookie(session.CookieName, tc.session)
 				if duplicate {
@@ -1017,10 +1018,10 @@ func TestHandlers_RemoveMessageStamp(t *testing.T) {
 				}
 				r.Expect().Status(http.StatusNoContent)
 
-				msg, err := env.MM.Get(context.TODO(), msg.GetID())
+				msg, err := env.MM.Get(context.TODO(), msg.ID)
 				require.NoError(t, err)
-				if assert.Len(t, msg.GetStamps(), 1) {
-					assert.Equal(t, user3.GetID(), msg.GetStamps()[0].UserID)
+				if assert.Len(t, msg.Stamps, 1) {
+					assert.Equal(t, user3.GetID(), msg.Stamps[0].UserID)
 				}
 			})
 		}
@@ -1028,63 +1029,63 @@ func TestHandlers_RemoveMessageStamp(t *testing.T) {
 
 	t.Run("other userIds are forbidden for a human", func(t *testing.T) {
 		e := env.R(t)
-		e.DELETE(path, humanExplicitM.GetID(), stamp.ID).
+		e.DELETE(path, humanExplicitM.ID, stamp.ID).
 			WithQuery("userIds", user2.GetID()).
 			WithCookie(session.CookieName, s).
 			Expect().
 			Status(http.StatusForbidden)
 
-		m, err := env.MM.Get(context.TODO(), humanExplicitM.GetID())
+		m, err := env.MM.Get(context.TODO(), humanExplicitM.ID)
 		require.NoError(t, err)
-		assert.Len(t, m.GetStamps(), 2)
+		assert.Len(t, m.Stamps, 2)
 	})
 
 	t.Run("mixed requester and other userIds are forbidden for a human", func(t *testing.T) {
 		e := env.R(t)
-		e.DELETE(path, humanExplicitM.GetID(), stamp.ID).
+		e.DELETE(path, humanExplicitM.ID, stamp.ID).
 			WithQuery("userIds", user.GetID()).
 			WithQuery("userIds", user2.GetID()).
 			WithCookie(session.CookieName, s).
 			Expect().
 			Status(http.StatusForbidden)
 
-		m, err := env.MM.Get(context.TODO(), humanExplicitM.GetID())
+		m, err := env.MM.Get(context.TODO(), humanExplicitM.ID)
 		require.NoError(t, err)
-		assert.Len(t, m.GetStamps(), 2)
+		assert.Len(t, m.Stamps, 2)
 	})
 
 	t.Run("a bot cannot target users on another user's message", func(t *testing.T) {
 		e := env.R(t)
-		e.DELETE(path, otherUsersM.GetID(), stamp.ID).
+		e.DELETE(path, otherUsersM.ID, stamp.ID).
 			WithQuery("userIds", user2.GetID()).
 			WithCookie(session.CookieName, botSession).
 			Expect().
 			Status(http.StatusForbidden)
 
-		m, err := env.MM.Get(context.TODO(), otherUsersM.GetID())
+		m, err := env.MM.Get(context.TODO(), otherUsersM.ID)
 		require.NoError(t, err)
-		assert.Len(t, m.GetStamps(), 1)
+		assert.Len(t, m.Stamps, 1)
 	})
 
 	t.Run("a bot removes only explicitly targeted users from its own message", func(t *testing.T) {
 		e := env.R(t)
-		e.DELETE(path, botM.GetID(), stamp.ID).
+		e.DELETE(path, botM.ID, stamp.ID).
 			WithQuery("userIds", user.GetID()).
 			WithQuery("userIds", user2.GetID()).
 			WithCookie(session.CookieName, botSession).
 			Expect().
 			Status(http.StatusNoContent)
 
-		m, err := env.MM.Get(context.TODO(), botM.GetID())
+		m, err := env.MM.Get(context.TODO(), botM.ID)
 		require.NoError(t, err)
-		if assert.Len(t, m.GetStamps(), 1) {
-			assert.Equal(t, user3.GetID(), m.GetStamps()[0].UserID)
+		if assert.Len(t, m.Stamps, 1) {
+			assert.Equal(t, user3.GetID(), m.Stamps[0].UserID)
 		}
 	})
 
 	t.Run("invalid userIds is rejected", func(t *testing.T) {
 		e := env.R(t)
-		e.DELETE(path, botM.GetID(), stamp.ID).
+		e.DELETE(path, botM.ID, stamp.ID).
 			WithQuery("userIds", "invalid").
 			WithCookie(session.CookieName, botSession).
 			Expect().
@@ -1093,7 +1094,7 @@ func TestHandlers_RemoveMessageStamp(t *testing.T) {
 
 	t.Run("nil userIds is rejected", func(t *testing.T) {
 		e := env.R(t)
-		e.DELETE(path, botM.GetID(), stamp.ID).
+		e.DELETE(path, botM.ID, stamp.ID).
 			WithQuery("userIds", uuid.Nil).
 			WithCookie(session.CookieName, botSession).
 			Expect().
@@ -1110,14 +1111,14 @@ func TestHandlers_GetMessageClips(t *testing.T) {
 	ch := env.CreateChannel(t, rand)
 	m := env.CreateMessage(t, user.GetID(), ch.ID, rand)
 	cf := env.CreateClipFolder(t, rand, rand, user.GetID())
-	_, err := env.Repository.AddClipFolderMessage(context.TODO(), cf.ID, m.GetID())
+	_, err := env.Repository.AddClipFolderMessage(context.TODO(), cf.ID, m.ID)
 	require.NoError(t, err)
 	s := env.S(t, user.GetID())
 
 	t.Run("not logged in", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
-		e.GET(path, m.GetID()).
+		e.GET(path, m.ID).
 			Expect().
 			Status(http.StatusUnauthorized)
 	})
@@ -1134,7 +1135,7 @@ func TestHandlers_GetMessageClips(t *testing.T) {
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
-		obj := e.GET(path, m.GetID()).
+		obj := e.GET(path, m.ID).
 			WithCookie(session.CookieName, s).
 			Expect().
 			Status(http.StatusOK).
@@ -1158,6 +1159,13 @@ func TestHandlers_GetMessages(t *testing.T) {
 	ch := env.CreateChannel(t, rand)
 	m := env.CreateMessage(t, user.GetID(), ch.ID, rand)
 	m2 := env.CreateMessage(t, user.GetID(), ch.ID, rand)
+	stamp := env.CreateStamp(t, user.GetID(), rand)
+	ms, err := env.MM.AddStamps(t.Context(), m2.ID, stamp.ID, user.GetID(), 2)
+	require.NoError(t, err)
+	pin, err := env.MM.Pin(t.Context(), m2.ID, user.GetID())
+	require.NoError(t, err)
+	m2.Stamps = []model.MessageStamp{*ms}
+	m2.Pin = pin
 	s := env.S(t, user.GetID())
 
 	t.Run("not logged in", func(t *testing.T) {
@@ -1187,6 +1195,36 @@ func TestHandlers_GetMessages(t *testing.T) {
 			Status(http.StatusBadRequest)
 	})
 
+	t.Run("first page with pin and stamps", func(t *testing.T) {
+		t.Parallel()
+		res := env.R(t).GET(path, ch.ID).
+			WithCookie(session.CookieName, s).
+			WithQuery("limit", 1).
+			Expect().
+			Status(http.StatusOK)
+		res.Header("X-TRAQ-More").IsEqual("true")
+		page := res.JSON().Array()
+		page.Length().IsEqual(1)
+		first := page.Value(0).Object()
+		messageFieldsEqual(t, m2, first)
+		first.Value("attachments").Array().IsEmpty()
+		first.Value("quotes").Array().IsEmpty()
+	})
+
+	t.Run("last page", func(t *testing.T) {
+		t.Parallel()
+		res := env.R(t).GET(path, ch.ID).
+			WithCookie(session.CookieName, s).
+			WithQuery("limit", 1).
+			WithQuery("offset", 1).
+			Expect().
+			Status(http.StatusOK)
+		res.Header("X-TRAQ-More").IsEqual("false")
+		page := res.JSON().Array()
+		page.Length().IsEqual(1)
+		messageFieldsEqual(t, m, page.Value(0).Object())
+	})
+
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
@@ -1199,9 +1237,80 @@ func TestHandlers_GetMessages(t *testing.T) {
 
 		obj.Length().IsEqual(2)
 
-		messageEquals(t, m2, obj.Value(0).Object())
-		messageEquals(t, m, obj.Value(1).Object())
+		messageFieldsEqual(t, m2, obj.Value(0).Object())
+		messageFieldsEqual(t, m, obj.Value(1).Object())
 	})
+}
+
+func TestHandlers_GetMessages_Details(t *testing.T) {
+	t.Parallel()
+	env := Setup(t, common1)
+	viewer := env.CreateUser(t, rand)
+	author := env.CreateUser(t, rand)
+	other := env.CreateUser(t, rand)
+	ch := env.CreateChannel(t, rand)
+	dm := env.CreateDMChannel(t, author.GetID(), other.GetID())
+	file := env.CreateFile(t, author.GetID(), ch.ID)
+	quotedFile := env.CreateFile(t, author.GetID(), ch.ID)
+	secret := env.CreateFile(t, author.GetID(), dm.ID)
+	embed := func(kind string, id uuid.UUID) string {
+		return fmt.Sprintf(`!{"raw":"test","type":"%s","id":"%s"}`, kind, id)
+	}
+	quote := env.CreateMessage(t, author.GetID(), ch.ID, embed("file", quotedFile.GetID()))
+	hidden := env.CreateMessage(t, author.GetID(), dm.ID, "private")
+	text := embed("message", quote.ID) + embed("message", hidden.ID) + embed("file", file.GetID()) + embed("file", secret.GetID())
+	msg := env.CreateMessage(t, author.GetID(), ch.ID, text)
+	s := env.S(t, viewer.GetID())
+
+	for _, tc := range []struct {
+		name                string
+		attachments, quotes bool
+	}{
+		{"neither", false, false},
+		{"attachments", true, false},
+		{"quotes", false, true},
+		{"both", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			res := env.R(t).GET("/api/v3/channels/{channelId}/messages", ch.ID).
+				WithCookie(session.CookieName, s).
+				WithQuery("limit", 1).
+				WithQuery("include-attachments", tc.attachments).
+				WithQuery("include-quotes", tc.quotes).
+				Expect().Status(http.StatusOK)
+			res.Header("X-TRAQ-More").IsEqual("true")
+			page := res.JSON().Array()
+			page.Length().IsEqual(1)
+			item := page.Value(0).Object()
+			item.Keys().ContainsOnly("id", "userId", "channelId", "content", "createdAt", "updatedAt", "pinned", "stamps", "threadId", "attachments", "quotes")
+			messageFieldsEqual(t, msg, item)
+			files := item.Value("attachments").Array()
+			if tc.attachments {
+				files.Length().IsEqual(1)
+				fileEquals(t, file, files.Value(0).Object())
+			} else {
+				files.IsEmpty()
+			}
+			quotes := item.Value("quotes").Array()
+			if !tc.quotes {
+				quotes.IsEmpty()
+				return
+			}
+			quotes.Length().IsEqual(1)
+			q := quotes.Value(0).Object()
+			q.Keys().ContainsOnly("id", "userId", "channelId", "content", "createdAt", "updatedAt", "attachments")
+			q.Value("id").String().IsEqual(quote.ID.String())
+			q.Value("content").String().IsEqual(quote.Text)
+			quotedFiles := q.Value("attachments").Array()
+			if tc.attachments {
+				quotedFiles.Length().IsEqual(1)
+				fileEquals(t, quotedFile, quotedFiles.Value(0).Object())
+			} else {
+				quotedFiles.IsEmpty()
+			}
+		})
+	}
 }
 
 func TestHandlers_PostMessage(t *testing.T) {
@@ -1332,6 +1441,8 @@ func TestHandlers_GetDirectMessages(t *testing.T) {
 		e := env.R(t)
 		obj := e.GET(path, user2.GetID()).
 			WithCookie(session.CookieName, s).
+			WithQuery("include-attachments", true).
+			WithQuery("include-quotes", true).
 			Expect().
 			Status(http.StatusOK).
 			JSON().

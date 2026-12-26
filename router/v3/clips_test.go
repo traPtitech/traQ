@@ -395,11 +395,11 @@ func TestHandlers_PostClipFolderMessage(t *testing.T) {
 	m := env.CreateMessage(t, user2.GetID(), c.ID, rand)
 	user1Session := env.S(t, user1.GetID())
 
-	_, err := env.Repository.AddClipFolderMessage(context.TODO(), cf3.ID, m.GetID())
+	_, err := env.Repository.AddClipFolderMessage(context.TODO(), cf3.ID, m.ID)
 	require.NoError(t, err)
 
 	req := &PostClipFolderMessageRequest{
-		MessageID: m.GetID(),
+		MessageID: m.ID,
 	}
 
 	t.Run("not logged in", func(t *testing.T) {
@@ -543,7 +543,7 @@ func TestHandlers_GetClipFolderMessages(t *testing.T) {
 	m := env.CreateMessage(t, user2.GetID(), c.ID, rand)
 	user1Session := env.S(t, user1.GetID())
 
-	_, err := env.Repository.AddClipFolderMessage(context.TODO(), cf1.ID, m.GetID())
+	_, err := env.Repository.AddClipFolderMessage(context.TODO(), cf1.ID, m.ID)
 	require.NoError(t, err)
 
 	t.Run("not logged in", func(t *testing.T) {
@@ -614,13 +614,13 @@ func TestHandlers_DeleteClipFolderMessages(t *testing.T) {
 	m2 := env.CreateMessage(t, user1.GetID(), c.ID, rand)
 	user1Session := env.S(t, user1.GetID())
 
-	_, err := env.Repository.AddClipFolderMessage(context.TODO(), cf1.ID, m.GetID())
+	_, err := env.Repository.AddClipFolderMessage(context.TODO(), cf1.ID, m.ID)
 	require.NoError(t, err)
 
 	t.Run("not logged in", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
-		e.DELETE(path, cf1.ID.String(), m.GetID().String()).
+		e.DELETE(path, cf1.ID.String(), m.ID.String()).
 			Expect().
 			Status(http.StatusUnauthorized)
 	})
@@ -628,7 +628,7 @@ func TestHandlers_DeleteClipFolderMessages(t *testing.T) {
 	t.Run("forbidden", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
-		e.DELETE(path, cf2.ID.String(), m.GetID().String()).
+		e.DELETE(path, cf2.ID.String(), m.ID.String()).
 			WithCookie(session.CookieName, user1Session).
 			Expect().
 			Status(http.StatusForbidden)
@@ -637,7 +637,7 @@ func TestHandlers_DeleteClipFolderMessages(t *testing.T) {
 	t.Run("not found", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
-		e.DELETE(path, uuid.Must(uuid.NewV4()).String(), m.GetID().String()).
+		e.DELETE(path, uuid.Must(uuid.NewV4()).String(), m.ID.String()).
 			WithCookie(session.CookieName, user1Session).
 			Expect().
 			Status(http.StatusNotFound)
@@ -646,7 +646,7 @@ func TestHandlers_DeleteClipFolderMessages(t *testing.T) {
 	t.Run("success (already deleted)", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
-		e.DELETE(path, cf1.ID, m2.GetID().String()).
+		e.DELETE(path, cf1.ID, m2.ID.String()).
 			WithCookie(session.CookieName, user1Session).
 			Expect().
 			Status(http.StatusNoContent)
@@ -655,7 +655,7 @@ func TestHandlers_DeleteClipFolderMessages(t *testing.T) {
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
-		e.DELETE(path, cf1.ID.String(), m.GetID().String()).
+		e.DELETE(path, cf1.ID.String(), m.ID.String()).
 			WithCookie(session.CookieName, user1Session).
 			Expect().
 			Status(http.StatusNoContent)
@@ -670,7 +670,7 @@ func TestHandlers_DeleteClipFolderMessages(t *testing.T) {
 		assert.Len(t, messages, 0)
 
 		// already deleted
-		e.DELETE(path, cf1.ID.String(), m.GetID().String()).
+		e.DELETE(path, cf1.ID.String(), m.ID.String()).
 			WithCookie(session.CookieName, user1Session).
 			Expect().
 			Status(http.StatusNoContent)

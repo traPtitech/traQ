@@ -16,7 +16,6 @@ import (
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/session"
-	"github.com/traPtitech/traQ/service/message"
 	"github.com/traPtitech/traQ/utils/optional"
 	"github.com/traPtitech/traQ/utils/random"
 	"github.com/traPtitech/traQ/utils/set"
@@ -31,19 +30,25 @@ func messageStampEquals(t *testing.T, expect model.MessageStamp, actual *httpexp
 	actual.Value("updatedAt").String().NotEmpty()
 }
 
-func messageEquals(t *testing.T, expect message.Message, actual *httpexpect.Object) {
+func messageEquals(t *testing.T, expect *model.Message, actual *httpexpect.Object) {
 	t.Helper()
-	actual.Value("id").String().IsEqual(expect.GetID().String())
-	actual.Value("userId").String().IsEqual(expect.GetUserID().String())
-	actual.Value("channelId").String().IsEqual(expect.GetChannelID().String())
-	actual.Value("content").String().IsEqual(expect.GetText())
+	actual.Keys().ContainsOnly("id", "userId", "channelId", "content", "createdAt", "updatedAt", "pinned", "stamps", "threadId")
+	messageFieldsEqual(t, expect, actual)
+}
+
+func messageFieldsEqual(t *testing.T, expect *model.Message, actual *httpexpect.Object) {
+	t.Helper()
+	actual.Value("id").String().IsEqual(expect.ID.String())
+	actual.Value("userId").String().IsEqual(expect.UserID.String())
+	actual.Value("channelId").String().IsEqual(expect.ChannelID.String())
+	actual.Value("content").String().IsEqual(expect.Text)
 	actual.Value("createdAt").String().NotEmpty()
 	actual.Value("updatedAt").String().NotEmpty()
-	actual.Value("pinned").Boolean().IsEqual(expect.GetPin() != nil)
+	actual.Value("pinned").Boolean().IsEqual(expect.Pin != nil)
 
 	stamps := actual.Value("stamps").Array()
-	stamps.Length().IsEqual(len(expect.GetStamps()))
-	for i, ex := range expect.GetStamps() {
+	stamps.Length().IsEqual(len(expect.Stamps))
+	for i, ex := range expect.Stamps {
 		messageStampEquals(t, ex, stamps.Value(i).Object())
 	}
 }
@@ -570,9 +575,9 @@ func TestHandlers_GetChannelStats(t *testing.T) {
 	m1 := env.CreateMessage(t, user.GetID(), channel.ID, rand)
 	m2 := env.CreateMessage(t, user.GetID(), channel.ID, rand)
 	stamp := env.CreateStamp(t, user.GetID(), rand)
-	env.AddStampToMessage(t, m1.GetID(), stamp.ID, user.GetID())
-	env.AddStampToMessage(t, m2.GetID(), stamp.ID, user.GetID())
-	env.DeleteMessage(t, m2.GetID())
+	env.AddStampToMessage(t, m1.ID, stamp.ID, user.GetID())
+	env.AddStampToMessage(t, m2.ID, stamp.ID, user.GetID())
+	env.DeleteMessage(t, m2.ID)
 	commonSession := env.S(t, user.GetID())
 
 	t.Run("not logged in", func(t *testing.T) {
@@ -808,9 +813,9 @@ func TestHandlers_GetChannelPins(t *testing.T) {
 	channel := env.CreateChannel(t, rand)
 	m1 := env.CreateMessage(t, user.GetID(), channel.ID, rand)
 	env.CreateMessage(t, user.GetID(), channel.ID, rand)
-	_, err := env.MM.Pin(context.TODO(), m1.GetID(), user.GetID())
+	_, err := env.MM.Pin(context.TODO(), m1.ID, user.GetID())
 	require.NoError(t, err)
-	m1, err = env.MM.Get(context.TODO(), m1.GetID())
+	m1, err = env.MM.Get(context.TODO(), m1.ID)
 	require.NoError(t, err)
 	commonSession := env.S(t, user.GetID())
 

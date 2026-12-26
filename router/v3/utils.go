@@ -13,8 +13,8 @@ import (
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/router/consts"
 	"github.com/traPtitech/traQ/router/extension"
-	"github.com/traPtitech/traQ/router/extension/herror"
 	"github.com/traPtitech/traQ/service/message"
+	"github.com/traPtitech/traQ/utils"
 	"github.com/traPtitech/traQ/utils/optional"
 )
 
@@ -85,8 +85,8 @@ func getParamChannel(c *echo.Context) *model.Channel {
 }
 
 // getParamMessage URLの:messageIDに対応するMessageを取得
-func getParamMessage(c *echo.Context) message.Message {
-	return c.Get(consts.KeyParamMessage).(message.Message)
+func getParamMessage(c *echo.Context) *model.Message {
+	return c.Get(consts.KeyParamMessage).(*model.Message)
 }
 
 // getParamGroup URLの:groupIDに対応するUserGroupを取得
@@ -113,10 +113,6 @@ type MessagesQuery struct {
 	Order     string                 `query:"order"`
 }
 
-func (q *MessagesQuery) bind(c *echo.Context) error {
-	return bindAndValidate(c, q)
-}
-
 func (q *MessagesQuery) Validate() error {
 	if q.Limit == 0 {
 		q.Limit = 20
@@ -127,8 +123,8 @@ func (q *MessagesQuery) Validate() error {
 	)
 }
 
-func (q *MessagesQuery) convert() message.TimelineQuery {
-	return message.TimelineQuery{
+func (q *MessagesQuery) options() message.ListOptions {
+	return message.ListOptions{
 		Since:     q.Since,
 		Until:     q.Until,
 		Inclusive: q.Inclusive,
@@ -138,24 +134,7 @@ func (q *MessagesQuery) convert() message.TimelineQuery {
 	}
 }
 
-func (q *MessagesQuery) convertC(cid uuid.UUID) message.TimelineQuery {
-	r := q.convert()
-	r.Channel = cid
-	return r
-}
-
-func (q *MessagesQuery) convertU(uid uuid.UUID) message.TimelineQuery {
-	r := q.convert()
-	r.User = uid
-	return r
-}
-
-func serveMessages(c *echo.Context, mm message.Manager, query message.TimelineQuery) error {
-	ctx := c.Request().Context()
-	timeline, err := mm.GetTimeline(ctx, query)
-	if err != nil {
-		return herror.InternalServerError(err)
-	}
-	c.Response().Header().Set(consts.HeaderMore, strconv.FormatBool(timeline.HasMore()))
-	return c.JSON(http.StatusOK, timeline.Records())
+func writeMessages(c *echo.Context, result message.ListResult) error {
+	c.Response().Header().Set(consts.HeaderMore, strconv.FormatBool(result.HasMore))
+	return c.JSON(http.StatusOK, utils.Map(result.Messages, formatMessage))
 }

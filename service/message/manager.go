@@ -19,19 +19,44 @@ var (
 	ErrForbiddenRemoveStamp = errors.New("forbidden to remove stamps")
 )
 
-type TimelineQuery struct {
-	User    uuid.UUID
-	Channel uuid.UUID
-	// ChannelsSubscribedByUser 指定したユーザーが購読しているチャンネルのメッセージを指定
-	ChannelsSubscribedByUser uuid.UUID
-	Since                    optional.Of[time.Time]
-	Until                    optional.Of[time.Time]
-	Inclusive                bool
-	Limit                    int
-	Offset                   int
-	Asc                      bool
-	ExcludeDMs               bool
-	DisablePreload           bool
+// ListOptions はメッセージ一覧の取得範囲と並び順を指定する。
+type ListOptions struct {
+	Since     optional.Of[time.Time]
+	Until     optional.Of[time.Time]
+	Inclusive bool
+	Limit     int
+	Offset    int
+	Asc       bool
+}
+
+// ListResult は取得したメッセージと続きの有無を表す。
+type ListResult struct {
+	Messages []*model.Message
+	HasMore  bool
+}
+
+// DetailOptions はメッセージ本文から取得する関連情報を指定する。
+type DetailOptions struct {
+	IncludeAttachments bool
+	IncludeQuotes      bool
+}
+
+type DetailedMessage struct {
+	Message     *model.Message
+	Attachments []*model.FileMeta
+	Quotes      []*QuotedMessage
+}
+
+type QuotedMessage struct {
+	Message     *model.Message
+	Attachments []*model.FileMeta
+}
+
+// ActivityOptions は購読外のチャンネルを含めるか、各チャンネルの最新の投稿に絞るかを指定する。
+type ActivityOptions struct {
+	Limit      int
+	All        bool
+	PerChannel bool
 }
 
 type Manager interface {
@@ -40,30 +65,33 @@ type Manager interface {
 	// 成功した場合、メッセージとnilを返します。
 	// 存在しないメッセージを指定した場合、ErrNotFoundを返します。
 	// DBによるエラーを返すことがあります。
-	Get(ctx context.Context, id uuid.UUID) (Message, error)
+	Get(ctx context.Context, id uuid.UUID) (*model.Message, error)
 	// GetIn 指定したIDのメッセージをすべて取得します
 	// 存在チェックはせず、存在するメッセージだけを返します。
 	// キャッシュをバイパスすることに気をつけてください。
 	//
 	// 成功した場合、メッセージとnilを返します。
 	// DBによるエラーを返すことがあります。
-	GetIn(ctx context.Context, ids []uuid.UUID) ([]Message, error)
-	// GetTimeline タイムラインを取得します
-	//
-	// 成功した場合、タイムラインとnilを返します。
-	// DBによるエラーを返すことがあります。
-	GetTimeline(ctx context.Context, query TimelineQuery) (Timeline, error)
+	GetIn(ctx context.Context, ids []uuid.UUID) ([]*model.Message, error)
+	// ListByChannel チャンネルのメッセージと続きの有無を返します。
+	ListByChannel(ctx context.Context, channelID uuid.UUID, opts ListOptions) (ListResult, error)
+	// ListByWebhook Webhook が投稿したメッセージと続きの有無を返します。
+	ListByWebhook(ctx context.Context, webhook model.Webhook, opts ListOptions) (ListResult, error)
+	// ListActivity 公開チャンネルの直近7日間のメッセージを返します。
+	ListActivity(ctx context.Context, userID uuid.UUID, opts ActivityOptions) ([]*model.Message, error)
+	// ResolveDetails は取得済みのメッセージに、リクエストしたユーザーが閲覧できる添付と引用を付加します。
+	ResolveDetails(ctx context.Context, requesterID uuid.UUID, messages []*model.Message, opts DetailOptions) ([]*DetailedMessage, error)
 	// Create メッセージを作成します
 	//
 	// 成功した場合、メッセージとnilを返します。
 	// アーカイブされているチャンネルを指定すると、ErrChannelArchivedを返します。
 	// DBによるエラーを返すことがあります。
-	Create(ctx context.Context, channelID, userID uuid.UUID, content string) (Message, error)
+	Create(ctx context.Context, channelID, userID uuid.UUID, content string) (*model.Message, error)
 	// CreateDM ダイレクトメッセージを作成します
 	//
 	// 成功した場合、メッセージとnilを返します。
 	// DBによるエラーを返すことがあります。
-	CreateDM(ctx context.Context, from, to uuid.UUID, content string) (Message, error)
+	CreateDM(ctx context.Context, from, to uuid.UUID, content string) (*model.Message, error)
 	// Edit 指定したメッセージを編集します
 	//
 	// 成功した場合、nilを返します。
