@@ -103,12 +103,20 @@ paths:
       parameters:
         - schema:
             type: string
+            maxLength: 1000
           in: query
           name: word
           description: |
-            検索ワード
-            Simple-Query-String-Syntaxをパースして検索します
-          example: '"phrase match" +(foo | bar) -baz'
+            検索文字列。
+            `"` で囲んだ文字列は、空白や記号も含めてそのまま検索します。
+            引用符内で `"` や `\` 自体を検索するには、それぞれ `\"`、`\\` と書きます。
+            例えば、`"a\"b"` で `a"b` を検索できます。
+
+            - NOT検索: 語句の前に `-` を付けて除外できます。
+            - AND検索: 語句の間を半角スペースまたは `+` で区切ることで、全ての語句を含む投稿を検索できます。
+            - OR検索: `|` で繋いだ語句のうち、少なくとも一つを含む投稿を検索できます。
+            - グループ: `()` を使って条件をまとめることができます。
+          example: '"release v1.2" +(foo | bar) -baz'
         - schema:
             type: string
             format: date-time
@@ -725,15 +733,34 @@ paths:
           description: |-
             No Content
             スタンプを消すことができました。
+        "400":
+          description: Bad Request
+        "403":
+          description: |-
+            Forbidden
+            スタンプを削除する権限がありません。
         "404":
           description: |-
             Not Found
             メッセージ、またはスタンプが見つかりません。
       operationId: removeMessageStamp
+      parameters:
+        - schema:
+            type: array
+            items:
+              type: string
+              format: uuid
+          in: query
+          name: userIds
+          description: |-
+            スタンプを削除する対象のユーザーIDです。
+            未指定の場合は、自分が押したスタンプを削除します。
+            自分のユーザーIDのみを指定する場合は、通常ユーザーもBotも利用できます。
+            他のユーザーIDを指定できるのはBotのみで、自分のメッセージに対してのみ利用できます。
       tags:
         - message
         - stamp
-      description: 指定したメッセージから指定した自身が押したスタンプを削除します。
+      description: 指定したメッセージから指定したユーザーの指定したスタンプを削除します。
   "/stamps/{stampId}":
     parameters:
       - $ref: "#/components/parameters/stampIdInPath"
@@ -2792,7 +2819,10 @@ paths:
 
         対象: 自分
 
-        + `id`: 読んだチャンネルId
+        + `id`: 読んだチャンネルID
+        + `until`: 範囲指定時の既読の終点（このメッセージを含む）。省略時はチャンネル全体が対象
+            + `id`: メッセージID
+            + `createdAt`: メッセージの作成日時（RFC 3339）
 
         ### `STAMP_CREATED`
         スタンプが新しく追加された。
@@ -2878,8 +2908,7 @@ paths:
 
         対象: 全員
 
-        + `room_id`: 変更されたルームのId
-        + `state`: 変更後のルーム状態
+        + `roomStates`: 全ルームの変更後の状態(配列)
           + `roomId`: ルームのID
           + `participants`: ルーム内の参加者(配列)
             + `identity`: ユーザーID_RandomUUID
@@ -4065,12 +4094,24 @@ paths:
     delete:
       summary: チャンネルを既読にする
       operationId: readChannel
+      parameters:
+        - name: until
+          in: query
+          description: 既読にする範囲の終点となるメッセージID（指定したメッセージを含む）
+          schema:
+            type: string
+            format: uuid
       responses:
         "204":
-          description: |-
-            No Content
-            既読にしました。
-      description: 自分が未読のチャンネルを既読にします。
+          description: 対象範囲を既読にしました。すでに既読の場合も含みます。
+        "400":
+          description: パラメーターが不正です。
+        "404":
+          description: 指定したチャンネルにアクセスできないか、指定したメッセージがチャンネルに存在しません。
+      description: |-
+        自分の未読を指定したメッセージまで既読にします。until を省略するとチャンネル全体が対象です。
+        メッセージは作成日時の昇順、同一日時の場合はメッセージIDの昇順で扱います。
+        同じチャンネルの既読済みの投稿、自分の投稿、削除済みの投稿も指定できます。
       tags:
         - me
         - notification
@@ -4496,7 +4537,8 @@ paths:
       - $ref: "#/components/parameters/channelIdInPath"
     get:
       summary: 指定したチャンネルパスを取得
-      description: 指定されたチャンネルのパスを取得します。
+      description: 指定されたチャンネルのパスを取得します。このapiの利用は現在非推奨です。
+      deprecated: true
       tags:
         - channel
       responses:
@@ -5641,7 +5683,9 @@ components:
       properties:
         name:
           type: string
+          pattern: "^[^@＠#＃:： 　\\r\\n\\v\\f\\x85\u2028\u2029]+$"
           description: グループ名
+          maxLength: 30
         description:
           type: string
           description: グループ説明
@@ -5656,7 +5700,9 @@ components:
       properties:
         name:
           type: string
+          pattern: "^[^@＠#＃:： 　\\r\\n\\v\\f\\x85\u2028\u2029]+$"
           description: グループ名
+          maxLength: 30
         description:
           type: string
           description: 説明
@@ -6715,8 +6761,8 @@ components:
           description: |-
             BOTユーザーID
             自動的に接頭辞"BOT_"が付与されます
-          maxLength: 16
-          pattern: "^[a-zA-Z0-9_-]{1,16}$"
+          maxLength: 20
+          pattern: "^[a-zA-Z0-9_-]{1,20}$"
         displayName:
           type: string
           maxLength: 32

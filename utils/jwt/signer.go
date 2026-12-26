@@ -6,11 +6,11 @@ import (
 	"crypto"
 	"crypto/ecdsa"
 	"encoding/base64"
-	"encoding/json"
+	"encoding/json/jsontext"
 
 	"github.com/MicahParks/jwkset"
 	"github.com/golang-jwt/jwt/v5"
-	"github.com/lestrrat-go/jwx/v3/jwk"
+	"github.com/lestrrat-go/jwx/v4/jwk"
 )
 
 var (
@@ -31,7 +31,7 @@ func SetupSigner(privRaw []byte) error {
 	}
 	priv = _priv
 
-	j, err := jwk.Import(priv.Public().(*ecdsa.PublicKey))
+	j, err := jwk.Import[jwk.ECDSAPublicKey](priv.Public())
 	if err != nil {
 		return err
 	}
@@ -73,6 +73,6 @@ func SupportedAlgorithms() []string {
 }
 
 // JWKSet Public の JSON Web Key Set を取得する
-func JWKSet(ctx context.Context) (json.RawMessage, error) {
+func JWKSet(ctx context.Context) (jsontext.Value, error) {
 	return jwks.JSONPublic(ctx)
 }

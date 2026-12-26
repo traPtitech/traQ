@@ -8,7 +8,8 @@ import (
 
 	"github.com/dyatlov/go-opengraph/opengraph"
 	"github.com/dyatlov/go-opengraph/opengraph/types/image"
-	jsonIter "github.com/json-iterator/go"
+
+	"github.com/traPtitech/traQ/utils/jsonutil"
 )
 
 const (
@@ -23,39 +24,34 @@ type VRChatAPIWorldResponse struct {
 	ThumbnailImageURL string `json:"thumbnailImageUrl"`
 }
 
-func FetchVRChatInfo(url *url.URL) (*opengraph.OpenGraph, *DefaultPageMeta, error) {
-	splitPath := strings.Split(url.Path, "/")
-
-	if len(splitPath) >= 4 && splitPath[1] == "home" && splitPath[2] == "world" && strings.HasPrefix(splitPath[3], "wrld_") {
-		worldID := splitPath[3]
-		info, err := fetchVRChatWorldInfo(worldID)
-		if err != nil {
-			return nil, nil, err
-		}
-
-		og := opengraph.OpenGraph{
-			Title:       fmt.Sprintf("%s - VRChat", info.Name),
-			Description: info.Description,
-			URL:         url.String(),
-			Images: []*image.Image{{
-				URL: info.ThumbnailImageURL,
-			}},
-		}
-		meta := DefaultPageMeta{}
-		return &og, &meta, nil
+func (p *Parser) fetchVRChatMeta(u *url.URL) (*opengraph.OpenGraph, *DefaultPageMeta, error) {
+	parts := strings.Split(u.Path, "/")
+	if len(parts) < 4 || parts[1] != "home" || parts[2] != "world" || !strings.HasPrefix(parts[3], "wrld_") {
+		return p.fetchHTML(u)
 	}
 
-	return nil, nil, ErrDomainRequest
+	info, err := p.fetchVRChatWorldInfo(parts[3])
+	if err != nil {
+		return p.fetchHTML(u)
+	}
+
+	og := &opengraph.OpenGraph{
+		Title:       fmt.Sprintf("%s - VRChat", info.Name),
+		Description: info.Description,
+		URL:         u.String(),
+		Images:      []*image.Image{{URL: info.ThumbnailImageURL}},
+	}
+
+	return og, &DefaultPageMeta{}, nil
 }
 
-func fetchVRChatWorldInfo(worldID string) (*VRChatAPIWorldResponse, error) {
+func (p *Parser) fetchVRChatWorldInfo(worldID string) (*VRChatAPIWorldResponse, error) {
 	requestURL := fmt.Sprintf("%s/worlds/%s?apiKey=%s", vrChatAPIBasePath, worldID, vrChatAPIKey)
 	req, err := http.NewRequest("GET", requestURL, nil)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", userAgent)
-	resp, err := client.Do(req)
+	resp, err := p.client.Do(req)
 	if err != nil {
 		return nil, ErrNetwork
 	}
@@ -68,7 +64,7 @@ func fetchVRChatWorldInfo(worldID string) (*VRChatAPIWorldResponse, error) {
 	}
 
 	var data VRChatAPIWorldResponse
-	if err = jsonIter.ConfigFastest.NewDecoder(resp.Body).Decode(&data); err != nil {
+	if err = jsonutil.Decode(resp.Body, &data); err != nil {
 		return nil, err
 	}
 	return &data, nil

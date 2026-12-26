@@ -101,12 +101,9 @@ func (r *userRepository) CreateUser(ctx context.Context, args repository.CreateU
 	if err != nil {
 		return nil, err
 	}
-	r.hub.Publish(hub.Message{
-		Name: event.UserCreated,
-		Fields: hub.Fields{
-			"user_id": user.ID,
-			"user":    user,
-		},
+	event.Publish(r.hub, event.UserCreatedPayload{
+		UserID: user.ID,
+		User:   user,
 	})
 	return user, nil
 }
@@ -226,7 +223,13 @@ func (r *userRepository) UpdateUser(ctx context.Context, id uuid.UUID, args repo
 		count   int
 	)
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Preload("Profile").First(&u, model.User{ID: id}).Error; err != nil {
+		// ChangeChannelSubscription と同じく、外部キーの参照先を channels → users の順にロックする。
+		if args.HomeChannel.Valid && args.HomeChannel.V != uuid.Nil {
+			if err := forShare(tx).Select("id").Find(&model.Channel{ID: args.HomeChannel.V}).Error; err != nil {
+				return err
+			}
+		}
+		if err := forUpdate(tx).Preload("Profile").First(&u, model.User{ID: id}).Error; err != nil {
 			return convertError(err)
 		}
 
@@ -309,27 +312,18 @@ func (r *userRepository) UpdateUser(ctx context.Context, id uuid.UUID, args repo
 	r.forgetCache(id)
 	switch {
 	case args.IconFileID.Valid && count == 1:
-		r.hub.Publish(hub.Message{
-			Name: event.UserIconUpdated,
-			Fields: hub.Fields{
-				"user_id": id,
-				"file_id": args.IconFileID.V,
-			},
+		event.Publish(r.hub, event.UserIconUpdatedPayload{
+			UserID: id,
+			FileID: args.IconFileID.V,
 		})
 	case activate:
-		r.hub.Publish(hub.Message{
-			Name: event.UserActivated,
-			Fields: hub.Fields{
-				"user": &u,
-			},
+		event.Publish(r.hub, event.UserActivatedPayload{
+			User: &u,
 		})
 		fallthrough
 	default:
-		r.hub.Publish(hub.Message{
-			Name: event.UserUpdated,
-			Fields: hub.Fields{
-				"user_id": id,
-			},
+		event.Publish(r.hub, event.UserUpdatedPayload{
+			UserID: id,
 		})
 	}
 	return nil
@@ -348,7 +342,7 @@ func (r *userRepository) LinkExternalUserAccount(ctx context.Context, userID uui
 	}
 
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if exist, err := gormutil.RecordExists(tx, &model.User{ID: userID}); err != nil {
+		if exist, err := gormutil.RecordExists(forUpdate(tx), &model.User{ID: userID}); err != nil {
 			return err
 		} else if !exist {
 			return repository.ErrNotFound
