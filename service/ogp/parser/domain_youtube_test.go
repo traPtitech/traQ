@@ -23,6 +23,7 @@ func TestExtractYouTubeVideoID(t *testing.T) {
 		"m.youtube.com/watch?v=",
 		"music.youtube.com/watch?v=",
 		"youtu.be/",
+		"youtu.be./",
 		"youtube.com/shorts/",
 		"www.youtube.com/shorts/",
 		"m.youtube.com/shorts/",

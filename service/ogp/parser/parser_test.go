@@ -3,7 +3,6 @@ package ogpparser
 import (
 	"fmt"
 	"io"
-	"net/url"
 	"runtime"
 	"strings"
 	"testing"
@@ -185,47 +184,4 @@ func TestParseBodyMemory(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "TITLE", meta.Title)
 	assert.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(16<<20))
-}
-
-func TestFetchTwitterOGP(t *testing.T) {
-	// Xのページが高確率で、5～10秒ほどのレイテンシの後503を返してくる仕様になっており、
-	// テストがまともにできなくなってしまっているためスキップする
-	t.SkipNow()
-
-	t.Parallel()
-	tests := []struct {
-		name    string
-		url     string
-		want    func(t *testing.T, res *opengraph.OpenGraph)
-		wantErr assert.ErrorAssertionFunc
-	}{
-		{
-			name: "success",
-			url:  "https://twitter.com/traPtitech/status/1690533645923287040",
-			want: func(t *testing.T, res *opengraph.OpenGraph) {
-				assert.Equal(t, "設営完了しました！\n西え-33aにてお待ちしています！\n#C102", res.Description)
-			},
-			wantErr: assert.NoError,
-		},
-		{
-			name: "not found",
-			url:  "https://twitter.com/traPtitech/status/1690533645923287041",
-			want: func(t *testing.T, res *opengraph.OpenGraph) {
-				assert.Equal(t, "", res.Description)
-			},
-			wantErr: assert.NoError,
-		},
-	}
-	for _, tt := range tests {
-		tt := tt
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			u, _ := url.Parse(tt.url)
-			got, _, err := NewParser(Config{}, nil).ParseMetaForURL(u)
-			if !tt.wantErr(t, err, fmt.Sprintf("ParseMetaForURL(%v)", tt.url)) {
-				return
-			}
-			tt.want(t, got)
-		})
-	}
 }

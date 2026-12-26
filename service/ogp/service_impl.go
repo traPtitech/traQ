@@ -123,29 +123,39 @@ func (s *ServiceImpl) getMetaOrCreate(ctx context.Context, urlStr string) (res f
 	}
 
 	og, meta, err := s.parser.ParseMetaForURL(u)
-	if err != nil {
-		switch err {
-		case ogpparser.ErrClient, ogpparser.ErrParse, ogpparser.ErrNetwork, ogpparser.ErrContentTypeNotSupported, ogpparser.ErrNotAllowed:
-			// 4xxエラー、パースエラー、名前解決などのネットワークエラーの場合はネガティブキャッシュを作成
-			cache, createErr := s.repo.CreateOgpCache(ctx, urlStr, nil, DefaultCacheDuration)
-			if createErr != nil {
-				return fetchResult{}, createErr
-			}
-			return fetchResult{nil, cache.ExpiresAt}, nil
-		default:
-			// このパスは5xxエラーなので短い期間のインメモリキャッシュに留める
-			return fetchResult{nil, time.Now().Add(inMemCacheTime)}, nil
-		}
+	var content *model.Ogp
+
+	if err == nil {
+		content = s.parser.MergeDefaultPageMetaAndOpenGraph(og, meta)
 	}
 
-	// リクエストが成功した場合はキャッシュを作成
-	content := s.parser.MergeDefaultPageMetaAndOpenGraph(og, meta)
-	cache, err = s.repo.CreateOgpCache(ctx, urlStr, content, DefaultCacheDuration)
+	duration := cacheDuration(meta, err)
+	if duration == 0 {
+		return fetchResult{content, time.Now().Add(inMemCacheTime)}, nil
+	}
+
+	cache, err = s.repo.CreateOgpCache(ctx, urlStr, content, duration)
 	if err != nil {
 		return fetchResult{}, err
 	}
 
 	return fetchResult{content, cache.ExpiresAt}, nil
+}
+
+// 0 の場合はインメモリキャッシュだけを使う。
+func cacheDuration(meta *ogpparser.DefaultPageMeta, err error) time.Duration {
+	switch err {
+	case nil:
+		if meta.RetrySoon {
+			return 0
+		}
+
+		return DefaultCacheDuration
+	case ogpparser.ErrClient, ogpparser.ErrParse, ogpparser.ErrNetwork, ogpparser.ErrContentTypeNotSupported, ogpparser.ErrNotAllowed:
+		return DefaultCacheDuration
+	default:
+		return 0
+	}
 }
 
 func (s *ServiceImpl) DeleteCache(ctx context.Context, url *url.URL) error {

@@ -160,7 +160,3 @@ func (t userAgentTransport) RoundTrip(req *http.Request) (*http.Response, error)
 
 	return t.base.RoundTrip(out)
 }
-
-func normalizeHostname(host string) string {
-	return strings.TrimSuffix(strings.ToLower(host), ".")
-}

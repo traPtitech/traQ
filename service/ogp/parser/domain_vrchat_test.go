@@ -2,6 +2,7 @@ package ogpparser
 
 import (
 	"fmt"
+	"net/http"
 	"net/url"
 	"strings"
 	"testing"
@@ -10,13 +11,45 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestVRChatExplicitPort(t *testing.T) {
-	u, err := url.Parse("https://vrchat.com:8443/home/world/wrld_test")
-	require.NoError(t, err)
+func TestVRChatHTMLFallback(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		url     string
+		wantAPI bool
+	}{
+		{"explicit port", "https://vrchat.com:8443/home/world/wrld_test", false},
+		{"trailing dot", "https://vrchat.com./home/world/wrld_test", true},
+		{"other page", "https://vrchat.com/home", false},
+		{"API failure", "https://vrchat.com/home/world/wrld_test", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			u, err := url.Parse(tc.url)
+			require.NoError(t, err)
 
-	_, _, isSpecialDomain, err := NewParser(Config{}, nil).FetchSpecialDomainInfo(u)
-	require.NoError(t, err)
-	assert.False(t, isSpecialDomain)
+			p := NewParser(Config{}, nil)
+			var paths []string
+
+			stubTransport(p, func(r *http.Request) (*http.Response, error) {
+				paths = append(paths, r.URL.Path)
+				if r.URL.String() == tc.url {
+					return testResponse(http.StatusOK, testHTML), nil
+				}
+
+				return testResponse(http.StatusServiceUnavailable, ""), nil
+			})
+
+			og, _, err := p.ParseMetaForURL(u)
+			require.NoError(t, err)
+			require.Equal(t, "TITLE", og.Title)
+
+			want := []string{u.Path}
+			if tc.wantAPI {
+				want = append([]string{"/api/1/worlds/wrld_test"}, want...)
+			}
+
+			require.Equal(t, want, paths)
+		})
+	}
 }
 
 func Test_fetchVRChatWorldInfo(t *testing.T) {
