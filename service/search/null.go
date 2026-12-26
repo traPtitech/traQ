@@ -1,6 +1,10 @@
 package search
 
-import "context"
+import (
+	"context"
+
+	"github.com/gofrs/uuid"
+)
 
 var nullE = &nullEngine{}
 
@@ -21,4 +25,8 @@ func (n *nullEngine) Available() bool {
 
 func (n *nullEngine) Close() error {
 	return nil
+}
+
+func (n *nullEngine) HandleImageWebhook(context.Context, uuid.UUID) error {
+	return ErrServiceUnavailable
 }

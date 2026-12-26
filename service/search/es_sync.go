@@ -23,6 +23,12 @@ const (
 	syncMessageBulk = 250
 )
 
+var embeddableImageMIMETypes = map[string]struct{}{
+	"image/png":  {},
+	"image/jpeg": {},
+	"image/webp": {},
+}
+
 type attributes struct {
 	To             []uuid.UUID
 	Citation       []uuid.UUID
@@ -31,29 +37,31 @@ type attributes struct {
 	HasImage       bool
 	HasVideo       bool
 	HasAudio       bool
+	// ImageFileIDs embedding-serverに送信できる画像の添付ファイルIDリスト（重複除外済み）
+	ImageFileIDs []uuid.UUID
 }
 
 // ユーザーがbotかどうかのcache
 type userCache map[uuid.UUID]bool
 
 // convertMessageCreated 新規メッセージをesへ入れる型に変換する
-func (e *esEngine) convertMessageCreated(m *model.Message, parseResult *message.ParseResult, userCache userCache) (*esMessageDoc, error) {
+func (e *esEngine) convertMessageCreated(ctx context.Context, m *model.Message, parseResult *message.ParseResult, userCache userCache) (*esMessageDoc, *attributes, error) {
 	var isBot, ok bool
 	if isBot, ok = userCache[m.UserID]; !ok {
 		// 新規ユーザー or キャッシュが存在しない
-		user, err := e.repo.GetUser(context.Background(), m.UserID, false)
+		user, err := e.repo.GetUser(ctx, m.UserID, false)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		isBot = user.IsBot()
 	}
 
-	attr := e.getAttributes(m, parseResult)
+	attr := e.getAttributes(ctx, m, parseResult)
 
 	return &esMessageDoc{
 		UserID:         m.UserID,
 		ChannelID:      m.ChannelID,
-		IsPublic:       e.cm.IsPublicChannel(context.Background(), m.ChannelID),
+		IsPublic:       e.cm.IsPublicChannel(ctx, m.ChannelID),
 		Bot:            isBot,
 		Text:           m.Text,
 		CreatedAt:      m.CreatedAt,
@@ -65,14 +73,14 @@ func (e *esEngine) convertMessageCreated(m *model.Message, parseResult *message.
 		HasImage:       attr.HasImage,
 		HasVideo:       attr.HasVideo,
 		HasAudio:       attr.HasAudio,
-	}, nil
+	}, attr, nil
 }
 
 // convertMessageUpdated 既存メッセージの更新情報をesへ入れる型に変換する
-func (e *esEngine) convertMessageUpdated(m *model.Message, parseResult *message.ParseResult) *esMessageDocUpdate {
-	attr := e.getAttributes(m, parseResult)
+func (e *esEngine) convertMessageUpdated(ctx context.Context, m *model.Message, parseResult *message.ParseResult) *esMessageDocUpdate {
+	attr := e.getAttributes(ctx, m, parseResult)
 	// Updateする項目のみ
-	return &esMessageDocUpdate{
+	doc := &esMessageDocUpdate{
 		Text:           m.Text,
 		UpdatedAt:      m.UpdatedAt,
 		Citation:       attr.Citation,
@@ -82,27 +90,51 @@ func (e *esEngine) convertMessageUpdated(m *model.Message, parseResult *message.
 		HasVideo:       attr.HasVideo,
 		HasAudio:       attr.HasAudio,
 	}
+	if !attr.HasImage {
+		empty := []esImageVector{}
+		doc.ImageVectors = &empty
+	}
+	return doc
 }
 
-func (e *esEngine) getAttributes(m *model.Message, parseResult *message.ParseResult) *attributes {
-	attr := &attributes{}
+func (e *esEngine) getAttributes(ctx context.Context, m *model.Message, parseResult *message.ParseResult) *attributes {
+	return collectAttributes(ctx, e.repo, e.l, m, parseResult)
+}
 
-	attr.To = append(parseResult.Mentions, parseResult.GroupMentions...)
-	attr.Citation = parseResult.Citation
-	attr.HasURL = strings.Contains(m.Text, "http://") || strings.Contains(m.Text, "https://")
-	attr.HasAttachments = len(parseResult.Attachments) != 0
+func collectAttributes(ctx context.Context, repo repository.Repository, logger *zap.Logger, m *model.Message, parseResult *message.ParseResult) *attributes {
+	attr := &attributes{
+		To:             append(parseResult.Mentions, parseResult.GroupMentions...),
+		Citation:       parseResult.Citation,
+		HasURL:         strings.Contains(m.Text, "http://") || strings.Contains(m.Text, "https://"),
+		HasAttachments: len(parseResult.Attachments) != 0,
+	}
 
+	seenImages := make(map[uuid.UUID]struct{})
 	for _, attachmentID := range parseResult.Attachments {
-		meta, err := e.repo.GetFileMeta(context.Background(), attachmentID)
+		if ctx.Err() != nil {
+			break
+		}
+		meta, err := repo.GetFileMeta(ctx, attachmentID)
 		if err != nil {
-			e.l.Warn(err.Error(), zap.Error(err))
+			if ctx.Err() != nil {
+				break
+			}
+			logger.Warn(err.Error(), zap.Error(err))
 			continue
 		}
-		if strings.HasPrefix(meta.Mime, "image/") {
+		mimeType := strings.ToLower(meta.Mime)
+		switch {
+		case strings.HasPrefix(mimeType, "image/"):
 			attr.HasImage = true
-		} else if strings.HasPrefix(meta.Mime, "video/") {
+			if isEmbeddableImage(meta) {
+				if _, ok := seenImages[attachmentID]; !ok {
+					seenImages[attachmentID] = struct{}{}
+					attr.ImageFileIDs = append(attr.ImageFileIDs, attachmentID)
+				}
+			}
+		case strings.HasPrefix(mimeType, "video/"):
 			attr.HasVideo = true
-		} else if strings.HasPrefix(meta.Mime, "audio/") {
+		case strings.HasPrefix(mimeType, "audio/"):
 			attr.HasAudio = true
 		}
 	}
@@ -110,26 +142,42 @@ func (e *esEngine) getAttributes(m *model.Message, parseResult *message.ParseRes
 	return attr
 }
 
-func (e *esEngine) syncLoop(done <-chan struct{}) {
+func collectEmbeddableImageFileIDs(ctx context.Context, repo repository.Repository, logger *zap.Logger, msg *model.Message) []uuid.UUID {
+	return collectAttributes(ctx, repo, logger, msg, message.Parse(msg.Text)).ImageFileIDs
+}
+
+func isEmbeddableImage(meta *model.FileMeta) bool {
+	if meta.IsAnimatedImage {
+		return false
+	}
+	if meta.Size > maxEmbeddingImageSize {
+		return false
+	}
+	_, ok := embeddableImageMIMETypes[strings.ToLower(meta.Mime)]
+	return ok
+}
+
+func (e *esEngine) syncLoop(ctx context.Context) {
 	t := time.NewTicker(syncInterval)
 	defer t.Stop()
-loop:
 	for {
-		err := e.sync()
-		if err != nil {
+		if err := e.sync(ctx); err != nil {
+			if ctx.Err() != nil {
+				return
+			}
 			e.l.Error(err.Error(), zap.Error(err))
 		}
 
 		select {
 		case <-t.C:
-		case <-done:
-			break loop
+		case <-ctx.Done():
+			return
 		}
 	}
 }
 
-func (e *esEngine) newUserCache() (userCache, error) {
-	users, err := e.repo.GetUsers(context.Background(), repository.UsersQuery{})
+func (e *esEngine) newUserCache(ctx context.Context) (userCache, error) {
+	users, err := e.repo.GetUsers(ctx, repository.UsersQuery{})
 	if err != nil {
 		return nil, err
 	}
@@ -143,10 +191,10 @@ func (e *esEngine) newUserCache() (userCache, error) {
 }
 
 // sync メッセージを repository.MessageRepository から読み取り、esへindexします
-func (e *esEngine) sync() error {
+func (e *esEngine) sync(ctx context.Context) error {
 	e.l.Debug("syncing messages with es")
 
-	lastSynced, err := e.lastInsertedUpdated()
+	lastSynced, err := e.lastInsertedUpdated(ctx)
 	if err != nil {
 		return err
 	}
@@ -154,7 +202,7 @@ func (e *esEngine) sync() error {
 	var userCache userCache
 	lastInsert := lastSynced
 	for {
-		messages, more, err := e.repo.GetUpdatedMessagesAfter(context.Background(), lastInsert, syncMessageBulk)
+		messages, more, err := e.repo.GetUpdatedMessagesAfter(ctx, lastInsert, syncMessageBulk)
 		if err != nil {
 			return err
 		}
@@ -167,14 +215,13 @@ func (e *esEngine) sync() error {
 		// ユーザーキャッシュサービスができたら書き換えても良い
 		if userCache == nil && more {
 			// 新規メッセージが2ページ以上の時のみデータが入ったキャッシュを作成
-			userCache, err = e.newUserCache()
+			userCache, err = e.newUserCache(ctx)
 			if err != nil {
 				return err
 			}
 		}
 
-		err = syncNewMessages(e, messages, lastInsert, lastSynced, userCache)
-		if err != nil {
+		if err := syncNewMessages(ctx, e, messages, lastInsert, lastSynced, userCache); err != nil {
 			return err
 		}
 
@@ -185,7 +232,7 @@ func (e *esEngine) sync() error {
 
 	lastDelete := lastSynced
 	for {
-		messages, more, err := e.repo.GetDeletedMessagesAfter(context.Background(), lastDelete, syncMessageBulk)
+		messages, more, err := e.repo.GetDeletedMessagesAfter(ctx, lastDelete, syncMessageBulk)
 		if err != nil {
 			return err
 		}
@@ -197,8 +244,7 @@ func (e *esEngine) sync() error {
 		}
 		lastDelete = messages[len(messages)-1].DeletedAt.Time
 
-		err = syncDeletedMessages(e, messages, lastDelete, lastSynced)
-		if err != nil {
+		if err := syncDeletedMessages(ctx, e, messages, lastDelete, lastSynced); err != nil {
 			return err
 		}
 
@@ -210,7 +256,35 @@ func (e *esEngine) sync() error {
 	return nil
 }
 
-func syncNewMessages(e *esEngine, messages []*model.Message, lastInsert time.Time, lastSynced time.Time, userCache userCache) (err error) {
+func (e *esEngine) enqueueImageTasks(tasks []imageProcessTask) {
+	if !e.imageSearchAvailable() {
+		return
+	}
+	if e.imageTaskCh != nil {
+		dropped := 0
+		for _, task := range tasks {
+			select {
+			case e.imageTaskCh <- task:
+			default:
+				dropped++
+			}
+		}
+		if dropped > 0 {
+			e.l.Warn("image submission queue is full, dropping tasks (run 'traQ image-index create' to backfill)",
+				zap.Int("dropped", dropped))
+		}
+		return
+	}
+
+	ctx := e.baseContext()
+	e.wg.Add(1)
+	go func() {
+		defer e.wg.Done()
+		e.images.submitImageTasks(ctx, tasks)
+	}()
+}
+
+func syncNewMessages(ctx context.Context, e *esEngine, messages []*model.Message, lastInsert time.Time, lastSynced time.Time, userCache userCache) (err error) {
 	bulkIndexer, err := esutil.NewBulkIndexer(esutil.BulkIndexerConfig{
 		Client: e.client,
 		Index:  getIndexName(esMessageIndex),
@@ -219,10 +293,15 @@ func syncNewMessages(e *esEngine, messages []*model.Message, lastInsert time.Tim
 		return err
 	}
 
+	var imageTasks []imageProcessTask
+
 	defer func() {
-		closeErr := bulkIndexer.Close(context.Background())
+		closeErr := bulkIndexer.Close(ctx)
 		if err != nil && closeErr != nil { // エラーが発生してからdeferに来た時、エラーの上書きを防ぐ。
 			err = fmt.Errorf("error in bulk index: %w.\nerror in closing bulk indexer: %w", err, closeErr)
+			return
+		}
+		if err != nil {
 			return
 		}
 		if closeErr != nil {
@@ -232,13 +311,27 @@ func syncNewMessages(e *esEngine, messages []*model.Message, lastInsert time.Tim
 
 		e.l.Info(fmt.Sprintf("indexed %v message(s) to index, updated %v message(s) on index, failed %v message(s), last insert %v",
 			bulkIndexer.Stats().NumIndexed, bulkIndexer.Stats().NumUpdated, bulkIndexer.Stats().NumFailed, lastInsert))
+
+		// 非同期で画像ジョブを登録する
+		if len(imageTasks) > 0 && e.imageSearchAvailable() {
+			e.enqueueImageTasks(imageTasks)
+		}
 	}()
 
 	for _, v := range messages {
 		if v.CreatedAt.After(lastSynced) {
-			doc, err := e.convertMessageCreated(v, message.Parse(v.Text), userCache)
+			parseResult := message.Parse(v.Text)
+			doc, attr, err := e.convertMessageCreated(ctx, v, parseResult, userCache)
 			if err != nil {
 				return err
+			}
+
+			// 画像が含まれている場合、非同期処理タスクを作成
+			for _, fileID := range attr.ImageFileIDs {
+				imageTasks = append(imageTasks, imageProcessTask{
+					MessageID: v.ID,
+					FileID:    fileID,
+				})
 			}
 
 			data, err := jsonutil.Marshal(*doc)
@@ -246,7 +339,7 @@ func syncNewMessages(e *esEngine, messages []*model.Message, lastInsert time.Tim
 				return err
 			}
 
-			err = bulkIndexer.Add(context.Background(), esutil.BulkIndexerItem{
+			err = bulkIndexer.Add(ctx, esutil.BulkIndexerItem{
 				Action:     "index",
 				DocumentID: v.ID.String(),
 				Body:       bytes.NewReader(data),
@@ -255,14 +348,14 @@ func syncNewMessages(e *esEngine, messages []*model.Message, lastInsert time.Tim
 				return err
 			}
 		} else {
-			doc := e.convertMessageUpdated(v, message.Parse(v.Text))
+			doc := e.convertMessageUpdated(ctx, v, message.Parse(v.Text))
 
 			data, err := jsonutil.Marshal(map[string]any{"doc": *doc})
 			if err != nil {
 				return err
 			}
 
-			err = bulkIndexer.Add(context.Background(), esutil.BulkIndexerItem{
+			err = bulkIndexer.Add(ctx, esutil.BulkIndexerItem{
 				Action:     "update",
 				DocumentID: v.ID.String(),
 				Body:       bytes.NewReader(data),
@@ -276,7 +369,7 @@ func syncNewMessages(e *esEngine, messages []*model.Message, lastInsert time.Tim
 	return nil
 }
 
-func syncDeletedMessages(e *esEngine, messages []*model.Message, lastDelete time.Time, lastSynced time.Time) (err error) {
+func syncDeletedMessages(ctx context.Context, e *esEngine, messages []*model.Message, lastDelete time.Time, lastSynced time.Time) (err error) {
 	bulkIndexer, err := esutil.NewBulkIndexer(esutil.BulkIndexerConfig{
 		Client: e.client,
 		Index:  getIndexName(esMessageIndex),
@@ -286,9 +379,12 @@ func syncDeletedMessages(e *esEngine, messages []*model.Message, lastDelete time
 	}
 
 	defer func() {
-		closeErr := bulkIndexer.Close(context.Background())
+		closeErr := bulkIndexer.Close(ctx)
 		if err != nil && closeErr != nil { // エラーが発生してからdeferに来た時、エラーの上書きを防ぐ
 			err = fmt.Errorf("error in bulk index: %w.\nerror in closing bulk indexer: %w", err, closeErr)
+			return
+		}
+		if err != nil {
 			return
 		}
 		if closeErr != nil {
@@ -304,7 +400,7 @@ func syncDeletedMessages(e *esEngine, messages []*model.Message, lastDelete time
 		if v.CreatedAt.After(lastSynced) {
 			continue
 		}
-		err = bulkIndexer.Add(context.Background(), esutil.BulkIndexerItem{
+		err = bulkIndexer.Add(ctx, esutil.BulkIndexerItem{
 			Action:     "delete",
 			DocumentID: v.ID.String(),
 		})
@@ -317,24 +413,28 @@ func syncDeletedMessages(e *esEngine, messages []*model.Message, lastDelete time
 }
 
 // lastInsertedUpdated esに存在している、updatedAtが一番新しいメッセージの値を取得します
-func (e *esEngine) lastInsertedUpdated() (time.Time, error) {
+func (e *esEngine) lastInsertedUpdated(ctx context.Context) (time.Time, error) {
 	sr, err := e.client.Search(
+		e.client.Search.WithContext(ctx),
 		e.client.Search.WithIndex(getIndexName(esMessageIndex)),
 		e.client.Search.WithSort("updatedAt:desc"),
-		e.client.Search.WithSize(1))
+		e.client.Search.WithSize(1),
+		e.client.Search.WithSource("updatedAt"))
 	if err != nil {
 		return time.Time{}, err
 	}
 	defer sr.Body.Close()
 
+	if sr.IsError() {
+		return time.Time{}, fmt.Errorf("failed to search last updated message: [%d] %s", sr.StatusCode, readESErrorBody(sr.Body))
+	}
+
 	var res esSearchResponse
-	err = jsonutil.Decode(sr.Body, &res)
-	if err != nil {
+	if err := jsonutil.Decode(sr.Body, &res); err != nil {
 		return time.Time{}, err
 	}
 
 	lastUpdatedDoc := res.Hits.Hits
-
 	if len(lastUpdatedDoc) == 0 {
 		return time.Time{}, nil
 	}

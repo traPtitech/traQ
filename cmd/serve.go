@@ -267,5 +267,10 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		s.L.Info("Message manager shutdown")
 		return err
 	})
+	eg.Go(func() error {
+		err := s.SS.Search.Close()
+		s.L.Info("Search shutdown")
+		return err
+	})
 	return eg.Wait()
 }

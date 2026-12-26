@@ -18,6 +18,9 @@ import (
 // ErrServiceUnavailable エラー 現在検索サービスが利用できません
 var ErrServiceUnavailable = errors.New("search service is unavailable")
 
+// ErrImageSearchUnavailable エラー 画像検索サービスが利用できません
+var ErrImageSearchUnavailable = errors.New("image search service is unavailable")
+
 // Engine 検索エンジンインターフェイス
 type Engine interface {
 	// Do 与えられたクエリで検索を実行します
@@ -26,6 +29,8 @@ type Engine interface {
 	Available() bool
 	// Close 検索サービスを終了します
 	Close() error
+	// HandleImageWebhook embedding-serverからの画像埋め込みジョブ通知を処理します
+	HandleImageWebhook(ctx context.Context, jobID uuid.UUID) error
 }
 
 // Query 検索クエリ
