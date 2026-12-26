@@ -7,17 +7,15 @@ If you want to contribute to traQ, then follow this section.
 - git
 - [mise](https://mise.jdx.dev/)
 
-### Windows
+Install Docker with the Compose plugin (`docker compose`) for the full stack.
+The standalone API and tests use these tools on each platform.
 
-Install PowerShell 7.2 or later and
-[WSL Containers](https://learn.microsoft.com/en-us/windows/wsl/tutorials/wsl-containers).
-Run the Windows commands in PowerShell. To run tests with the Go race
-detector, install a C compiler such as MinGW-w64 and make sure `gcc` is on PATH.
+- **Windows** — PowerShell 7.2 or later and
+  [WSL Containers](https://learn.microsoft.com/en-us/windows/wsl/tutorials/wsl-containers).
+- **Linux and macOS** — Bash and Docker.
 
-### Linux and macOS
-
-Install Bash and Docker with the Compose plugin (`docker compose`). To run
-tests with the Go race detector, install a C compiler.
+The Go race detector also requires a C compiler for tests. On Windows, install
+MinGW-w64 or another compatible compiler and make sure `gcc` is on PATH.
 
 ## Set up with mise
 
@@ -35,59 +33,41 @@ the available tasks.
 
 ## Run the local server
 
-### Windows
+Choose one of the following modes. Both use port 3000, so stop one before
+starting the other. Each mode keeps its own database and file storage.
 
-#### WSL Containers
+### Full stack
 
-Run `mise run up` to start MariaDB with `wslc` and run the API in the
-foreground at `http://localhost:3000`. Use `traq` for the initial username and
-password.
+Run `mise run up` to build and start the Docker Compose stack with the web UI
+and search. Open `http://localhost:3000` and sign in with `traq` as both the
+username and password. Run `mise run up` again to rebuild after code changes.
+Stop the stack with `mise run down`.
 
-Stop the API with Ctrl+C and run `mise run down` to stop MariaDB. Subsequent
-server runs reuse the development database.
+The stack also exposes these services.
 
-#### Docker Compose
-
-For the bundled UI and search, install Docker with the Compose plugin. Run
-`docker compose up -d --build` to start or rebuild the stack, and
-`docker compose down` to stop it.
-
-### Linux and macOS
-
-Run `mise run up` to build and start the Docker Compose stack with the bundled
-UI and search. Run the same command to rebuild traQ. Stop the stack with
-`mise run down`.
-
-### Docker Compose services
-
-- traQ at `http://localhost:3000`. The initial username and password are both
-  `traq`.
 - Adminer at `http://localhost:3001`.
 - traQ pprof at `http://localhost:6060`.
 - MariaDB on port `3002/tcp` with username `root`, password `password`, and
   database `traq`.
 
+### Standalone API
+
+Run `mise run serve` to start a dedicated MariaDB container and run the Go API
+in the foreground. Open `http://localhost:3000/api/ping` to check that it
+returns `OK`. In this mode, `GET /` returns `404 Not Found`.
+
+Press Ctrl+C to stop the API. MariaDB stays running for faster restarts.
+Run `mise run stop-dev-db` to stop MariaDB. The next run reuses the database
+volume and files in `dev/data/serve/storage`.
+
 ## Remove development data
 
-### Windows
-
-#### WSL Containers
-
-1. Stop the API with Ctrl+C and run `mise run down` to stop MariaDB.
-2. Run `wslc volume rm traq-wslc-dev-db` to remove the development database
-   volume.
-3. Remove the `dev/data/windows/storage` directory to delete stored files.
-4. Run `mise run up` to start with fresh data.
-
-#### Docker Compose
-
-1. Run `docker compose down --volumes` to remove the Compose volumes.
-2. Run `docker compose up -d --build` to start with fresh data.
-
-### Linux and macOS
-
-1. Run `mise run down -- --volumes` to remove the Compose volumes.
-2. Run `mise run up` to start with fresh data.
+- **Full stack** — Run `mise run down -- --volumes` to remove the Compose volumes.
+- **Standalone API** — Stop the API with Ctrl+C, run `mise run stop-dev-db`, delete
+  `dev/data/serve/storage`, and remove the database volume using the command
+  for your container runtime.
+  - Windows — `wslc volume rm traq-wslc-dev-db`
+  - Linux and macOS — `docker volume rm traq-serve-db`
 
 ## Run tests
 

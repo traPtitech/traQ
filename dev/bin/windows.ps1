@@ -1,7 +1,7 @@
 #Requires -Version 7.2
 param(
     [Parameter(Mandatory)]
-    [ValidateSet('serve', 'down', 'test')]
+    [ValidateSet('serve', 'stop-dev-db', 'test')]
     [string] $Action,
 
     [string] $MariaDBImage,
@@ -75,7 +75,7 @@ if (-not (Get-Command wslc -ErrorAction SilentlyContinue)) {
     throw 'Install or update WSL to get the wslc command.'
 }
 
-if ($Action -eq 'down') {
+if ($Action -eq 'stop-dev-db') {
     Remove-WslContainer $devDatabase
     exit 0
 }
@@ -141,17 +141,10 @@ try {
         $env:CGO_ENABLED = '1'
         go test ./... -race -shuffle=on
     } else {
-        $env:TRAQ_MARIADB_HOST = '127.0.0.1'
         $env:TRAQ_MARIADB_PORT = "$dbPort"
-        $env:TRAQ_MARIADB_USERNAME = 'root'
-        $env:TRAQ_MARIADB_PASSWORD = $dbPassword
-        $env:TRAQ_MARIADB_DATABASE = 'traq'
-        $env:TRAQ_STORAGE_TYPE = 'local'
-        $env:TRAQ_STORAGE_LOCAL_DIR = Join-Path (Get-Location) 'dev/data/windows/storage'
-        $env:CGO_ENABLED = '0'
         New-Item -ItemType Directory -Path $env:TRAQ_STORAGE_LOCAL_DIR -Force | Out-Null
 
-        go run . serve --dev --skip-init-emojis
+        go run -ldflags $env:DEV_LDFLAGS . serve --dev --skip-init-emojis
     }
 
     $exitCode = $LASTEXITCODE
