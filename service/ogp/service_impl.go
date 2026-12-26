@@ -37,7 +37,7 @@ type ServiceImpl struct {
 
 func NewServiceImpl(repo repository.Repository, logger *zap.Logger, config Config) (Service, error) {
 	s := &ServiceImpl{
-		parser: ogpparser.NewParser(config.YouTubeAPIKey, logger),
+		parser: ogpparser.NewParser(config, logger),
 		repo:   repo,
 		logger: logger,
 
@@ -139,7 +139,7 @@ func (s *ServiceImpl) getMetaOrCreate(ctx context.Context, urlStr string) (res f
 	}
 
 	// リクエストが成功した場合はキャッシュを作成
-	content := ogpparser.MergeDefaultPageMetaAndOpenGraph(og, meta)
+	content := s.parser.MergeDefaultPageMetaAndOpenGraph(og, meta)
 	cache, err = s.repo.CreateOgpCache(ctx, urlStr, content, DefaultCacheDuration)
 	if err != nil {
 		return fetchResult{}, err

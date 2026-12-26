@@ -30,6 +30,11 @@ type DefaultPageMeta struct {
 	Title, Description, URL, Image string
 }
 
+type Config struct {
+	YouTubeAPIKey string
+	UserAgents    map[string]string
+}
+
 // Parser URLからOGPとページのメタデータを取得する。
 type Parser struct {
 	client        *http.Client
@@ -37,14 +42,17 @@ type Parser struct {
 	logger        *zap.Logger
 }
 
-func NewParser(youtubeAPIKey string, logger *zap.Logger) *Parser {
+func NewParser(config Config, logger *zap.Logger) *Parser {
 	if logger == nil {
 		logger = zap.NewNop()
 	}
 
+	c := client
+	c.Transport = newUserAgentTransport(client.Transport, config.UserAgents)
+
 	return &Parser{
-		client:        &client,
-		youtubeAPIKey: youtubeAPIKey,
+		client:        &c,
+		youtubeAPIKey: config.YouTubeAPIKey,
 		logger:        logger,
 	}
 }
@@ -63,8 +71,6 @@ func (p *Parser) ParseMetaForURL(u *url.URL) (*opengraph.OpenGraph, *DefaultPage
 	if err != nil {
 		return nil, nil, ErrNetwork
 	}
-
-	req.Header.Add("user-agent", userAgent)
 
 	resp, err := p.client.Do(req)
 	if err != nil {

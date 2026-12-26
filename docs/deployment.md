@@ -173,9 +173,22 @@ livekit:
   # LiveKit api secret
   apiSecret: livekitAPISecret
 
-# (optional) YouTube Data API v3 key for link previews (TRAQ_OGP_YOUTUBE_APIKEY).
-# If unset or the API request fails, traQ reads metadata from the HTML page.
+# (optional) OGP link previews
 ogp:
+  # Override the User-Agent for link previews by hostname.
+  # Each request, including redirects, uses the destination hostname, ignoring case and port.
+  # Exact matches take priority, followed by the longest matching wildcard suffix.
+  # "*.example.com" matches subdomains at any depth. Configure example.com separately.
+  # An empty value or no match selects the default traQ User-Agent.
+  # userAgents:
+  #   - host: example.com
+  #     value: "ExampleBot/1.0"
+  #   - host: "*.example.com"
+  #     value: "ExampleBot/1.0"
+  #   - host: api.example.com
+  #     value: ""
+
+  # YouTube Data API v3 key (TRAQ_OGP_YOUTUBE_APIKEY). Falls back to HTML when unset or failed.
   youtube:
     apiKey: ""
 

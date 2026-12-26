@@ -180,7 +180,6 @@ func (p *Parser) fetchYouTubeVideoInfo(id string) (*youtubeVideo, int, error) {
 		"part": {"snippet,status"},
 		"id":   {id},
 	}.Encode()
-	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("X-Goog-Api-Key", p.youtubeAPIKey)
 
 	// APIキーを転送しないよう、共有Transportを使いつつこのリクエストだけリダイレクトを禁止する。

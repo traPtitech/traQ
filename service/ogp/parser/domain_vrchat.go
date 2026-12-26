@@ -55,7 +55,6 @@ func (p *Parser) fetchVRChatWorldInfo(worldID string) (*VRChatAPIWorldResponse, 
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", userAgent)
 	resp, err := p.client.Do(req)
 	if err != nil {
 		return nil, ErrNetwork

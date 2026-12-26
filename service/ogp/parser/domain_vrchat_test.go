@@ -14,13 +14,13 @@ func TestVRChatExplicitPort(t *testing.T) {
 	u, err := url.Parse("https://vrchat.com:8443/home/world/wrld_test")
 	require.NoError(t, err)
 
-	_, _, isSpecialDomain, err := NewParser("", nil).FetchSpecialDomainInfo(u)
+	_, _, isSpecialDomain, err := NewParser(Config{}, nil).FetchSpecialDomainInfo(u)
 	require.NoError(t, err)
 	assert.False(t, isSpecialDomain)
 }
 
 func Test_fetchVRChatWorldInfo(t *testing.T) {
-	p := NewParser("", nil)
+	p := NewParser(Config{}, nil)
 
 	tests := []struct {
 		name    string

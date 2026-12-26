@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"image"
+	"strings"
 	"time"
 
 	"cloud.google.com/go/profiler"
@@ -216,6 +217,11 @@ type Config struct {
 
 	// OGP OGP設定
 	OGP struct {
+		UserAgents []struct {
+			Host  string `mapstructure:"host" yaml:"host"`
+			Value string `mapstructure:"value" yaml:"value"`
+		} `mapstructure:"userAgents" yaml:"userAgents"`
+
 		// YouTube YouTube設定
 		YouTube struct {
 			// APIKey YouTube Data APIのAPIキー
@@ -503,7 +509,14 @@ func provideESEngineConfig(c *Config) search.ESEngineConfig {
 }
 
 func provideOGPConfig(c *Config) ogp.Config {
+	agents := make(map[string]string, len(c.OGP.UserAgents))
+
+	for _, rule := range c.OGP.UserAgents {
+		agents[strings.ToLower(strings.TrimSpace(rule.Host))] = strings.TrimSpace(rule.Value)
+	}
+
 	return ogp.Config{
+		UserAgents:    agents,
 		YouTubeAPIKey: c.OGP.YouTube.APIKey,
 	}
 }
