@@ -48,7 +48,7 @@ func NewUnreadMessageCounter(db *gorm.DB, hub *hub.Hub) (UnreadMessageCounter, e
 	}
 
 	go func() {
-		for e := range hub.Subscribe(8, event.MessageUnread, event.ChannelRead, event.MessageDeleted).Receiver {
+		for e := range hub.Subscribe(8, event.MessageUnread, event.ChannelRead, event.MessageDeleted, event.UnreadsDeleted).Receiver {
 			switch e.Topic() {
 			case event.MessageUnread:
 				impl.Inc(event.MustPayload[event.MessageUnreadPayload](e.Fields).UserID, 1)
@@ -57,6 +57,8 @@ func NewUnreadMessageCounter(db *gorm.DB, hub *hub.Hub) (UnreadMessageCounter, e
 				impl.Dec(p.UserID, p.ReadMessagesNum)
 			case event.MessageDeleted:
 				impl.DecMultiple(event.MustPayload[event.MessageDeletedPayload](e.Fields).DeletedUnreads)
+			case event.UnreadsDeleted:
+				impl.DecMultiple(event.MustPayload[event.UnreadsDeletedPayload](e.Fields).DeletedUnreads)
 			}
 		}
 	}()

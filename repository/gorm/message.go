@@ -475,6 +475,42 @@ func (repo *Repository) ReadChannel(ctx context.Context, query repository.ReadCh
 	return nil
 }
 
+// DeleteDeactivatedUserUnreads implements MessageRepository interface.
+func (repo *Repository) DeleteDeactivatedUserUnreads(ctx context.Context, limit int) (int, error) {
+	if limit <= 0 {
+		return 0, repository.ArgError("limit", "must be positive")
+	}
+
+	var unreads []*model.Unread
+	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// 削除が終わるまで凍結解除を待たせる。未読がないユーザーは対象から外す。
+		var userIDs []uuid.UUID
+		err := forShare(tx).Model(&model.User{}).
+			Where("status = ?", model.UserAccountStatusDeactivated).
+			Where("EXISTS (SELECT 1 FROM unreads WHERE unreads.user_id = users.id)").
+			Limit(limit).
+			Pluck("id", &userIDs).Error
+		if err != nil || len(userIDs) == 0 {
+			return err
+		}
+
+		// 複合主キーを大量に列挙せず、実際に削除した行だけをカウンターに渡す。
+		return tx.Raw(`
+			DELETE FROM unreads
+			WHERE user_id IN ?
+			LIMIT ?
+			RETURNING user_id, channel_id, message_id
+		`, userIDs, limit).Scan(&unreads).Error
+	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return 0, err
+	}
+	if len(unreads) > 0 {
+		event.Publish(repo.hub, event.UnreadsDeletedPayload{DeletedUnreads: unreads})
+	}
+	return len(unreads), nil
+}
+
 // GetChannelLatestMessages implements MessageRepository interface.
 func (repo *Repository) GetChannelLatestMessages(ctx context.Context, query repository.ChannelLatestMessagesQuery) ([]*model.Message, error) {
 	var messages []*model.Message

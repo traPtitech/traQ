@@ -106,6 +106,12 @@ type MessageRepository interface {
 	// ReadChannel は指定した範囲の未読を削除します。Until の省略時はチャンネル全体が対象です。
 	// 指定した境界が対象チャンネルに存在しない場合は ErrNotFound を返します。
 	ReadChannel(ctx context.Context, query ReadChannelQuery) error
+	// DeleteDeactivatedUserUnreads 凍結中のユーザーの未読レコードを最大limit件削除します
+	//
+	// 成功した場合、削除した件数とnilを返します。
+	// limitが非正の場合、ArgErrorを返します。
+	// DBによるエラーを返すことがあります。
+	DeleteDeactivatedUserUnreads(ctx context.Context, limit int) (int, error)
 	// GetUserUnreadChannels 指定したユーザーの未読チャンネル一覧を取得します
 	//
 	// 成功した場合、UserUnreadChannelの配列とnilを返します。

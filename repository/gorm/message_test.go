@@ -461,6 +461,94 @@ func TestRepositoryImpl_ReadChannelUntil(t *testing.T) {
 	assert.False(remaining[0].Noticeable)
 }
 
+func TestRepositoryImpl_DeleteDeactivatedUserUnreads(t *testing.T) {
+	t.Parallel()
+	// Use a dedicated database because the deletion operates across all users.
+	repo, assert, require, active, channel := setupWithUserAndChannel(t, ex4, false)
+	sub := repo.(*Repository).hub.Subscribe(8, event.UnreadsDeleted)
+	defer repo.(*Repository).hub.Unsubscribe(sub)
+	deactivated := []model.UserInfo{
+		mustMakeUser(t, repo, rand, false),
+		mustMakeUser(t, repo, rand, true),
+	}
+	suspended := mustMakeUser(t, repo, rand, false)
+	channel2 := mustMakeChannel(t, repo, rand)
+	db := getDB(repo)
+
+	for i := range 5 {
+		ch := channel
+		if i%2 != 0 {
+			ch = channel2
+		}
+		msg := mustMakeMessage(t, repo, active.GetID(), ch.ID)
+		require.NoError(repo.SetMessageUnreads(t.Context(), map[uuid.UUID]bool{
+			deactivated[i%2].GetID(): i%2 == 0,
+			active.GetID():           false,
+			suspended.GetID():        true,
+		}, msg.ID))
+	}
+	for _, user := range deactivated {
+		require.NoError(db.Model(&model.User{}).Where("id = ?", user.GetID()).Update("status", model.UserAccountStatusDeactivated).Error)
+	}
+	require.NoError(db.Model(&model.User{}).Where("id = ?", active.GetID()).Update("status", model.UserAccountStatusActive).Error)
+	require.NoError(db.Model(&model.User{}).Where("id = ?", suspended.GetID()).Update("status", model.UserAccountStatusSuspended).Error)
+
+	remaining := func() int {
+		return count(t, db.Model(&model.Unread{}).Where("user_id IN ?", []uuid.UUID{deactivated[0].GetID(), deactivated[1].GetID()}))
+	}
+	for _, limit := range []int{0, -1} {
+		deleted, err := repo.DeleteDeactivatedUserUnreads(t.Context(), limit)
+		assert.Zero(deleted)
+		assert.True(repository.IsArgError(err), "expected ArgError, got %v", err)
+		assert.Equal(5, remaining())
+	}
+
+	for i, expected := range []int{2, 2, 1, 0} {
+		deleted, err := repo.DeleteDeactivatedUserUnreads(t.Context(), 2)
+		require.NoError(err)
+		assert.Equal(expected, deleted)
+		if expected > 0 {
+			select {
+			case ev := <-sub.Receiver:
+				unreads := event.MustPayload[event.UnreadsDeletedPayload](ev.Fields).DeletedUnreads
+				require.Len(unreads, deleted)
+				for _, unread := range unreads {
+					assert.Contains([]uuid.UUID{deactivated[0].GetID(), deactivated[1].GetID()}, unread.UserID)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("missing unread deletion event")
+			}
+		}
+		assert.Equal(max(5-(i+1)*2, 0), remaining())
+		assert.Equal(5, count(t, db.Model(&model.Unread{}).Where("user_id = ?", active.GetID())))
+		assert.Equal(5, count(t, db.Model(&model.Unread{}).Where("user_id = ?", suspended.GetID())))
+	}
+
+	deleted, err := repo.DeleteDeactivatedUserUnreads(t.Context(), 10)
+	require.NoError(err)
+	assert.Zero(deleted)
+	select {
+	case <-sub.Receiver:
+		t.Fatal("unexpected unread deletion event for an empty batch")
+	default:
+	}
+
+	// バッチの合間に凍結を解除したユーザーの残りの未読は削除しない。
+	id := deactivated[0].GetID()
+	for range 2 {
+		msg := mustMakeMessage(t, repo, active.GetID(), channel.ID)
+		mustMakeMessageUnread(t, repo, id, msg.ID)
+	}
+	deleted, err = repo.DeleteDeactivatedUserUnreads(t.Context(), 1)
+	require.NoError(err)
+	require.Equal(1, deleted)
+	require.NoError(db.Model(&model.User{}).Where("id = ?", id).Update("status", model.UserAccountStatusActive).Error)
+	deleted, err = repo.DeleteDeactivatedUserUnreads(t.Context(), 1)
+	require.NoError(err)
+	assert.Zero(deleted)
+	assert.Equal(1, remaining())
+}
+
 func TestRepositoryImpl_GetChannelLatestMessages(t *testing.T) {
 	t.Parallel()
 	repo, _, _, user := setupWithUser(t, ex1, false)

@@ -68,6 +68,21 @@ func (mr *MockMessageRepositoryMockRecorder) CreateMessage(ctx, userID, channelI
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateMessage", reflect.TypeOf((*MockMessageRepository)(nil).CreateMessage), ctx, userID, channelID, text)
 }
 
+// DeleteDeactivatedUserUnreads mocks base method.
+func (m *MockMessageRepository) DeleteDeactivatedUserUnreads(ctx context.Context, limit int) (int, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteDeactivatedUserUnreads", ctx, limit)
+	ret0, _ := ret[0].(int)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// DeleteDeactivatedUserUnreads indicates an expected call of DeleteDeactivatedUserUnreads.
+func (mr *MockMessageRepositoryMockRecorder) DeleteDeactivatedUserUnreads(ctx, limit interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteDeactivatedUserUnreads", reflect.TypeOf((*MockMessageRepository)(nil).DeleteDeactivatedUserUnreads), ctx, limit)
+}
+
 // DeleteMessage mocks base method.
 func (m *MockMessageRepository) DeleteMessage(ctx context.Context, messageID uuid.UUID) error {
 	m.ctrl.T.Helper()

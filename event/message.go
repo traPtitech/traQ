@@ -45,6 +45,13 @@ type MessageUnreadPayload struct {
 
 func (MessageUnreadPayload) TopicName() string { return MessageUnread }
 
+// UnreadsDeletedPayload UnreadsDeleted のペイロード
+type UnreadsDeletedPayload struct {
+	DeletedUnreads []*model.Unread `hub:"deleted_unreads"`
+}
+
+func (UnreadsDeletedPayload) TopicName() string { return UnreadsDeleted }
+
 // MessageStampedPayload MessageStamped のペイロード
 type MessageStampedPayload struct {
 	MessageID uuid.UUID `hub:"message_id"`
@@ -95,6 +102,7 @@ var (
 	_ Payload = MessageUpdatedPayload{}
 	_ Payload = MessageDeletedPayload{}
 	_ Payload = MessageUnreadPayload{}
+	_ Payload = UnreadsDeletedPayload{}
 	_ Payload = MessageStampedPayload{}
 	_ Payload = MessageUnstampedPayload{}
 	_ Payload = MessagePinnedPayload{}
