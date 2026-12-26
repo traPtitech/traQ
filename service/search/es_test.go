@@ -215,6 +215,8 @@ func TestESEngine_LastInsertedUpdated(t *testing.T) {
 		{"empty index", http.StatusOK, `{"hits":{"hits":[]}}`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			client, err := elasticsearch.NewClient(elasticsearch.Config{
 				Transport: searchTestTransport(func(*http.Request) (*http.Response, error) {
 					return &http.Response{
