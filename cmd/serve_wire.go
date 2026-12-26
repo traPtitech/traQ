@@ -44,6 +44,7 @@ func newServer(hub *hub.Hub, db *gorm.DB, repo repository.Repository, fs storage
 		imaging.NewProcessor,
 		notification.NewService,
 		unread.NewService,
+		provideOGPConfig,
 		ogp.NewServiceImpl,
 		rbac2.New,
 		viewer.NewManager,

@@ -68,6 +68,21 @@ func (mr *MockMessageRepositoryMockRecorder) CreateMessage(ctx, userID, channelI
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateMessage", reflect.TypeOf((*MockMessageRepository)(nil).CreateMessage), ctx, userID, channelID, text)
 }
 
+// DeleteDeactivatedUserUnreads mocks base method.
+func (m *MockMessageRepository) DeleteDeactivatedUserUnreads(ctx context.Context, limit int) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteDeactivatedUserUnreads", ctx, limit)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// DeleteDeactivatedUserUnreads indicates an expected call of DeleteDeactivatedUserUnreads.
+func (mr *MockMessageRepositoryMockRecorder) DeleteDeactivatedUserUnreads(ctx, limit interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteDeactivatedUserUnreads", reflect.TypeOf((*MockMessageRepository)(nil).DeleteDeactivatedUserUnreads), ctx, limit)
+}
+
 // DeleteMessage mocks base method.
 func (m *MockMessageRepository) DeleteMessage(ctx context.Context, messageID uuid.UUID) error {
 	m.ctrl.T.Helper()
@@ -80,20 +95,6 @@ func (m *MockMessageRepository) DeleteMessage(ctx context.Context, messageID uui
 func (mr *MockMessageRepositoryMockRecorder) DeleteMessage(ctx, messageID interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteMessage", reflect.TypeOf((*MockMessageRepository)(nil).DeleteMessage), ctx, messageID)
-}
-
-// DeleteUnreadsByChannelID mocks base method.
-func (m *MockMessageRepository) DeleteUnreadsByChannelID(ctx context.Context, channelID, userID uuid.UUID) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "DeleteUnreadsByChannelID", ctx, channelID, userID)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// DeleteUnreadsByChannelID indicates an expected call of DeleteUnreadsByChannelID.
-func (mr *MockMessageRepositoryMockRecorder) DeleteUnreadsByChannelID(ctx, channelID, userID interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteUnreadsByChannelID", reflect.TypeOf((*MockMessageRepository)(nil).DeleteUnreadsByChannelID), ctx, channelID, userID)
 }
 
 // GetChannelLatestMessages mocks base method.
@@ -204,33 +205,32 @@ func (mr *MockMessageRepositoryMockRecorder) GetUserUnreadChannels(ctx, userID i
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetUserUnreadChannels", reflect.TypeOf((*MockMessageRepository)(nil).GetUserUnreadChannels), ctx, userID)
 }
 
-// DeleteDeactivatedUserUnreads mocks base method.
-func (m *MockMessageRepository) DeleteDeactivatedUserUnreads(ctx context.Context, limit int) (int64, error) {
+// ReadChannel mocks base method.
+func (m *MockMessageRepository) ReadChannel(ctx context.Context, query repository.ReadChannelQuery) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "DeleteDeactivatedUserUnreads", ctx, limit)
-	ret0, _ := ret[0].(int64)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// DeleteDeactivatedUserUnreads indicates an expected call of DeleteDeactivatedUserUnreads.
-func (mr *MockMessageRepositoryMockRecorder) DeleteDeactivatedUserUnreads(ctx, limit interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteDeactivatedUserUnreads", reflect.TypeOf((*MockMessageRepository)(nil).DeleteDeactivatedUserUnreads), ctx, limit)
-}
-
-// RemoveStampFromMessage mocks base method.
-func (m *MockMessageRepository) RemoveStampFromMessage(ctx context.Context, messageID, stampID, userID uuid.UUID) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "RemoveStampFromMessage", ctx, messageID, stampID, userID)
+	ret := m.ctrl.Call(m, "ReadChannel", ctx, query)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
-// RemoveStampFromMessage indicates an expected call of RemoveStampFromMessage.
-func (mr *MockMessageRepositoryMockRecorder) RemoveStampFromMessage(ctx, messageID, stampID, userID interface{}) *gomock.Call {
+// ReadChannel indicates an expected call of ReadChannel.
+func (mr *MockMessageRepositoryMockRecorder) ReadChannel(ctx, query interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RemoveStampFromMessage", reflect.TypeOf((*MockMessageRepository)(nil).RemoveStampFromMessage), ctx, messageID, stampID, userID)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReadChannel", reflect.TypeOf((*MockMessageRepository)(nil).ReadChannel), ctx, query)
+}
+
+// RemoveStampsFromMessage mocks base method.
+func (m *MockMessageRepository) RemoveStampsFromMessage(ctx context.Context, messageID, stampID uuid.UUID, userIDs []uuid.UUID) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "RemoveStampsFromMessage", ctx, messageID, stampID, userIDs)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// RemoveStampsFromMessage indicates an expected call of RemoveStampsFromMessage.
+func (mr *MockMessageRepositoryMockRecorder) RemoveStampsFromMessage(ctx, messageID, stampID, userIDs interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RemoveStampsFromMessage", reflect.TypeOf((*MockMessageRepository)(nil).RemoveStampsFromMessage), ctx, messageID, stampID, userIDs)
 }
 
 // SetMessageUnreads mocks base method.

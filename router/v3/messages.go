@@ -1,10 +1,13 @@
 package v3
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 
 	vd "github.com/go-ozzo/ozzo-validation/v4"
+	"github.com/gofrs/uuid"
 	"github.com/labstack/echo/v5"
 
 	"github.com/traPtitech/traQ/model"
@@ -13,7 +16,19 @@ import (
 	"github.com/traPtitech/traQ/router/extension/herror"
 	"github.com/traPtitech/traQ/service/message"
 	"github.com/traPtitech/traQ/service/search"
+	"github.com/traPtitech/traQ/utils/optional"
+	"github.com/traPtitech/traQ/utils/validator"
 )
+
+type DeleteStampsQuery struct {
+	UserIDs []uuid.UUID `query:"userIds"`
+}
+
+func (q DeleteStampsQuery) Validate() error {
+	return vd.ValidateStruct(&q,
+		vd.Field(&q.UserIDs, vd.Each(validator.NotNilUUID)),
+	)
+}
 
 // GetMyUnreadChannels GET /users/me/unread
 func (h *Handlers) GetMyUnreadChannels(c *echo.Context) error {
@@ -27,12 +42,67 @@ func (h *Handlers) GetMyUnreadChannels(c *echo.Context) error {
 	return c.JSON(http.StatusOK, list)
 }
 
+func parseReadChannelUntil(rawQuery string) (optional.Of[uuid.UUID], error) {
+	var until optional.Of[uuid.UUID]
+
+	// 不正なクエリを省略と解釈するとチャンネル全体が既読になってしまう
+	params, err := url.ParseQuery(rawQuery)
+	if err != nil {
+		return until, err
+	}
+
+	values, ok := params["until"]
+	if !ok {
+		return until, nil
+	}
+
+	if len(values) != 1 {
+		return until, errors.New("invalid until")
+	}
+
+	id, err := uuid.FromString(values[0])
+	if err != nil || id == uuid.Nil {
+		return until, errors.New("invalid until")
+	}
+
+	return optional.From(id), nil
+}
+
 // ReadChannel DELETE /users/me/unread/:channelID
 func (h *Handlers) ReadChannel(c *echo.Context) error {
+	ctx := c.Request().Context()
 	userID := getRequestUserID(c)
 	channelID := getParamAsUUID(c, consts.ParamChannelID)
+	if channelID == uuid.Nil {
+		return herror.BadRequest("invalid channelId")
+	}
 
-	if err := h.Repo.DeleteUnreadsByChannelID(c.Request().Context(), channelID, userID); err != nil {
+	until, err := parseReadChannelUntil(c.QueryString())
+	if err != nil {
+		return herror.BadRequest(err)
+	}
+
+	if until.Valid {
+		accessible, err := h.ChannelManager.IsChannelAccessibleToUser(ctx, userID, channelID)
+		if err != nil {
+			return herror.InternalServerError(err)
+		}
+
+		if !accessible {
+			return herror.NotFound()
+		}
+	}
+
+	err = h.Repo.ReadChannel(ctx, repository.ReadChannelQuery{
+		UserID:    userID,
+		ChannelID: channelID,
+		Until:     until,
+	})
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return herror.NotFound()
+		}
+
 		return herror.InternalServerError(err)
 	}
 
@@ -63,7 +133,7 @@ func (h *Handlers) SearchMessages(c *echo.Context) error {
 	}
 
 	// 仮置き
-	r, err := h.SearchEngine.Do(&q)
+	r, err := h.SearchEngine.Do(ctx, &q)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -285,16 +355,23 @@ func (h *Handlers) AddMessageStamp(c *echo.Context) error {
 
 // RemoveMessageStamp DELETE /messages/:messageID/stamps/:stampID
 func (h *Handlers) RemoveMessageStamp(c *echo.Context) error {
+	var q DeleteStampsQuery
+	if err := bindAndValidate(c, &q); err != nil {
+		return herror.BadRequest(err)
+	}
+
 	ctx := c.Request().Context()
 	userID := getRequestUserID(c)
 	messageID := getParamAsUUID(c, consts.ParamMessageID)
 	stampID := getParamAsUUID(c, consts.ParamStampID)
 
 	// スタンプをメッセージから削除
-	if err := h.MessageManager.RemoveStamps(ctx, messageID, stampID, userID); err != nil {
+	if err := h.MessageManager.RemoveStamps(ctx, messageID, stampID, userID, q.UserIDs); err != nil {
 		switch err {
 		case message.ErrChannelArchived:
 			return herror.BadRequest("the channel of this message has been archived")
+		case message.ErrForbiddenRemoveStamp:
+			return herror.Forbidden("you are not allowed to remove this stamp")
 		default:
 			return herror.InternalServerError(err)
 		}
