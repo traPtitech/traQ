@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 
 	vd "github.com/go-ozzo/ozzo-validation/v4"
 	"github.com/gofrs/uuid"
@@ -154,16 +155,29 @@ func (h *Handlers) GetMessage(c *echo.Context) error {
 	return c.JSON(http.StatusOK, getParamMessage(c))
 }
 
-// PostMessageRequest POST /channels/:channelID/messages等リクエストボディ
-type PostMessageRequest struct {
+type EditMessageRequest struct {
 	Content string `json:"content"`
 	Embed   bool   `json:"embed" query:"embed"`
-	Nonce   string `json:"nonce"`
+}
+
+func (r EditMessageRequest) Validate() error {
+	return vd.ValidateStruct(&r,
+		vd.Field(&r.Content, vd.Required, vd.RuneLength(1, 10000)),
+	)
+}
+
+var messageNoncePattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,32}$`)
+
+// PostMessageRequest POST /channels/:channelID/messages等リクエストボディ
+type PostMessageRequest struct {
+	EditMessageRequest
+	Nonce *string `json:"nonce,omitempty"`
 }
 
 func (r PostMessageRequest) Validate() error {
 	return vd.ValidateStruct(&r,
-		vd.Field(&r.Content, vd.Required, vd.RuneLength(1, 10000)),
+		vd.Field(&r.EditMessageRequest),
+		vd.Field(&r.Nonce, vd.NilOrNotEmpty, vd.Match(messageNoncePattern)),
 	)
 }
 
@@ -173,15 +187,9 @@ func (h *Handlers) EditMessage(c *echo.Context) error {
 	userID := getRequestUserID(c)
 	m := getParamMessage(c)
 
-	var req PostMessageRequest
+	var req EditMessageRequest
 	if err := bindAndValidate(c, &req); err != nil {
 		return err
-	}
-
-	if req.Nonce != "" {
-		if !h.NonceManager.NonceChecker(req.Nonce) {
-			return herror.BadRequest("this nonce is duplicated")
-		}
 	}
 
 	// 他人のテキストは編集できない
@@ -416,8 +424,8 @@ func (h *Handlers) PostMessage(c *echo.Context) error {
 		return err
 	}
 
-	if req.Nonce != "" {
-		if !h.NonceManager.NonceChecker(req.Nonce) {
+	if req.Nonce != nil {
+		if !h.NonceManager.NonceChecker(*req.Nonce) {
 			return herror.BadRequest("this nonce is duplicated")
 		}
 	}
@@ -469,8 +477,8 @@ func (h *Handlers) PostDirectMessage(c *echo.Context) error {
 		return err
 	}
 
-	if req.Nonce != "" {
-		if !h.NonceManager.NonceChecker(req.Nonce) {
+	if req.Nonce != nil {
+		if !h.NonceManager.NonceChecker(*req.Nonce) {
 			return herror.BadRequest("this nonce is duplicated")
 		}
 	}
