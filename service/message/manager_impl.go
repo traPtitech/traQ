@@ -164,7 +164,7 @@ func (m *manager) GetTimeline(ctx context.Context, query TimelineQuery, requeste
 	records := make([]*DetailedMessage, len(messages))
 	attachments := []uuid.UUID{}
 	citations := []uuid.UUID{}
-	if query.IncludeAttachments || query.IncludeQuotes {
+	if (!query.DisablePreload) && (query.IncludeAttachments || query.IncludeQuotes) {
 		for _, mm := range messages {
 			result := messageParser.Parse(mm.Text)
 			if query.IncludeAttachments {
