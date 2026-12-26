@@ -1,8 +1,7 @@
 // Package ogp はリンクプレビュー用のメタデータを取得する。
 package ogp
 
+import ogpparser "github.com/traPtitech/traQ/service/ogp/parser"
+
 // Config OGP取得設定
-type Config struct {
-	// YouTubeAPIKey YouTube Data APIのAPIキー（未設定の場合はHTMLからOGPを取得する）
-	YouTubeAPIKey string
-}
+type Config = ogpparser.Config

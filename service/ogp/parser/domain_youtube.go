@@ -44,15 +44,14 @@ type youtubeVideo struct {
 	} `json:"status"`
 }
 
-// FetchYouTubeInfo YouTube Data APIから動画のOGPを取得する。
-func (p *Parser) FetchYouTubeInfo(u *url.URL) (*opengraph.OpenGraph, *DefaultPageMeta, error) {
+func (p *Parser) fetchYouTubeMeta(u *url.URL) (*opengraph.OpenGraph, *DefaultPageMeta, error) {
 	if p.youtubeAPIKey == "" {
-		return nil, nil, ErrDomainRequest
+		return p.fetchHTML(u)
 	}
 
 	id := extractYouTubeVideoID(u)
 	if id == "" {
-		return nil, nil, ErrDomainRequest
+		return p.fetchHTML(u)
 	}
 
 	item, status, err := p.fetchYouTubeVideoInfo(id)
@@ -65,7 +64,7 @@ func (p *Parser) FetchYouTubeInfo(u *url.URL) (*opengraph.OpenGraph, *DefaultPag
 			p.logger.Warn("YouTube Data API request failed, falling back to HTML", fields...)
 		}
 
-		return nil, nil, err
+		return p.fetchHTML(u)
 	}
 
 	og := &opengraph.OpenGraph{
@@ -136,7 +135,7 @@ func extractYouTubeVideoID(u *url.URL) string {
 	}
 
 	path := strings.TrimSuffix(u.Path, "/")
-	host := strings.ToLower(u.Host)
+	host := normalizeHostname(u.Host)
 	if !isYouTubeHost(host) {
 		return ""
 	}
@@ -180,7 +179,6 @@ func (p *Parser) fetchYouTubeVideoInfo(id string) (*youtubeVideo, int, error) {
 		"part": {"snippet,status"},
 		"id":   {id},
 	}.Encode()
-	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("X-Goog-Api-Key", p.youtubeAPIKey)
 
 	// APIキーを転送しないよう、共有Transportを使いつつこのリクエストだけリダイレクトを禁止する。

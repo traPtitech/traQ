@@ -28,6 +28,13 @@ var requestLimiter = semaphore.NewWeighted(concurrentRequestLimit)
 
 type DefaultPageMeta struct {
 	Title, Description, URL, Image string
+	// RetrySoon は代替のメタデータを返し、短時間での再取得を促す。
+	RetrySoon bool
+}
+
+type Config struct {
+	YouTubeAPIKey string
+	UserAgents    map[string]string
 }
 
 // Parser URLからOGPとページのメタデータを取得する。
@@ -37,14 +44,17 @@ type Parser struct {
 	logger        *zap.Logger
 }
 
-func NewParser(youtubeAPIKey string, logger *zap.Logger) *Parser {
+func NewParser(config Config, logger *zap.Logger) *Parser {
 	if logger == nil {
 		logger = zap.NewNop()
 	}
 
+	c := client
+	c.Transport = newUserAgentTransport(client.Transport, config.UserAgents)
+
 	return &Parser{
-		client:        &client,
-		youtubeAPIKey: youtubeAPIKey,
+		client:        &c,
+		youtubeAPIKey: config.YouTubeAPIKey,
 		logger:        logger,
 	}
 }
@@ -54,17 +64,14 @@ func (p *Parser) ParseMetaForURL(u *url.URL) (*opengraph.OpenGraph, *DefaultPage
 	_ = requestLimiter.Acquire(context.Background(), 1)
 	defer requestLimiter.Release(1)
 
-	og, meta, isSpecialDomain, err := p.FetchSpecialDomainInfo(u)
-	if isSpecialDomain && err == nil {
-		return og, meta, nil
-	}
+	return p.fetchMeta(u)
+}
 
-	req, err := http.NewRequest("GET", u.String(), nil)
+func (p *Parser) fetchHTML(u *url.URL) (*opengraph.OpenGraph, *DefaultPageMeta, error) {
+	req, err := http.NewRequest(http.MethodGet, u.String(), nil)
 	if err != nil {
 		return nil, nil, ErrNetwork
 	}
-
-	req.Header.Add("user-agent", userAgent)
 
 	resp, err := p.client.Do(req)
 	if err != nil {
@@ -83,7 +90,7 @@ func (p *Parser) ParseMetaForURL(u *url.URL) (*opengraph.OpenGraph, *DefaultPage
 		return nil, nil, ErrContentTypeNotSupported
 	}
 
-	og, meta, err = parseBody(resp.Body, resp.Header.Get("Content-Type"))
+	og, meta, err := parseBody(resp.Body, resp.Header.Get("Content-Type"))
 	if err != nil {
 		return nil, nil, err
 	}

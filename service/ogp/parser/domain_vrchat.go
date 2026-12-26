@@ -24,29 +24,25 @@ type VRChatAPIWorldResponse struct {
 	ThumbnailImageURL string `json:"thumbnailImageUrl"`
 }
 
-func (p *Parser) FetchVRChatInfo(url *url.URL) (*opengraph.OpenGraph, *DefaultPageMeta, error) {
-	splitPath := strings.Split(url.Path, "/")
-
-	if len(splitPath) >= 4 && splitPath[1] == "home" && splitPath[2] == "world" && strings.HasPrefix(splitPath[3], "wrld_") {
-		worldID := splitPath[3]
-		info, err := p.fetchVRChatWorldInfo(worldID)
-		if err != nil {
-			return nil, nil, err
-		}
-
-		og := opengraph.OpenGraph{
-			Title:       fmt.Sprintf("%s - VRChat", info.Name),
-			Description: info.Description,
-			URL:         url.String(),
-			Images: []*image.Image{{
-				URL: info.ThumbnailImageURL,
-			}},
-		}
-		meta := DefaultPageMeta{}
-		return &og, &meta, nil
+func (p *Parser) fetchVRChatMeta(u *url.URL) (*opengraph.OpenGraph, *DefaultPageMeta, error) {
+	parts := strings.Split(u.Path, "/")
+	if len(parts) < 4 || parts[1] != "home" || parts[2] != "world" || !strings.HasPrefix(parts[3], "wrld_") {
+		return p.fetchHTML(u)
 	}
 
-	return nil, nil, ErrDomainRequest
+	info, err := p.fetchVRChatWorldInfo(parts[3])
+	if err != nil {
+		return p.fetchHTML(u)
+	}
+
+	og := &opengraph.OpenGraph{
+		Title:       fmt.Sprintf("%s - VRChat", info.Name),
+		Description: info.Description,
+		URL:         u.String(),
+		Images:      []*image.Image{{URL: info.ThumbnailImageURL}},
+	}
+
+	return og, &DefaultPageMeta{}, nil
 }
 
 func (p *Parser) fetchVRChatWorldInfo(worldID string) (*VRChatAPIWorldResponse, error) {
@@ -55,7 +51,6 @@ func (p *Parser) fetchVRChatWorldInfo(worldID string) (*VRChatAPIWorldResponse, 
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", userAgent)
 	resp, err := p.client.Do(req)
 	if err != nil {
 		return nil, ErrNetwork

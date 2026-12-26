@@ -3,7 +3,6 @@ package ogpparser
 import (
 	"context"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -15,12 +14,6 @@ import (
 	"go.uber.org/zap/zaptest/observer"
 )
 
-type youtubeTransport func(*http.Request) (*http.Response, error)
-
-func (f youtubeTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	return f(r)
-}
-
 func TestExtractYouTubeVideoID(t *testing.T) {
 	const id = "abc_DEF-123"
 
@@ -30,6 +23,7 @@ func TestExtractYouTubeVideoID(t *testing.T) {
 		"m.youtube.com/watch?v=",
 		"music.youtube.com/watch?v=",
 		"youtu.be/",
+		"youtu.be./",
 		"youtube.com/shorts/",
 		"www.youtube.com/shorts/",
 		"m.youtube.com/shorts/",
@@ -87,32 +81,20 @@ func TestExtractYouTubeVideoID(t *testing.T) {
 	}
 }
 
-func youtubeResponse(status int, body string) *http.Response {
-	return &http.Response{
-		StatusCode: status,
-		Header: http.Header{
-			"Content-Type": {"text/html"},
-		},
-		Body: io.NopCloser(strings.NewReader(body)),
-	}
-}
-
 func TestYouTubeMetadata(t *testing.T) {
 	u, err := url.Parse("https://youtu.be/abc_DEF-123?t=10")
 	require.NoError(t, err)
 
 	newParser := func(t *testing.T, body string) *Parser {
-		p := NewParser("test-key", nil)
-		p.client = &http.Client{
-			Transport: youtubeTransport(func(r *http.Request) (*http.Response, error) {
-				require.Equal(t, http.MethodGet, r.Method)
-				require.Equal(t, "https://youtube.googleapis.com/youtube/v3/videos?id=abc_DEF-123&part=snippet%2Cstatus", r.URL.String())
-				require.Equal(t, "test-key", r.Header.Get("X-Goog-Api-Key"))
-				require.Equal(t, userAgent, r.UserAgent())
+		p := NewParser(Config{YouTubeAPIKey: "test-key"}, nil)
+		stubTransport(p, func(r *http.Request) (*http.Response, error) {
+			require.Equal(t, http.MethodGet, r.Method)
+			require.Equal(t, "https://youtube.googleapis.com/youtube/v3/videos?id=abc_DEF-123&part=snippet%2Cstatus", r.URL.String())
+			require.Equal(t, "test-key", r.Header.Get("X-Goog-Api-Key"))
+			require.Equal(t, userAgent, r.UserAgent())
 
-				return youtubeResponse(http.StatusOK, body), nil
-			}),
-		}
+			return testResponse(http.StatusOK, body), nil
+		})
 		return p
 	}
 
@@ -141,12 +123,13 @@ func TestYouTubeMetadata(t *testing.T) {
 		  ]
 		}`
 
-		og, meta, err := newParser(t, body).ParseMetaForURL(u)
+		p := newParser(t, body)
+		og, meta, err := p.ParseMetaForURL(u)
 		require.NoError(t, err)
 
 		require.Equal(t, "YouTube", og.SiteName)
 
-		got := MergeDefaultPageMetaAndOpenGraph(og, meta)
+		got := p.MergeDefaultPageMetaAndOpenGraph(og, meta)
 		require.Equal(t, "video.other", got.Type)
 		require.Equal(t, u.String(), got.URL)
 		require.Equal(t, "動画", got.Title)
@@ -168,7 +151,7 @@ func TestYouTubeMetadata(t *testing.T) {
 
 		// go-opengraph は og:video:type を Tags に格納するため補う。
 		html.Videos[0].Type = "text/html"
-		require.Equal(t, MergeDefaultPageMetaAndOpenGraph(html, defaults).Videos, got.Videos)
+		require.Equal(t, p.MergeDefaultPageMetaAndOpenGraph(html, defaults).Videos, got.Videos)
 	})
 
 	t.Run("embedding disabled", func(t *testing.T) {
@@ -195,12 +178,13 @@ func TestYouTubeMetadata(t *testing.T) {
 		  ]
 		}`
 
-		og, meta, err := newParser(t, body).ParseMetaForURL(u)
+		p := newParser(t, body)
+		og, meta, err := p.ParseMetaForURL(u)
 		require.NoError(t, err)
 
 		require.Equal(t, "high", og.Images[0].URL)
 		require.Equal(t, uint64(480), og.Images[0].Width)
-		require.Empty(t, MergeDefaultPageMetaAndOpenGraph(og, meta).Videos)
+		require.Empty(t, p.MergeDefaultPageMetaAndOpenGraph(og, meta).Videos)
 	})
 
 	t.Run("missing thumbnail", func(t *testing.T) {
@@ -351,27 +335,26 @@ func TestYouTubeFallback(t *testing.T) {
 
 			calls := 0
 			core, logs := observer.New(zap.WarnLevel)
-			p := NewParser(key, zap.New(core))
-			p.client = &http.Client{
-				Transport: youtubeTransport(func(r *http.Request) (*http.Response, error) {
-					calls++
+			p := NewParser(Config{YouTubeAPIKey: key}, zap.New(core))
+			stubTransport(p, func(r *http.Request) (*http.Response, error) {
+				calls++
 
-					if r.URL.String() == u.String() {
-						require.Empty(t, r.Header.Get("X-Goog-Api-Key"))
-						return youtubeResponse(200, `<meta property="og:title" content="HTML">`), nil
-					}
+				if r.URL.String() == u.String() {
+					require.Empty(t, r.Header.Get("X-Goog-Api-Key"))
+					return testResponse(200, `<meta property="og:title" content="HTML">`), nil
+				}
 
-					require.Equal(t, "youtube.googleapis.com", r.URL.Host)
-					require.NotEmpty(t, key)
-					if tc.code < 0 {
-						return nil, context.DeadlineExceeded
-					}
+				require.Equal(t, "youtube.googleapis.com", r.URL.Host)
+				require.NotEmpty(t, key)
 
-					resp := youtubeResponse(tc.code, tc.body)
-					resp.Header.Set("Location", "https://evil.example/")
-					return resp, nil
-				}),
-			}
+				if tc.code < 0 {
+					return nil, context.DeadlineExceeded
+				}
+
+				resp := testResponse(tc.code, tc.body)
+				resp.Header.Set("Location", "https://evil.example/")
+				return resp, nil
+			})
 
 			og, _, err := p.ParseMetaForURL(u)
 			require.NoError(t, err)

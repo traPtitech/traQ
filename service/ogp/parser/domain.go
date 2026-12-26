@@ -7,20 +7,24 @@ import (
 	"github.com/dyatlov/go-opengraph/opengraph"
 )
 
-// X(Twitter)のOGPを取得するのにuserAgentの中にbotという文字列が入っている必要がある
 // Spotifyの新しいOGPを取得するのにuserAgentの中にcurl-botという文字列が入っている必要がある
 const userAgent = "traq-ogp-fetcher-curl-bot; contact: github.com/traPtitech/traQ"
 
-func (p *Parser) FetchSpecialDomainInfo(u *url.URL) (og *opengraph.OpenGraph, meta *DefaultPageMeta, isSpecialDomain bool, err error) {
-	host := strings.ToLower(u.Host)
+func normalizeHostname(host string) string {
+	return strings.TrimSuffix(strings.ToLower(host), ".")
+}
+
+func (p *Parser) fetchMeta(u *url.URL) (*opengraph.OpenGraph, *DefaultPageMeta, error) {
+	host := normalizeHostname(u.Host)
+
 	switch {
 	case host == "vrchat.com":
-		og, meta, err = p.FetchVRChatInfo(u)
-		return og, meta, true, err
+		return p.fetchVRChatMeta(u)
 	case isYouTubeHost(host):
-		og, meta, err = p.FetchYouTubeInfo(u)
-		return og, meta, true, err
+		return p.fetchYouTubeMeta(u)
+	case isTwitterHost(normalizeHostname(u.Hostname())):
+		return p.fetchTwitterMeta(u)
+	default:
+		return p.fetchHTML(u)
 	}
-
-	return nil, nil, false, nil
 }
