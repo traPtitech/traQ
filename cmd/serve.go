@@ -243,7 +243,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		return err
 	})
 	eg.Go(func() error {
-		err := s.SS.UnreadCleaner.Shutdown(ctx)
+		err := s.SS.UnreadCleaner.Shutdown(originalCtx)
 		s.L.Info("Unread cleaner shutdown")
 		return err
 	})
