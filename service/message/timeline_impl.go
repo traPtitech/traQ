@@ -116,6 +116,8 @@ func (m *timelineMessage) ConvModelFileMetaToFileInfo(src []*model.FileMeta) []*
 	dst := make([]*FileInfo, len(src))
 	for i, attachment := range src {
 		thumbnails := make([]FileInfoThumbnail, len(attachment.Thumbnails))
+		var thumbnail *FileInfoOldThumbnail
+
 		for j, tn := range attachment.Thumbnails {
 			thumbnails[j] = FileInfoThumbnail{
 				Type:   tn.Type.String(),
@@ -123,7 +125,15 @@ func (m *timelineMessage) ConvModelFileMetaToFileInfo(src []*model.FileMeta) []*
 				Width:  tn.Width,
 				Height: tn.Height,
 			}
+			if tn.Type == model.ThumbnailTypeImage {
+				thumbnail = &FileInfoOldThumbnail{
+					Mime:   tn.Mime,
+					Width:  tn.Width,
+					Height: tn.Height,
+				}
+			}
 		}
+
 		dst[i] = &FileInfo{
 			ID:              attachment.ID,
 			Name:            attachment.Name,
@@ -135,6 +145,7 @@ func (m *timelineMessage) ConvModelFileMetaToFileInfo(src []*model.FileMeta) []*
 			ChannelID:       attachment.ChannelID,
 			UploaderID:      attachment.CreatorID,
 			Thumbnails:      thumbnails,
+			Thumbnail:       thumbnail,
 		}
 	}
 	return dst
