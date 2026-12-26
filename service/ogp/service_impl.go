@@ -152,7 +152,7 @@ func cacheDuration(meta *ogpparser.DefaultPageMeta, err error) time.Duration {
 
 		return DefaultCacheDuration
 	case ogpparser.ErrClient, ogpparser.ErrParse, ogpparser.ErrNetwork, ogpparser.ErrContentTypeNotSupported, ogpparser.ErrNotAllowed:
-		return DefaultCacheDuration
+		return DefaultNegativeCacheDuration
 	default:
 		return 0
 	}

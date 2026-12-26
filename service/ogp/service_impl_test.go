@@ -19,6 +19,6 @@ func TestCacheDuration(t *testing.T) {
 		ogpparser.ErrClient, ogpparser.ErrParse, ogpparser.ErrNetwork,
 		ogpparser.ErrContentTypeNotSupported, ogpparser.ErrNotAllowed,
 	} {
-		require.Equal(t, 7*24*time.Hour, cacheDuration(nil, err), err.Error())
+		require.Equal(t, 24*time.Hour, cacheDuration(nil, err), err.Error())
 	}
 }
