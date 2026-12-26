@@ -481,7 +481,7 @@ func TestRepositoryImpl_DeleteDeactivatedUserUnreads(t *testing.T) {
 			ch = channel2
 		}
 		msg := mustMakeMessage(t, repo, active.GetID(), ch.ID)
-		require.NoError(repo.SetMessageUnreads(context.Background(), map[uuid.UUID]bool{
+		require.NoError(repo.SetMessageUnreads(t.Context(), map[uuid.UUID]bool{
 			deactivated[i%2].GetID(): i%2 == 0,
 			active.GetID():           false,
 			suspended.GetID():        true,
@@ -497,14 +497,14 @@ func TestRepositoryImpl_DeleteDeactivatedUserUnreads(t *testing.T) {
 		return count(t, db.Model(&model.Unread{}).Where("user_id IN ?", []uuid.UUID{deactivated[0].GetID(), deactivated[1].GetID()}))
 	}
 	for _, limit := range []int{0, -1} {
-		deleted, err := repo.DeleteDeactivatedUserUnreads(context.Background(), limit)
+		deleted, err := repo.DeleteDeactivatedUserUnreads(t.Context(), limit)
 		assert.Zero(deleted)
 		assert.True(repository.IsArgError(err), "expected ArgError, got %v", err)
 		assert.Equal(5, remaining())
 	}
 
 	for i, expected := range []int{2, 2, 1, 0} {
-		deleted, err := repo.DeleteDeactivatedUserUnreads(context.Background(), 2)
+		deleted, err := repo.DeleteDeactivatedUserUnreads(t.Context(), 2)
 		require.NoError(err)
 		assert.Equal(expected, deleted)
 		if expected > 0 {
@@ -524,7 +524,7 @@ func TestRepositoryImpl_DeleteDeactivatedUserUnreads(t *testing.T) {
 		assert.Equal(5, count(t, db.Model(&model.Unread{}).Where("user_id = ?", suspended.GetID())))
 	}
 
-	deleted, err := repo.DeleteDeactivatedUserUnreads(context.Background(), 10)
+	deleted, err := repo.DeleteDeactivatedUserUnreads(t.Context(), 10)
 	require.NoError(err)
 	assert.Zero(deleted)
 	select {
@@ -532,6 +532,21 @@ func TestRepositoryImpl_DeleteDeactivatedUserUnreads(t *testing.T) {
 		t.Fatal("unexpected unread deletion event for an empty batch")
 	default:
 	}
+
+	// バッチの合間に凍結を解除したユーザーの残りの未読は削除しない。
+	id := deactivated[0].GetID()
+	for range 2 {
+		msg := mustMakeMessage(t, repo, active.GetID(), channel.ID)
+		mustMakeMessageUnread(t, repo, id, msg.ID)
+	}
+	deleted, err = repo.DeleteDeactivatedUserUnreads(t.Context(), 1)
+	require.NoError(err)
+	require.Equal(1, deleted)
+	require.NoError(db.Model(&model.User{}).Where("id = ?", id).Update("status", model.UserAccountStatusActive).Error)
+	deleted, err = repo.DeleteDeactivatedUserUnreads(t.Context(), 1)
+	require.NoError(err)
+	assert.Zero(deleted)
+	assert.Equal(1, remaining())
 }
 
 func TestRepositoryImpl_GetChannelLatestMessages(t *testing.T) {

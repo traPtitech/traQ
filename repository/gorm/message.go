@@ -481,37 +481,34 @@ func (repo *Repository) DeleteDeactivatedUserUnreads(ctx context.Context, limit 
 		return 0, repository.ArgError("limit", "must be positive")
 	}
 
-	var (
-		unreads []*model.Unread
-		deleted int
-	)
+	var unreads []*model.Unread
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// Lock both the unread rows and their users until deletion, preventing
-		// reactivation or another cleaner from changing this batch midway.
-		if err := tx.
-			Select("unreads.user_id, unreads.channel_id, unreads.message_id").
-			Joins("INNER JOIN users ON users.id = unreads.user_id").
-			Where("users.status = ?", model.UserAccountStatusDeactivated).
+		// 削除が終わるまで凍結解除を待たせる。未読がないユーザーは対象から外す。
+		var userIDs []uuid.UUID
+		err := forShare(tx).Model(&model.User{}).
+			Where("status = ?", model.UserAccountStatusDeactivated).
+			Where("EXISTS (SELECT 1 FROM unreads WHERE unreads.user_id = users.id)").
 			Limit(limit).
-			Clauses(clause.Locking{Strength: "UPDATE"}).
-			Find(&unreads).Error; err != nil {
+			Pluck("id", &userIDs).Error
+		if err != nil || len(userIDs) == 0 {
 			return err
 		}
-		if len(unreads) == 0 {
-			return nil
-		}
 
-		result := tx.Delete(&unreads)
-		deleted = int(result.RowsAffected)
-		return result.Error
-	})
+		// 複合主キーを大量に列挙せず、実際に削除した行だけをカウンターに渡す。
+		return tx.Raw(`
+			DELETE FROM unreads
+			WHERE user_id IN ?
+			LIMIT ?
+			RETURNING user_id, channel_id, message_id
+		`, userIDs, limit).Scan(&unreads).Error
+	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return 0, err
 	}
-	if deleted > 0 {
+	if len(unreads) > 0 {
 		event.Publish(repo.hub, event.UnreadsDeletedPayload{DeletedUnreads: unreads})
 	}
-	return deleted, nil
+	return len(unreads), nil
 }
 
 // GetChannelLatestMessages implements MessageRepository interface.
