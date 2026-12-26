@@ -168,28 +168,24 @@ func (m *timelineMessage) MarshalJSON() ([]byte, error) {
 			tmp := q.Attachments
 			fairuinfo := m.ConvModelFileMetaToFileInfo(tmp)
 			quotes[i] = &quoteObjectWithPreload{
-				object: object{
-					ID:        q.Message.ID,
-					UserID:    q.Message.UserID,
-					ChannelID: q.Message.ChannelID,
-					Content:   q.Message.Text,
-					CreatedAt: q.Message.CreatedAt,
-					UpdatedAt: q.Message.UpdatedAt,
-				},
+				ID:          q.Message.ID,
+				UserID:      q.Message.UserID,
+				ChannelID:   q.Message.ChannelID,
+				Content:     q.Message.Text,
+				CreatedAt:   q.Message.CreatedAt,
+				UpdatedAt:   q.Message.UpdatedAt,
 				Attachments: fairuinfo,
 			}
 		}
 		tmp := m.Model.Attachments
 		fairuinfo := m.ConvModelFileMetaToFileInfo(tmp)
 		v = &objectWithPreload{
-			object: object{
-				ID:        m.Model.Message.ID,
-				UserID:    m.Model.Message.UserID,
-				ChannelID: m.Model.Message.ChannelID,
-				Content:   m.Model.Message.Text,
-				CreatedAt: m.Model.Message.CreatedAt,
-				UpdatedAt: m.Model.Message.UpdatedAt,
-			},
+			ID:          m.Model.Message.ID,
+			UserID:      m.Model.Message.UserID,
+			ChannelID:   m.Model.Message.ChannelID,
+			Content:     m.Model.Message.Text,
+			CreatedAt:   m.Model.Message.CreatedAt,
+			UpdatedAt:   m.Model.Message.UpdatedAt,
 			Pinned:      m.Model.Message.Pin != nil,
 			Stamps:      m.Model.Message.Stamps,
 			Attachments: fairuinfo,
