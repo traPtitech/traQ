@@ -46,6 +46,8 @@ paths:
           description: |-
             Not Found
             チャンネルが見つかりません。
+        "503":
+          description: nonce 付きの投稿が同時処理数の上限に達しています。
       description: |-
         指定したチャンネルにメッセージを投稿します。
         embedをtrueに指定すると、メッセージ埋め込みが自動で行われます。
@@ -1380,6 +1382,8 @@ paths:
           description: |-
             Not Found
             ユーザーが見つかりません。
+        "503":
+          description: nonce 付きの投稿が同時処理数の上限に達しています。
       tags:
         - message
         - user
@@ -4998,7 +5002,10 @@ components:
         nonce:
           type: string
           pattern: "^[a-zA-Z0-9_-]{1,32}$"
-          description: メッセージ送信の確認に使うことができる任意の識別子(投稿でのみ使用可)
+          description: |-
+            二重送信を防ぐための任意の識別子。投稿ごとに新しい値を指定し、再送時には同じ値を使用してください。
+            同一送信者がチャンネル投稿・DM送信で使用した値は、処理中および成功後最大5分間、重複として400を返します。
+            保持件数の上限に達すると、投稿が完了した順に古い nonce から削除されます。
       required:
         - content
     ChannelStats:
