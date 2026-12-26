@@ -162,13 +162,15 @@ func (m *manager) GetTimeline(ctx context.Context, query TimelineQuery, requeste
 	records := make([]*DetailedMessage, len(messages))
 	attachments := []uuid.UUID{}
 	citations := []uuid.UUID{}
-	for _, mm := range messages {
-		result := messageParser.Parse(mm.Text)
-		if query.IncludeAttachments {
-			attachments = append(attachments, result.Attachments...)
-		}
-		if query.IncludeQuotes {
-			citations = append(citations, result.Citation...)
+	if query.IncludeAttachments || query.IncludeQuotes {
+		for _, mm := range messages {
+			result := messageParser.Parse(mm.Text)
+			if query.IncludeAttachments {
+				attachments = append(attachments, result.Attachments...)
+			}
+			if query.IncludeQuotes {
+				citations = append(citations, result.Citation...)
+			}
 		}
 	}
 
@@ -178,7 +180,6 @@ func (m *manager) GetTimeline(ctx context.Context, query TimelineQuery, requeste
 		quoteMap = make(map[uuid.UUID]*model.Message)
 		quotes, _, err := m.R.GetMessages(ctx, repository.MessagesQuery{
 			IDIn: optional.From(citations),
-			User: requesterID,
 		})
 		if err != nil {
 			return nil, err
