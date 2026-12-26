@@ -69,7 +69,7 @@ func TestClientBlocksPrivateIP(t *testing.T) {
 		t.Parallel()
 		u, err := url.Parse(server.URL)
 		require.NoError(t, err)
-		_, _, err = ParseMetaForURL(u)
+		_, _, err = NewParser("", nil).ParseMetaForURL(u)
 		assert.ErrorIs(t, err, ErrNetwork)
 	})
 	t.Run("FetchImageSize", func(t *testing.T) {

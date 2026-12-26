@@ -22,7 +22,7 @@ func (repo *Repository) PinMessage(ctx context.Context, messageID, userID uuid.U
 		m model.Message
 	)
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.First(&m, &model.Message{ID: messageID}).Error; err != nil {
+		if err := forUpdate(tx).First(&m, &model.Message{ID: messageID}).Error; err != nil {
 			return convertError(err)
 		}
 
@@ -53,7 +53,7 @@ func (repo *Repository) UnpinMessage(ctx context.Context, messageID uuid.UUID) (
 	}
 	var pin model.Pin
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Preload("Message").Where(&model.Pin{MessageID: messageID}).First(&pin).Error; err != nil {
+		if err := forUpdate(tx).Preload("Message").Where(&model.Pin{MessageID: messageID}).First(&pin).Error; err != nil {
 			return convertError(err)
 		}
 		return tx.Delete(model.Pin{}, &model.Pin{MessageID: messageID}).Error

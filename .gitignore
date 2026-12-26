@@ -5,6 +5,7 @@
 /vendor/
 /dev/data/
 /dist/
+/licenses/
 
 traQ
 traQ.exe
@@ -12,3 +13,6 @@ traQ.exe
 
 docs/dbSchema/schema.json
 /*.sql
+
+# Delve debug binaries
+__debug_bin*

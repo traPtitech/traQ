@@ -67,7 +67,7 @@ jobs:
       - name: Pull docker image
         run: docker pull ghcr.io/traptitech/${IMAGE_NAME}@${{ needs.image.outputs.image-digest }}
       - name: Container image scan
-        uses: crazy-max/ghaction-container-scan@ffcba8deb5cb3531954cbedbbcd0179d79edf510 # v4.1.0
+        uses: crazy-max/ghaction-container-scan@d8ace562d54d4048970c461574c0b5c85d23f010 # v4.2.0
         with:
           image: ghcr.io/traptitech/${{ env.IMAGE_NAME }}@${{ needs.image.outputs.image-digest }}
           annotations: true

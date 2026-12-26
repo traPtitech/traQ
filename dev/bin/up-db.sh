@@ -13,8 +13,8 @@ if running=$(docker container inspect --format '{{.State.Running}}' "$db" 2>/dev
     fi
 else
     docker run --detach --name "$db" "$@" \
-        -e MYSQL_ROOT_PASSWORD="$password" -e MYSQL_DATABASE=traq \
-        "$image" mysqld --character-set-server=utf8mb4 --collation-server=utf8mb4_general_ci
+        -e MARIADB_ROOT_PASSWORD="$password" -e MARIADB_DATABASE=traq -e MARIADB_AUTO_UPGRADE=1 \
+        "$image" mariadbd --character-set-server=utf8mb4 --collation-server=utf8mb4_general_ci
 fi
 
 for ((attempt = 0; attempt < 60; attempt++)); do

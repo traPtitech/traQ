@@ -100,10 +100,11 @@ try {
 
     $dbPort = Start-Container $dbName 3306 @(
         $dbStorage
-        '-e', "MYSQL_ROOT_PASSWORD=$dbPassword"
-        '-e', 'MYSQL_DATABASE=traq'
+        '-e', "MARIADB_ROOT_PASSWORD=$dbPassword"
+        '-e', 'MARIADB_DATABASE=traq'
+        '-e', 'MARIADB_AUTO_UPGRADE=1'
         $MariaDBImage
-        'mysqld', '--character-set-server=utf8mb4', '--collation-server=utf8mb4_general_ci'
+        'mariadbd', '--character-set-server=utf8mb4', '--collation-server=utf8mb4_general_ci'
     )
 
     Wait-Container $dbName {

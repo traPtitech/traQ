@@ -2811,7 +2811,10 @@ paths:
 
         対象: 自分
 
-        + `id`: 読んだチャンネルId
+        + `id`: 読んだチャンネルID
+        + `until`: 範囲指定時の既読の終点（このメッセージを含む）。省略時はチャンネル全体が対象
+            + `id`: メッセージID
+            + `createdAt`: メッセージの作成日時（RFC 3339）
 
         ### `STAMP_CREATED`
         スタンプが新しく追加された。
@@ -4083,12 +4086,24 @@ paths:
     delete:
       summary: チャンネルを既読にする
       operationId: readChannel
+      parameters:
+        - name: until
+          in: query
+          description: 既読にする範囲の終点となるメッセージID（指定したメッセージを含む）
+          schema:
+            type: string
+            format: uuid
       responses:
         "204":
-          description: |-
-            No Content
-            既読にしました。
-      description: 自分が未読のチャンネルを既読にします。
+          description: 対象範囲を既読にしました。すでに既読の場合も含みます。
+        "400":
+          description: パラメーターが不正です。
+        "404":
+          description: 指定したチャンネルにアクセスできないか、指定したメッセージがチャンネルに存在しません。
+      description: |-
+        自分の未読を指定したメッセージまで既読にします。until を省略するとチャンネル全体が対象です。
+        メッセージは作成日時の昇順、同一日時の場合はメッセージIDの昇順で扱います。
+        同じチャンネルの既読済みの投稿、自分の投稿、削除済みの投稿も指定できます。
       tags:
         - me
         - notification
@@ -4514,7 +4529,8 @@ paths:
       - $ref: "#/components/parameters/channelIdInPath"
     get:
       summary: 指定したチャンネルパスを取得
-      description: 指定されたチャンネルのパスを取得します。
+      description: 指定されたチャンネルのパスを取得します。このapiの利用は現在非推奨です。
+      deprecated: true
       tags:
         - channel
       responses:
@@ -5659,7 +5675,9 @@ components:
       properties:
         name:
           type: string
+          pattern: "^[^@＠#＃:： 　\\r\\n\\v\\f\\x85\u2028\u2029]+$"
           description: グループ名
+          maxLength: 30
         description:
           type: string
           description: グループ説明
@@ -5674,7 +5692,9 @@ components:
       properties:
         name:
           type: string
+          pattern: "^[^@＠#＃:： 　\\r\\n\\v\\f\\x85\u2028\u2029]+$"
           description: グループ名
+          maxLength: 30
         description:
           type: string
           description: 説明
