@@ -503,7 +503,7 @@ func TestRepositoryImpl_DeleteDeactivatedUserUnreads(t *testing.T) {
 		assert.Equal(5, remaining())
 	}
 
-	for i, expected := range []int64{2, 2, 1, 0} {
+	for i, expected := range []int{2, 2, 1, 0} {
 		deleted, err := repo.DeleteDeactivatedUserUnreads(context.Background(), 2)
 		require.NoError(err)
 		assert.Equal(expected, deleted)
@@ -511,7 +511,7 @@ func TestRepositoryImpl_DeleteDeactivatedUserUnreads(t *testing.T) {
 			select {
 			case ev := <-sub.Receiver:
 				unreads := event.MustPayload[event.UnreadsDeletedPayload](ev.Fields).DeletedUnreads
-				require.Len(unreads, int(deleted))
+				require.Len(unreads, deleted)
 				for _, unread := range unreads {
 					assert.Contains([]uuid.UUID{deactivated[0].GetID(), deactivated[1].GetID()}, unread.UserID)
 				}

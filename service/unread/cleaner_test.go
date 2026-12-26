@@ -18,10 +18,10 @@ import (
 
 type cleanerRepository struct {
 	repository.Repository
-	deleteUnreads func(context.Context, int) (int64, error)
+	deleteUnreads func(context.Context, int) (int, error)
 }
 
-func (r *cleanerRepository) DeleteDeactivatedUserUnreads(ctx context.Context, limit int) (int64, error) {
+func (r *cleanerRepository) DeleteDeactivatedUserUnreads(ctx context.Context, limit int) (int, error) {
 	return r.deleteUnreads(ctx, limit)
 }
 
@@ -29,7 +29,7 @@ func TestServiceSchedule(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		started := time.Now()
 		runs := make(chan time.Time, 4)
-		repo := &cleanerRepository{deleteUnreads: func(ctx context.Context, limit int) (int64, error) {
+		repo := &cleanerRepository{deleteUnreads: func(ctx context.Context, limit int) (int, error) {
 			assert.NoError(t, ctx.Err())
 			assert.Equal(t, deleteBatchSize, limit)
 			runs <- time.Now()
@@ -80,7 +80,7 @@ func TestServiceSchedule(t *testing.T) {
 func TestServiceShutdownDuringInitialDelay(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		calls := 0
-		repo := &cleanerRepository{deleteUnreads: func(context.Context, int) (int64, error) {
+		repo := &cleanerRepository{deleteUnreads: func(context.Context, int) (int, error) {
 			calls++
 			return 0, nil
 		}}
@@ -105,7 +105,7 @@ func TestServiceContinuesAfterInitialFailure(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				var calls atomic.Int64
-				repo := &cleanerRepository{deleteUnreads: func(ctx context.Context, _ int) (int64, error) {
+				repo := &cleanerRepository{deleteUnreads: func(ctx context.Context, _ int) (int, error) {
 					if calls.Add(1) == 1 {
 						if timeout {
 							<-ctx.Done()
@@ -146,8 +146,8 @@ func TestServiceContinuesAfterInitialFailure(t *testing.T) {
 func TestServiceDeleteUnreadsBatches(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		calls := 0
-		batches := []int64{deleteBatchSize, 250, 0}
-		repo := &cleanerRepository{deleteUnreads: func(_ context.Context, limit int) (int64, error) {
+		batches := []int{deleteBatchSize, 250, 0}
+		repo := &cleanerRepository{deleteUnreads: func(_ context.Context, limit int) (int, error) {
 			assert.Equal(t, deleteBatchSize, limit)
 			deleted := batches[calls]
 			calls++
@@ -182,7 +182,7 @@ func TestServiceDeleteUnreadsTimeout(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				started := time.Now()
 				calls := 0
-				repo := &cleanerRepository{deleteUnreads: func(ctx context.Context, _ int) (int64, error) {
+				repo := &cleanerRepository{deleteUnreads: func(ctx context.Context, _ int) (int, error) {
 					calls++
 					deadline, ok := ctx.Deadline()
 					assert.True(t, ok)
@@ -208,7 +208,7 @@ func TestServiceDeleteUnreadsTimeout(t *testing.T) {
 func TestServiceContinuesAfterTimeout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		calls := 0
-		repo := &cleanerRepository{deleteUnreads: func(ctx context.Context, _ int) (int64, error) {
+		repo := &cleanerRepository{deleteUnreads: func(ctx context.Context, _ int) (int, error) {
 			calls++
 			if calls == 1 {
 				<-ctx.Done()
@@ -252,7 +252,7 @@ func TestServiceContinuesAfterTimeout(t *testing.T) {
 func TestServiceDeleteUnreadsCancellation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		calls := 0
-		repo := &cleanerRepository{deleteUnreads: func(context.Context, int) (int64, error) {
+		repo := &cleanerRepository{deleteUnreads: func(context.Context, int) (int, error) {
 			calls++
 			return deleteBatchSize, nil
 		}}
@@ -276,7 +276,7 @@ func TestServiceRetriesOnNextTick(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		deleteErr := errors.New("database unavailable")
 		calls := 0
-		repo := &cleanerRepository{deleteUnreads: func(context.Context, int) (int64, error) {
+		repo := &cleanerRepository{deleteUnreads: func(context.Context, int) (int, error) {
 			calls++
 			if calls == 1 {
 				return 0, deleteErr
@@ -312,7 +312,7 @@ func TestServiceRetriesOnNextTick(t *testing.T) {
 func TestServiceShutdownCancelsQuery(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		queryStarted := make(chan struct{})
-		repo := &cleanerRepository{deleteUnreads: func(ctx context.Context, _ int) (int64, error) {
+		repo := &cleanerRepository{deleteUnreads: func(ctx context.Context, _ int) (int, error) {
 			close(queryStarted)
 			<-ctx.Done()
 			return 0, ctx.Err()
@@ -331,7 +331,7 @@ func TestServiceRunDoesNotOverlap(t *testing.T) {
 		defer cancel()
 		calls := 0
 		release := make(chan struct{})
-		repo := &cleanerRepository{deleteUnreads: func(context.Context, int) (int64, error) {
+		repo := &cleanerRepository{deleteUnreads: func(context.Context, int) (int, error) {
 			calls++
 			<-release
 			return 0, nil

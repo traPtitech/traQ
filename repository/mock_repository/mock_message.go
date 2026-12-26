@@ -69,10 +69,10 @@ func (mr *MockMessageRepositoryMockRecorder) CreateMessage(ctx, userID, channelI
 }
 
 // DeleteDeactivatedUserUnreads mocks base method.
-func (m *MockMessageRepository) DeleteDeactivatedUserUnreads(ctx context.Context, limit int) (int64, error) {
+func (m *MockMessageRepository) DeleteDeactivatedUserUnreads(ctx context.Context, limit int) (int, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "DeleteDeactivatedUserUnreads", ctx, limit)
-	ret0, _ := ret[0].(int64)
+	ret0, _ := ret[0].(int)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }

@@ -476,14 +476,14 @@ func (repo *Repository) ReadChannel(ctx context.Context, query repository.ReadCh
 }
 
 // DeleteDeactivatedUserUnreads implements MessageRepository interface.
-func (repo *Repository) DeleteDeactivatedUserUnreads(ctx context.Context, limit int) (int64, error) {
+func (repo *Repository) DeleteDeactivatedUserUnreads(ctx context.Context, limit int) (int, error) {
 	if limit <= 0 {
 		return 0, repository.ArgError("limit", "must be positive")
 	}
 
 	var (
 		unreads []*model.Unread
-		deleted int64
+		deleted int
 	)
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// Lock both the unread rows and their users until deletion, preventing
@@ -502,7 +502,7 @@ func (repo *Repository) DeleteDeactivatedUserUnreads(ctx context.Context, limit 
 		}
 
 		result := tx.Delete(&unreads)
-		deleted = result.RowsAffected
+		deleted = int(result.RowsAffected)
 		return result.Error
 	})
 	if err != nil {
