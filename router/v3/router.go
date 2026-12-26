@@ -1,6 +1,7 @@
 package v3
 
 import (
+	"context"
 	"time"
 
 	"github.com/labstack/echo/v5"
@@ -52,6 +53,8 @@ type Handlers struct {
 	NonceManager   *mutil.NonceManager
 	Soundboard     qall.Soundboard
 	QallRepo       qall.RoomStateManager
+	// Lifetime サーバーの停止が始まるとキャンセルされる
+	Lifetime context.Context
 	Config
 }
 
@@ -82,6 +85,8 @@ type Config struct {
 
 // Setup APIルーティングを行います
 func (h *Handlers) Setup(e *echo.Group) {
+	h.QallRepo.OnRoomStateInitialized(func() { go h.enforceSpeakingPermissions(h.Lifetime) })
+
 	// middleware preparation
 	requires := middlewares.AccessControlMiddlewareGenerator(h.RBAC)
 	bodyLimit := middlewares.RequestBodyLengthLimit
@@ -409,8 +414,8 @@ func (h *Handlers) Setup(e *echo.Group) {
 			apiQall.POST("/soundboard/play", h.PlaySoundboardItem, requires(permission.WebRTC))
 			apiQall.GET("/rooms", h.GetRoomState, requires(permission.WebRTC))
 			apiQall.GET("/token", h.GetLiveKitToken, requires(permission.WebRTC))
-			apiQall.PATCH(("rooms/:roomID/metadata"), h.PatchRoomMetadata, requires(permission.WebRTC))
-			apiQall.PATCH(("/rooms/:roomID/participants"), h.PatchRoomParticipants, requires(permission.WebRTC))
+			apiQall.PATCH("/rooms/:roomID/metadata", h.PatchRoomMetadata, requires(permission.WebRTC))
+			apiQall.PATCH("/rooms/:roomID/participants", h.PatchRoomParticipants, requires(permission.WebRTC))
 		}
 
 		api.GET("/ws", echo.WrapHandler(h.WS), requires(permission.ConnectNotificationStream), blockBot)

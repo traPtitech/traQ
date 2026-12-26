@@ -37,6 +37,8 @@ type Repository struct {
 
 	publishMu        sync.Mutex
 	publishedVersion uint64
+
+	onInitialized func()
 }
 
 // GetState 現在のルーム状態を取得
@@ -63,7 +65,31 @@ func (r *Repository) InitializeRoomState(ctx context.Context) error {
 		}
 		return changed
 	})
+
+	r.mu.RLock()
+	onInitialized := r.onInitialized
+	r.mu.RUnlock()
+	if onInitialized != nil {
+		onInitialized()
+	}
 	return nil
+}
+
+// OnRoomStateInitialized InitializeRoomStateが成功したときに呼ぶ関数を登録
+func (r *Repository) OnRoomStateInitialized(fn func()) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.onInitialized = fn
+}
+
+// AddLoadedRoomState startedAt以降にLiveKitから読み込んだルームを、その間に届いたイベントを上書きせずに追加
+func (r *Repository) AddLoadedRoomState(room RoomWithParticipants, startedAt time.Time) {
+	if room.Participants == nil {
+		room.Participants = []Participant{}
+	}
+	r.update(func() bool {
+		return r.mergeLoadedRoom(room, startedAt)
+	})
 }
 
 // mergeLoadedRoom はstartedAt以降に取得したルームを、その間に届いたイベントを上書きせずに取り込む
@@ -84,7 +110,13 @@ func (r *Repository) mergeLoadedRoom(room RoomWithParticipants, startedAt time.T
 		return true
 	}
 
-	changed := false
+	changed := r.RoomState[i].Partial
+	if changed {
+		r.RoomState[i].Partial = false
+		r.RoomState[i].IsWebinar = room.IsWebinar
+		r.RoomState[i].Metadata = room.Metadata
+		r.RoomState[i].Publishers = room.Publishers
+	}
 	for _, p := range room.Participants {
 		if r.removedSince(p.Identity, startedAt) {
 			continue
@@ -126,7 +158,7 @@ func (r *Repository) AddParticipantToRoomState(room *livekit.Room, participant *
 	if room == nil || participant == nil {
 		return
 	}
-	p := participantFromLiveKit(participant)
+	p := ParticipantFromLiveKit(participant)
 
 	r.update(func() bool {
 		i := r.indexOfRoom(room.Name)
@@ -135,7 +167,9 @@ func (r *Repository) AddParticipantToRoomState(room *livekit.Room, participant *
 			if err != nil {
 				return false
 			}
-			r.RoomState = append(r.RoomState, RoomStateFromLiveKit(roomID, room.Metadata))
+			state := RoomStateFromLiveKit(roomID, room.Metadata)
+			state.Partial = true
+			r.RoomState = append(r.RoomState, state)
 			i = len(r.RoomState) - 1
 		}
 
@@ -145,6 +179,7 @@ func (r *Repository) AddParticipantToRoomState(room *livekit.Room, participant *
 		} else {
 			r.RoomState[i].Participants = append(participants, p)
 		}
+		r.RoomState[i].LastJoinedAt = time.Now()
 		return true
 	})
 }
@@ -178,7 +213,7 @@ func (r *Repository) UpdateParticipant(roomID string, participant *livekit.Parti
 		}
 		for j, p := range r.RoomState[i].Participants {
 			if p.Identity == participant.Identity {
-				r.RoomState[i].Participants[j] = participantFromLiveKit(participant)
+				r.RoomState[i].Participants[j] = ParticipantFromLiveKit(participant)
 				return true
 			}
 		}
@@ -241,6 +276,7 @@ func (r *Repository) UpdateRoomMetadata(roomID string, metadata Metadata) {
 		}
 		status := metadata.Status
 		r.RoomState[i].Metadata = &status
+		r.RoomState[i].Publishers = slices.Clone(metadata.Publishers)
 		return true
 	})
 }
@@ -258,6 +294,27 @@ func (r *Repository) RemoveRoomState(roomID string) {
 		r.RoomState = slices.Delete(r.RoomState, i, i+1)
 		return true
 	})
+}
+
+// RemoveMissingRoomState startedAt以降の問い合わせでLiveKitになかったルームを削除。その間に参加者が入っていれば、削除せずにfalseを返す
+func (r *Repository) RemoveMissingRoomState(roomID string, startedAt time.Time) bool {
+	joined := false
+	r.update(func() bool {
+		i := r.indexOfRoom(roomID)
+		if i >= 0 && r.RoomState[i].LastJoinedAt.After(startedAt) {
+			joined = true
+			return false
+		}
+		if id, err := uuid.FromString(roomID); err == nil {
+			r.recordRemoval(&id, "")
+		}
+		if i < 0 {
+			return false
+		}
+		r.RoomState = slices.Delete(r.RoomState, i, i+1)
+		return true
+	})
+	return !joined
 }
 
 // NewLiveKitRoomServiceClient LiveKitルームサービスクライアントを作成
@@ -304,7 +361,7 @@ func (r *Repository) GetRoomsWithParticipantsByLiveKitServer(ctx context.Context
 
 		participants := make([]Participant, 0, len(partResp.Participants))
 		for _, p := range partResp.Participants {
-			participants = append(participants, participantFromLiveKit(p))
+			participants = append(participants, ParticipantFromLiveKit(p))
 		}
 
 		room := RoomStateFromLiveKit(roomID, rm.Metadata)
@@ -369,7 +426,8 @@ func (r *Repository) update(fn func() bool) {
 	}
 }
 
-func participantFromLiveKit(p *livekit.ParticipantInfo) Participant {
+// ParticipantFromLiveKit LiveKitの参加者情報をParticipantに変換
+func ParticipantFromLiveKit(p *livekit.ParticipantInfo) Participant {
 	attributes := maps.Clone(p.Attributes)
 	if attributes == nil {
 		attributes = map[string]string{}
@@ -390,6 +448,7 @@ func RoomStateFromLiveKit(roomID uuid.UUID, rawMetadata string) RoomWithParticip
 		Metadata:     &metadata.Status,
 		RoomID:       roomID,
 		Participants: []Participant{},
+		Publishers:   metadata.Publishers,
 	}
 }
 
@@ -426,6 +485,7 @@ func cloneRoomState(room RoomWithParticipants) RoomWithParticipants {
 		participants[i] = p
 	}
 	room.Participants = participants
+	room.Publishers = slices.Clone(room.Publishers)
 	return room
 }
 

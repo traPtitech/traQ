@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	v3 "github.com/traPtitech/traQ/router/v3"
+	"github.com/traPtitech/traQ/service/qall"
 )
 
 func TestMeta(t *testing.T) {
@@ -40,7 +41,7 @@ func TestMeta(t *testing.T) {
 			t.Parallel()
 
 			e := echo.New()
-			h := &v3.Handlers{Config: provideV3Config(&Config{Origin: tc.origin})}
+			h := &v3.Handlers{QallRepo: qall.NewRoomStateManager("", "", "", nil), Config: provideV3Config(&Config{Origin: tc.origin})}
 			h.Setup(e.Group("/api"))
 
 			// Authentication is not required, and proxy headers must not determine the origin.
