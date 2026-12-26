@@ -202,10 +202,10 @@ func (m *manager) GetTimeline(ctx context.Context, query TimelineQuery, requeste
 	}
 
 	attachmentsAuth := []uuid.UUID{}
-	slices.SortFunc(attachmentsAuth, func(a, b uuid.UUID) int {
+	slices.SortFunc(attachments, func(a, b uuid.UUID) int {
 		return bytes.Compare(a[:], b[:])
 	})
-	attachmentsAuth = slices.Compact(attachmentsAuth)
+	attachments = slices.Compact(attachments)
 	var fileMetaMap map[uuid.UUID]*model.FileMeta
 
 	if query.IncludeAttachments {
