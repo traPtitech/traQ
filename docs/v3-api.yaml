@@ -4936,8 +4936,7 @@ components:
         parentId:
           type: string
           format: uuid
-          description: 親チャンネルUUID
-          nullable: true
+          description: 親チャンネルUUID。ルートチャンネルの場合は `00000000-0000-0000-0000-000000000000` を返します。
         archived:
           type: boolean
           description: チャンネルがアーカイブされているかどうか
