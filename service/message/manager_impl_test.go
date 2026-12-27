@@ -13,6 +13,7 @@ import (
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/service/channel/mock_channel"
+	"github.com/traPtitech/traQ/utils/optional"
 )
 
 func setupM(ctrl *gomock.Controller) (Manager, *mock_channel.MockManager, *Repo, *mock_channel.MockTree) {
@@ -102,6 +103,28 @@ func TestManager_Get(t *testing.T) {
 		_, err := m.Get(context.TODO(), id)
 		assert.EqualError(t, err, ErrNotFound.Error())
 	})
+}
+
+func TestManager_GetIn(t *testing.T) {
+	t.Parallel()
+	m, _, repo, _ := setupM(gomock.NewController(t))
+
+	empty, err := m.GetIn(t.Context(), nil, optional.Of[uuid.UUID]{})
+	assert.NoError(t, err)
+	assert.Equal(t, []Message{}, empty)
+
+	first := &model.Message{ID: uuid.NewV3(uuid.Nil, "first")}
+	second := &model.Message{ID: uuid.NewV3(uuid.Nil, "second")}
+	ids := []uuid.UUID{first.ID, uuid.NewV3(uuid.Nil, "missing"), second.ID, first.ID}
+	repo.MockMessageRepository.EXPECT().
+		GetMessages(gomock.Any(), repository.MessagesQuery{IDIn: optional.From(ids[:3])}).
+		Return([]*model.Message{second, first}, false, nil)
+
+	messages, err := m.GetIn(t.Context(), ids, optional.Of[uuid.UUID]{})
+	if assert.NoError(t, err) && assert.Len(t, messages, 2) {
+		assert.Equal(t, first.ID, messages[0].GetID())
+		assert.Equal(t, second.ID, messages[1].GetID())
+	}
 }
 
 func TestManager_Create(t *testing.T) {
