@@ -86,12 +86,14 @@ func (m *manager) GetIn(ctx context.Context, ids []uuid.UUID, accessibleTo optio
 	for _, msg := range messages {
 		byID[msg.ID] = &message{Model: msg}
 	}
+
 	result := make([]Message, 0, len(messages))
 	for _, id := range ids {
 		if msg, ok := byID[id]; ok {
 			result = append(result, msg)
 		}
 	}
+
 	return result, nil
 }
 
