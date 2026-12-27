@@ -14,9 +14,11 @@ import (
 
 // MessagesQuery GetMessages用クエリ
 type MessagesQuery struct {
-	IDIn    optional.Of[[]uuid.UUID]
-	User    uuid.UUID
-	Channel uuid.UUID
+	IDIn optional.Of[[]uuid.UUID]
+	// AccessibleTo 指定ユーザーが閲覧できるチャンネルのメッセージに限定する
+	AccessibleTo optional.Of[uuid.UUID]
+	User         uuid.UUID
+	Channel      uuid.UUID
 	// ChannelsSubscribedByUser 指定したユーザーが購読しているチャンネルのメッセージを指定
 	ChannelsSubscribedByUser uuid.UUID
 	Since                    optional.Of[time.Time]
