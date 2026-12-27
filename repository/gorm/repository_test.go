@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -145,6 +146,22 @@ func getEnvOrDefault(env string, def string) string {
 		return def
 	}
 	return s
+}
+
+func runConcurrently(n int, run func(int)) {
+	start := make(chan struct{})
+	var ready, wg sync.WaitGroup
+	ready.Add(n)
+	for i := range n {
+		wg.Go(func() {
+			ready.Done()
+			<-start
+			run(i)
+		})
+	}
+	ready.Wait()
+	close(start)
+	wg.Wait()
 }
 
 func getDB(repo repository.Repository) *gorm.DB {

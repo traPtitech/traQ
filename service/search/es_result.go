@@ -44,12 +44,12 @@ type esSearchHit struct {
 	Sort   []int64      `json:"sort"`
 }
 
-func (e *esEngine) parseResultFromResponse(searchRes esSearchResponse) (Result, error) {
+func (e *esEngine) parseResultFromResponse(ctx context.Context, searchRes esSearchResponse) (Result, error) {
 	messageIDs := utils.Map(searchRes.Hits.Hits, func(hit esSearchHit) uuid.UUID {
 		return uuid.Must(uuid.FromString(hit.ID))
 	})
 
-	messages, err := e.mm.GetIn(context.Background(), messageIDs, optional.Of[uuid.UUID]{})
+	messages, err := e.mm.GetIn(ctx, messageIDs, optional.Of[uuid.UUID]{})
 	if err != nil {
 		return nil, err
 	}

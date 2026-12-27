@@ -500,7 +500,7 @@ func TestManager_RemoveStamps(t *testing.T) {
 			Return(nil, repository.ErrNotFound).
 			Times(1)
 
-		err := m.RemoveStamps(context.TODO(), id, uuid.NewV3(uuid.Nil, "s1"), uuid.NewV3(uuid.Nil, "u1"))
+		err := m.RemoveStamps(context.TODO(), id, uuid.NewV3(uuid.Nil, "s1"), uuid.NewV3(uuid.Nil, "u1"), nil)
 		assert.EqualError(t, err, ErrNotFound.Error())
 	})
 
@@ -518,11 +518,11 @@ func TestManager_RemoveStamps(t *testing.T) {
 			Times(1)
 		cm.EXPECT().IsArchivedChannel(gomock.Any(), cid).Return(true, nil).Times(1)
 
-		err := m.RemoveStamps(context.TODO(), id, uuid.NewV3(uuid.Nil, "s1"), uuid.NewV3(uuid.Nil, "u1"))
+		err := m.RemoveStamps(context.TODO(), id, uuid.NewV3(uuid.Nil, "s1"), uuid.NewV3(uuid.Nil, "u1"), nil)
 		assert.EqualError(t, err, ErrChannelArchived.Error())
 	})
 
-	t.Run("success", func(t *testing.T) {
+	t.Run("omitted user IDs removes only the requester's stamp", func(t *testing.T) {
 		t.Parallel()
 		ctrl := gomock.NewController(t)
 		m, cm, repo, _ := setupM(ctrl)
@@ -565,11 +565,11 @@ func TestManager_RemoveStamps(t *testing.T) {
 		cm.EXPECT().IsArchivedChannel(gomock.Any(), cid).Return(false, nil).Times(1)
 		repo.MockMessageRepository.
 			EXPECT().
-			RemoveStampFromMessage(gomock.Any(), id, sid, uid).
+			RemoveStampsFromMessage(gomock.Any(), id, sid, []uuid.UUID{uid}).
 			Return(nil).
 			Times(1)
 
-		err := m.RemoveStamps(context.TODO(), id, sid, uid)
+		err := m.RemoveStamps(context.TODO(), id, sid, uid, nil)
 		if assert.NoError(t, err) {
 			msg, err := m.Get(context.TODO(), id)
 			if assert.NoError(t, err) {
@@ -583,5 +583,189 @@ func TestManager_RemoveStamps(t *testing.T) {
 				}, msg.GetStamps())
 			}
 		}
+	})
+
+	for _, tc := range []struct {
+		name       string
+		ownMessage bool
+		duplicate  bool
+	}{
+		{name: "own message", ownMessage: true},
+		{name: "another user's message"},
+		{name: "duplicate requester IDs", duplicate: true},
+	} {
+		t.Run("explicit requester ID on "+tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			cm := mock_channel.NewMockManager(ctrl)
+			repo := NewMockRepo(ctrl)
+			m, err := NewMessageManager(repo, cm, zap.NewNop())
+			assert.NoError(t, err)
+			ctx := context.Background()
+
+			id := uuid.NewV3(uuid.Nil, "m1")
+			cid := uuid.NewV3(uuid.Nil, "c1")
+			sid := uuid.NewV3(uuid.Nil, "s1")
+			uid := uuid.NewV3(uuid.Nil, "u1")
+			ownerID := uuid.NewV3(uuid.Nil, "u2")
+			if tc.ownMessage {
+				ownerID = uid
+			}
+			userIDs := []uuid.UUID{uid}
+			if tc.duplicate {
+				userIDs = append(userIDs, uid)
+			}
+			repo.MockMessageRepository.EXPECT().GetMessageByID(gomock.Any(), id).
+				Return(&model.Message{ID: id, ChannelID: cid, UserID: ownerID}, nil)
+			cm.EXPECT().IsArchivedChannel(ctx, cid).Return(false, nil)
+			repo.MockMessageRepository.EXPECT().RemoveStampsFromMessage(ctx, id, sid, userIDs).Return(nil)
+
+			assert.NoError(t, m.RemoveStamps(ctx, id, sid, uid, userIDs))
+		})
+	}
+
+	for _, mixed := range []bool{false, true} {
+		name := "other user IDs are forbidden for a non-bot"
+		if mixed {
+			name = "mixed requester and other user IDs are forbidden for a non-bot"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			m, cm, repo, _ := setupM(ctrl)
+
+			id := uuid.NewV3(uuid.Nil, "m1")
+			cid := uuid.NewV3(uuid.Nil, "c1")
+			sid := uuid.NewV3(uuid.Nil, "s1")
+			uid := uuid.NewV3(uuid.Nil, "u1")
+			repo.MockMessageRepository.
+				EXPECT().
+				GetMessageByID(gomock.Any(), id).
+				Return(&model.Message{ID: id, ChannelID: cid, UserID: uid}, nil).
+				Times(1)
+			cm.EXPECT().IsArchivedChannel(gomock.Any(), cid).Return(false, nil).Times(1)
+			repo.MockUserRepository.
+				EXPECT().
+				GetUser(gomock.Any(), uid, false).
+				Return(&model.User{Bot: false}, nil).
+				Times(1)
+
+			userIDs := []uuid.UUID{uuid.NewV3(uuid.Nil, "u2")}
+			if mixed {
+				userIDs = append([]uuid.UUID{uid}, userIDs...)
+			}
+			err := m.RemoveStamps(context.TODO(), id, sid, uid, userIDs)
+			assert.ErrorIs(t, err, ErrForbiddenRemoveStamp)
+		})
+	}
+
+	t.Run("a bot cannot target users on another user's message", func(t *testing.T) {
+		t.Parallel()
+		ctrl := gomock.NewController(t)
+		m, cm, repo, _ := setupM(ctrl)
+
+		id := uuid.NewV3(uuid.Nil, "m1")
+		cid := uuid.NewV3(uuid.Nil, "c1")
+		sid := uuid.NewV3(uuid.Nil, "s1")
+		msgOwnerID := uuid.NewV3(uuid.Nil, "u2")
+		uid := uuid.NewV3(uuid.Nil, "u1")
+		repo.MockMessageRepository.
+			EXPECT().
+			GetMessageByID(gomock.Any(), id).
+			Return(&model.Message{ID: id, ChannelID: cid, UserID: msgOwnerID}, nil).
+			Times(1)
+		cm.EXPECT().IsArchivedChannel(gomock.Any(), cid).Return(false, nil).Times(1)
+		repo.MockUserRepository.
+			EXPECT().
+			GetUser(gomock.Any(), uid, false).
+			Return(&model.User{Bot: true}, nil).
+			Times(1)
+
+		err := m.RemoveStamps(context.TODO(), id, sid, uid, []uuid.UUID{msgOwnerID})
+		assert.ErrorIs(t, err, ErrForbiddenRemoveStamp)
+	})
+
+	t.Run("a bot can remove the exact target users' stamps from its own message", func(t *testing.T) {
+		t.Parallel()
+		ctrl := gomock.NewController(t)
+		m, cm, repo, _ := setupM(ctrl)
+
+		id := uuid.NewV3(uuid.Nil, "m1")
+		cid := uuid.NewV3(uuid.Nil, "c1")
+		sid := uuid.NewV3(uuid.Nil, "s1")
+		uid := uuid.NewV3(uuid.Nil, "u1")
+		target1 := uuid.NewV3(uuid.Nil, "u2")
+		target2 := uuid.NewV3(uuid.Nil, "u3")
+		userIDs := []uuid.UUID{target1, target2}
+		repo.MockMessageRepository.
+			EXPECT().
+			GetMessageByID(gomock.Any(), id).
+			Return(&model.Message{ID: id, ChannelID: cid, UserID: uid}, nil).
+			Times(1)
+		cm.EXPECT().IsArchivedChannel(gomock.Any(), cid).Return(false, nil).Times(1)
+		repo.MockUserRepository.
+			EXPECT().
+			GetUser(gomock.Any(), uid, false).
+			Return(&model.User{Bot: true}, nil).
+			Times(1)
+		repo.MockMessageRepository.
+			EXPECT().
+			RemoveStampsFromMessage(gomock.Any(), id, sid, userIDs).
+			Return(nil).
+			Times(1)
+
+		err := m.RemoveStamps(context.TODO(), id, sid, uid, userIDs)
+		assert.NoError(t, err)
+	})
+
+	t.Run("GetUser error is propagated for explicit user IDs", func(t *testing.T) {
+		t.Parallel()
+		ctrl := gomock.NewController(t)
+		m, cm, repo, _ := setupM(ctrl)
+
+		id := uuid.NewV3(uuid.Nil, "m1")
+		cid := uuid.NewV3(uuid.Nil, "c1")
+		sid := uuid.NewV3(uuid.Nil, "s1")
+		msgOwnerID := uuid.NewV3(uuid.Nil, "u2")
+		uid := uuid.NewV3(uuid.Nil, "u1")
+		repo.MockMessageRepository.
+			EXPECT().
+			GetMessageByID(gomock.Any(), id).
+			Return(&model.Message{ID: id, ChannelID: cid, UserID: msgOwnerID}, nil).
+			Times(1)
+		cm.EXPECT().IsArchivedChannel(gomock.Any(), cid).Return(false, nil).Times(1)
+		repo.MockUserRepository.
+			EXPECT().
+			GetUser(gomock.Any(), uid, false).
+			Return(nil, repository.ErrNotFound).
+			Times(1)
+
+		err := m.RemoveStamps(context.TODO(), id, sid, uid, []uuid.UUID{msgOwnerID})
+		assert.ErrorContains(t, err, "failed to GetUser")
+	})
+
+	t.Run("repository error is propagated", func(t *testing.T) {
+		t.Parallel()
+		ctrl := gomock.NewController(t)
+		m, cm, repo, _ := setupM(ctrl)
+
+		id := uuid.NewV3(uuid.Nil, "m1")
+		cid := uuid.NewV3(uuid.Nil, "c1")
+		sid := uuid.NewV3(uuid.Nil, "s1")
+		uid := uuid.NewV3(uuid.Nil, "u1")
+		repo.MockMessageRepository.
+			EXPECT().
+			GetMessageByID(gomock.Any(), id).
+			Return(&model.Message{ID: id, ChannelID: cid, UserID: uid}, nil).
+			Times(1)
+		cm.EXPECT().IsArchivedChannel(gomock.Any(), cid).Return(false, nil).Times(1)
+		repo.MockMessageRepository.
+			EXPECT().
+			RemoveStampsFromMessage(gomock.Any(), id, sid, []uuid.UUID{uid}).
+			Return(assert.AnError).
+			Times(1)
+
+		err := m.RemoveStamps(context.TODO(), id, sid, uid, nil)
+		assert.ErrorContains(t, err, "failed to RemoveStampsFromMessage")
 	})
 }

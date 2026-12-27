@@ -159,23 +159,21 @@ func (r *stampRepository) CreateStamp(ctx context.Context, args repository.Creat
 			//エラーに応じたレスポンス
 			return repository.ArgError("name", err.Error())
 		}
-		// 名前重複チェック
-		if exists, err := gormutil.RecordExists(tx, &model.Stamp{Name: stamp.Name}); err != nil {
-			return err
-		} else if exists {
-			return repository.ErrAlreadyExists
-		}
 		// ファイル存在チェック
 		if stamp.FileID == uuid.Nil {
 			return repository.ArgError("fileID", "FileID's file is not found")
 		}
-		if exists, err := gormutil.RecordExists(tx, &model.FileMeta{ID: stamp.FileID}); err != nil {
+		if exists, err := gormutil.RecordExists(forUpdate(tx), &model.FileMeta{ID: stamp.FileID}); err != nil {
 			return err
 		} else if !exists {
 			return repository.ArgError("fileID", "fileID's file is not found")
 		}
 
-		return tx.Create(stamp).Error
+		err := tx.Create(stamp).Error
+		if gormutil.IsMySQLDuplicatedRecordErr(err) {
+			return repository.ErrAlreadyExists
+		}
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -183,12 +181,9 @@ func (r *stampRepository) CreateStamp(ctx context.Context, args repository.Creat
 
 	r.purgeCache()
 
-	r.hub.Publish(hub.Message{
-		Name: event.StampCreated,
-		Fields: hub.Fields{
-			"stamp":    stamp,
-			"stamp_id": stamp.ID,
-		},
+	event.Publish(r.hub, event.StampCreatedPayload{
+		StampID: stamp.ID,
+		Stamp:   stamp,
 	})
 	return stamp, nil
 }
@@ -202,24 +197,13 @@ func (r *stampRepository) UpdateStamp(ctx context.Context, id uuid.UUID, args re
 	var s model.Stamp
 	changes := map[string]interface{}{}
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.First(&s, &model.Stamp{ID: id}).Error; err != nil {
+		if err := forUpdate(tx).First(&s, &model.Stamp{ID: id}).Error; err != nil {
 			return convertError(err)
 		}
 
 		if args.Name.Valid && s.Name != args.Name.V {
 			if err := vd.Validate(args.Name.V, validator.StampNameRuleRequired...); err != nil {
 				return repository.ArgError("args.Name", err.Error())
-			}
-
-			// 重複チェックで名前が一致するレコードを取得
-			var existingStamp model.Stamp
-			if err := tx.Where("name = ?", args.Name.V).First(&existingStamp).Error; err != nil {
-				if !errors.Is(err, gorm.ErrRecordNotFound) {
-					return err
-				}
-			} else if existingStamp.ID != s.ID {
-				// 名前が一致する他のレコードが存在し、IDも異なる場合はエラーを返す
-				return repository.ErrAlreadyExists
 			}
 			changes["name"] = args.Name.V
 		}
@@ -228,7 +212,7 @@ func (r *stampRepository) UpdateStamp(ctx context.Context, id uuid.UUID, args re
 			if args.FileID.V == uuid.Nil {
 				return repository.ArgError("args.FileID", "FileID's file is not found")
 			}
-			if exists, err := gormutil.RecordExists(tx, &model.FileMeta{ID: args.FileID.V}); err != nil {
+			if exists, err := gormutil.RecordExists(forUpdate(tx), &model.FileMeta{ID: args.FileID.V}); err != nil {
 				return err
 			} else if !exists {
 				return repository.ArgError("args.FileID", "FileID's file is not found")
@@ -241,7 +225,11 @@ func (r *stampRepository) UpdateStamp(ctx context.Context, id uuid.UUID, args re
 		}
 
 		if len(changes) > 0 {
-			return tx.Model(&s).Updates(changes).Error
+			err := tx.Model(&s).Updates(changes).Error
+			if gormutil.IsMySQLDuplicatedRecordErr(err) {
+				return repository.ErrAlreadyExists
+			}
+			return err
 		}
 		return nil
 	})
@@ -250,11 +238,9 @@ func (r *stampRepository) UpdateStamp(ctx context.Context, id uuid.UUID, args re
 	}
 	if len(changes) > 0 {
 		r.purgeCache()
-		r.hub.Publish(hub.Message{
-			Name: event.StampUpdated,
-			Fields: hub.Fields{
-				"stamp_id": id,
-			},
+		event.Publish(r.hub, event.StampUpdatedPayload{
+			StampID: id,
+			Stamp:   &s,
 		})
 	}
 	return nil
@@ -300,11 +286,8 @@ func (r *stampRepository) DeleteStamp(ctx context.Context, id uuid.UUID) (err er
 	}
 	if result.RowsAffected > 0 {
 		r.purgeCache()
-		r.hub.Publish(hub.Message{
-			Name: event.StampDeleted,
-			Fields: hub.Fields{
-				"stamp_id": id,
-			},
+		event.Publish(r.hub, event.StampDeletedPayload{
+			StampID: id,
 		})
 		return nil
 	}
@@ -402,7 +385,7 @@ func (r *stampRepository) GetStampStats(ctx context.Context, stampID uuid.UUID) 
 	}
 
 	if ok, err := gormutil.
-		RecordExists(r.db.WithContext(ctx), &model.MessageStamp{StampID: stampID}); err != nil {
+		RecordExists(r.db.WithContext(ctx), &model.Stamp{ID: stampID}); err != nil {
 		return nil, err
 	} else if !ok {
 		return nil, repository.ErrNotFound
@@ -411,7 +394,7 @@ func (r *stampRepository) GetStampStats(ctx context.Context, stampID uuid.UUID) 
 	if err := r.db.WithContext(ctx).
 		Unscoped().
 		Model(&model.MessageStamp{}).
-		Select("COUNT(stamp_id) AS count", "SUM(count) AS total_count").
+		Select("COUNT(stamp_id) AS count", "COALESCE(SUM(count), 0) AS total_count").
 		Where(&model.MessageStamp{StampID: stampID}).
 		Find(&stats).
 		Error; err != nil {

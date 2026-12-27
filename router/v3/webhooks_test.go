@@ -680,5 +680,10 @@ func TestHandlers_DeleteWebhookMessage(t *testing.T) {
 		assert.ErrorIs(t, err, repository.ErrNotFound)
 		_, err = env.MM.Get(ctx, msg.GetID())
 		assert.ErrorIs(t, err, message.ErrNotFound)
+
+		env.R(t).GET("/api/v3/messages/{messageId}", msg.GetID()).
+			WithCookie(session.CookieName, s).
+			Expect().
+			Status(http.StatusNotFound)
 	})
 }

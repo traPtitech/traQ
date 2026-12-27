@@ -84,13 +84,10 @@ func (repo *Repository) CreateChannel(ctx context.Context, ch model.Channel, pri
 		}
 		return nil, err
 	}
-	repo.hub.Publish(hub.Message{
-		Name: event.ChannelCreated,
-		Fields: hub.Fields{
-			"channel_id": ch.ID,
-			"channel":    &ch,
-			"private":    ch.IsDMChannel(),
-		},
+	event.Publish(repo.hub, event.ChannelCreatedPayload{
+		ChannelID: ch.ID,
+		Channel:   &ch,
+		Private:   ch.IsDMChannel(),
 	})
 	return &ch, nil
 }
@@ -206,7 +203,7 @@ func (repo *Repository) UpdateChannel(ctx context.Context, channelID uuid.UUID, 
 
 	var ch model.Channel
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.First(&ch, &model.Channel{ID: channelID}).Error; err != nil {
+		if err := forUpdate(tx).First(&ch, &model.Channel{ID: channelID}).Error; err != nil {
 			return convertError(err)
 		}
 
@@ -239,21 +236,15 @@ func (repo *Repository) UpdateChannel(ctx context.Context, channelID uuid.UUID, 
 		return nil, err
 	}
 
-	repo.hub.Publish(hub.Message{
-		Name: event.ChannelUpdated,
-		Fields: hub.Fields{
-			"channel_id": channelID,
-			"private":    ch.IsDMChannel(),
-		},
+	event.Publish(repo.hub, event.ChannelUpdatedPayload{
+		ChannelID: channelID,
+		Private:   ch.IsDMChannel(),
 	})
 	if args.Topic.Valid {
-		repo.hub.Publish(hub.Message{
-			Name: event.ChannelTopicUpdated,
-			Fields: hub.Fields{
-				"channel_id": channelID,
-				"topic":      args.Topic.V,
-				"updater_id": args.UpdaterID,
-			},
+		event.Publish(repo.hub, event.ChannelTopicUpdatedPayload{
+			ChannelID: channelID,
+			Topic:     args.Topic.V,
+			UpdaterID: args.UpdaterID,
 		})
 	}
 	return &ch, nil
@@ -305,30 +296,40 @@ func (repo *Repository) ArchiveChannels(ctx context.Context, ids []uuid.UUID) ([
 	var changed []*model.Channel
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var threadIDs []uuid.UUID
-		if err := tx.Model(&model.Channel{}).
+		if err := forUpdate(tx).Model(&model.Channel{}).
 			Where("type = ? AND is_visible = ? AND parent_id IN ?", model.ChannelTypeThread, true, ids).
 			Pluck("id", &threadIDs).Error; err != nil {
 			return err
 		}
 		ids = append(slices.Clone(ids), threadIDs...)
 
+		// 対象が重なる一括更新でもロック順を揃え、結果は指定順で返す。
+		var channels []*model.Channel
+		if err := forUpdate(tx).Where("id IN ?", ids).Order("id").Find(&channels).Error; err != nil {
+			return err
+		}
+		byID := make(map[uuid.UUID]*model.Channel, len(channels))
+		for _, ch := range channels {
+			byID[ch.ID] = ch
+		}
 		for _, id := range ids {
-			if id != uuid.Nil {
-				var ch model.Channel
-				if err := tx.First(&ch, &model.Channel{ID: id}).Error; err != nil {
-					return err
-				}
-				if !ch.IsVisible {
-					continue
-				}
-				if err := tx.Model(&ch).Updates(map[string]interface{}{"is_visible": false}).Error; err != nil {
-					return err
-				}
-				if err := tx.First(&ch, &model.Channel{ID: id}).Error; err != nil {
-					return err
-				}
-				changed = append(changed, &ch)
+			if id == uuid.Nil {
+				continue
 			}
+			ch := byID[id]
+			if ch == nil {
+				return gorm.ErrRecordNotFound
+			}
+			if !ch.IsVisible {
+				continue
+			}
+			if err := tx.Model(ch).Update("is_visible", false).Error; err != nil {
+				return err
+			}
+			if err := tx.First(ch).Error; err != nil {
+				return err
+			}
+			changed = append(changed, ch)
 		}
 		return nil
 	})
@@ -343,12 +344,9 @@ func (repo *Repository) ArchiveChannels(ctx context.Context, ids []uuid.UUID) ([
 			})
 			continue
 		}
-		repo.hub.Publish(hub.Message{
-			Name: event.ChannelUpdated,
-			Fields: hub.Fields{
-				"channel_id": ch.ID,
-				"private":    ch.IsDMChannel(),
-			},
+		event.Publish(repo.hub, event.ChannelUpdatedPayload{
+			ChannelID: ch.ID,
+			Private:   ch.IsDMChannel(),
 		})
 	}
 	return changed, nil
@@ -504,6 +502,11 @@ func (repo *Repository) GetPrivateChannelMemberIDs(ctx context.Context, channelI
 		Error
 }
 
+// 未登録の購読設定も含め、同じチャンネルの購読変更を親行で直列化する。
+func lockSubscriptionChannel(tx *gorm.DB, channelID uuid.UUID) error {
+	return forUpdate(tx).Select("id").First(&model.Channel{ID: channelID}).Error
+}
+
 // ChangeChannelSubscription implements ChannelRepository interface.
 func (repo *Repository) ChangeChannelSubscription(ctx context.Context, channelID uuid.UUID, args repository.ChangeChannelSubscriptionArgs) (on []uuid.UUID, off []uuid.UUID, err error) {
 	if channelID == uuid.Nil {
@@ -519,6 +522,13 @@ func (repo *Repository) ChangeChannelSubscription(ctx context.Context, channelID
 	}
 
 	err = repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockSubscriptionChannel(tx, channelID); err != nil {
+			if err == gorm.ErrRecordNotFound {
+				return nil
+			}
+			return err
+		}
+		// 指定された各ユーザーの現在のチャンネルの購読設定を取得
 		query := tx.Where(&model.UserSubscribeChannel{ChannelID: channelID})
 		if !args.Replace {
 			query = query.Where("user_id IN (?)", uids)
@@ -614,12 +624,9 @@ func (repo *Repository) ChangeChannelSubscription(ctx context.Context, channelID
 	}
 
 	if len(on) > 0 || len(off) > 0 {
-		repo.hub.Publish(hub.Message{
-			Name: event.ChannelSubscribersChanged,
-			Fields: hub.Fields{
-				"channel_id":     channelID,
-				"subscriber_ids": append(on, off...),
-			},
+		event.Publish(repo.hub, event.ChannelSubscribersChangedPayload{
+			ChannelID:     channelID,
+			SubscriberIDs: append(on, off...),
 		})
 	}
 	return on, off, nil
@@ -675,6 +682,9 @@ func (repo *Repository) SetThreadSubscriptionDefault(ctx context.Context, userID
 
 	var changed bool
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockSubscriptionChannel(tx, channelID); err != nil {
+			return convertError(err)
+		}
 		var levels []int
 		if err := tx.Model(&setting).Where("user_id = ? AND channel_id = ?", userID, channelID).
 			Pluck("level", &levels).Error; err != nil {
@@ -686,8 +696,11 @@ func (repo *Repository) SetThreadSubscriptionDefault(ctx context.Context, userID
 		}
 		changed = subscriptionClass(previous) != subscriptionClass(level)
 
+		if previous == level {
+			return nil
+		}
 		if level == -1 {
-			return tx.Delete(&setting).Error
+			return tx.Delete(&model.UserThreadSubscriptionDefault{}, "user_id = ? AND channel_id = ?", userID, channelID).Error
 		}
 		return tx.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "user_id"}, {Name: "channel_id"}},
@@ -745,6 +758,9 @@ func (repo *Repository) SetThreadSubscription(ctx context.Context, userID, chann
 
 	var changed bool
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockSubscriptionChannel(tx, channelID); err != nil {
+			return convertError(err)
+		}
 		var levels []int
 		if err := tx.Model(&setting).Where("user_id = ? AND channel_id = ?", userID, channelID).
 			Pluck("level", &levels).Error; err != nil {
@@ -756,8 +772,11 @@ func (repo *Repository) SetThreadSubscription(ctx context.Context, userID, chann
 		}
 		changed = subscriptionClass(previous) != subscriptionClass(level)
 
+		if previous == level {
+			return nil
+		}
 		if level == -1 {
-			return tx.Delete(&setting).Error
+			return tx.Delete(&model.UserThreadSubscription{}, "user_id = ? AND channel_id = ?", userID, channelID).Error
 		}
 		return tx.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "user_id"}, {Name: "channel_id"}},
@@ -922,6 +941,9 @@ func (repo *Repository) ChangeThreadSubscription(ctx context.Context, threadID u
 
 	changed := make([]uuid.UUID, 0)
 	err = repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockSubscriptionChannel(tx, threadID); err != nil {
+			return convertError(err)
+		}
 		currentSubscribers, err := getThreadSubscribers(ctx, tx, threadID)
 		if err != nil {
 			return err

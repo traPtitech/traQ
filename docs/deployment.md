@@ -9,6 +9,9 @@ Docker is highly recommended for production usage.
 - Docker
 - docker-compose
 
+If you enable binary logging in MariaDB, set `binlog_format` to `MIXED` (the default) or `ROW`.
+traQ uses `READ COMMITTED` to update unread message records, and InnoDB rejects these writes when binary logging is enabled with `binlog_format=STATEMENT`.
+
 ## Backend Configuration
 
 traQ uses `/app/config.yml` (by default) for configuring the backend application.
@@ -169,6 +172,25 @@ livekit:
   apiKey: livekitAPIKey
   # LiveKit api secret
   apiSecret: livekitAPISecret
+
+# (optional) OGP link previews
+ogp:
+  # Override the User-Agent for link previews by hostname.
+  # Each request, including redirects, uses the destination hostname, ignoring case and port.
+  # Exact matches take priority, followed by the longest matching wildcard suffix.
+  # "*.example.com" matches subdomains at any depth. Configure example.com separately.
+  # An empty value or no match selects the default traQ User-Agent.
+  # userAgents:
+  #   - host: example.com
+  #     value: "ExampleBot/1.0"
+  #   - host: "*.example.com"
+  #     value: "ExampleBot/1.0"
+  #   - host: api.example.com
+  #     value: ""
+
+  # YouTube Data API v3 key (TRAQ_OGP_YOUTUBE_APIKEY). Falls back to HTML when unset or failed.
+  youtube:
+    apiKey: ""
 
 # (optional) JWT settings.
 # Used to issue QR codes to authenticate user.

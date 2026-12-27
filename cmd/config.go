@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"image"
+	"strings"
 	"time"
 
 	"cloud.google.com/go/profiler"
@@ -25,6 +26,7 @@ import (
 	"github.com/traPtitech/traQ/service/fcm"
 	"github.com/traPtitech/traQ/service/imaging"
 	"github.com/traPtitech/traQ/service/message"
+	"github.com/traPtitech/traQ/service/ogp"
 	"github.com/traPtitech/traQ/service/oidc"
 	"github.com/traPtitech/traQ/service/qall"
 	"github.com/traPtitech/traQ/service/rbac"
@@ -213,6 +215,20 @@ type Config struct {
 		SecretKey string `mapstructure:"secretKey" yaml:"secretKey"`
 	} `mapstructure:"skyway" yaml:"skyway"`
 
+	// OGP OGP設定
+	OGP struct {
+		UserAgents []struct {
+			Host  string `mapstructure:"host" yaml:"host"`
+			Value string `mapstructure:"value" yaml:"value"`
+		} `mapstructure:"userAgents" yaml:"userAgents"`
+
+		// YouTube YouTube設定
+		YouTube struct {
+			// APIKey YouTube Data APIのAPIキー
+			APIKey string `mapstructure:"apiKey" yaml:"apiKey"`
+		} `mapstructure:"youtube" yaml:"youtube"`
+	} `mapstructure:"ogp" yaml:"ogp"`
+
 	// LiveKit LiveKit設定
 	LiveKit struct {
 		// Host ホスト名
@@ -340,6 +356,7 @@ func init() {
 	viper.SetDefault("externalAuth.slack.allowSignUp", false)
 	viper.SetDefault("externalAuth.slack.allowedTeamId", "")
 	viper.SetDefault("skyway.secretKey", "")
+	viper.SetDefault("ogp.youtube.apiKey", "")
 	viper.SetDefault("livekit.host", "")
 	viper.SetDefault("livekit.apiKey", "")
 	viper.SetDefault("livekit.apiSecret", "")
@@ -488,6 +505,19 @@ func provideESEngineConfig(c *Config) search.ESEngineConfig {
 		URL:      c.ES.URL,
 		Username: c.ES.Username,
 		Password: c.ES.Password,
+	}
+}
+
+func provideOGPConfig(c *Config) ogp.Config {
+	agents := make(map[string]string, len(c.OGP.UserAgents))
+
+	for _, rule := range c.OGP.UserAgents {
+		agents[strings.ToLower(strings.TrimSpace(rule.Host))] = strings.TrimSpace(rule.Value)
+	}
+
+	return ogp.Config{
+		UserAgents:    agents,
+		YouTubeAPIKey: c.OGP.YouTube.APIKey,
 	}
 }
 
