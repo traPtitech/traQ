@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	vd "github.com/go-ozzo/ozzo-validation/v4"
+	"github.com/gofrs/uuid"
 	"github.com/labstack/echo/v5"
 
 	"github.com/traPtitech/traQ/model"
@@ -13,6 +14,8 @@ import (
 	"github.com/traPtitech/traQ/router/extension/herror"
 	"github.com/traPtitech/traQ/service/message"
 	"github.com/traPtitech/traQ/service/search"
+	"github.com/traPtitech/traQ/utils/optional"
+	"github.com/traPtitech/traQ/utils/validator"
 )
 
 // GetMyUnreadChannels GET /users/me/unread
@@ -77,6 +80,31 @@ func (h *Handlers) SearchMessages(c *echo.Context) error {
 		Hits:      r.Hits(),
 	}
 	return c.JSON(http.StatusOK, response)
+}
+
+// QueryMessagesRequest QUERY /messages リクエストボディ
+type QueryMessagesRequest struct {
+	MessageIDs []uuid.UUID `json:"messageIds"`
+}
+
+func (r QueryMessagesRequest) Validate() error {
+	return vd.ValidateStruct(&r,
+		vd.Field(&r.MessageIDs, vd.Required, vd.Length(1, 200), vd.Each(validator.NotNilUUID)),
+	)
+}
+
+// QueryMessages QUERY /messages
+func (h *Handlers) QueryMessages(c *echo.Context) error {
+	var req QueryMessagesRequest
+	if err := bindAndValidate(c, &req); err != nil {
+		return err
+	}
+
+	messages, err := h.MessageManager.GetIn(c.Request().Context(), req.MessageIDs, optional.From(getRequestUserID(c)))
+	if err != nil {
+		return herror.InternalServerError(err)
+	}
+	return c.JSON(http.StatusOK, messages)
 }
 
 // GetMessage GET /messages/:messageID

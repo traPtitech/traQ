@@ -8,12 +8,12 @@ import (
 
 	"github.com/gofrs/uuid"
 	"github.com/motoki317/sc"
+	"github.com/samber/lo"
 	"go.uber.org/zap"
 
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/service/channel"
-	"github.com/traPtitech/traQ/utils"
 	"github.com/traPtitech/traQ/utils/optional"
 )
 
@@ -68,15 +68,33 @@ func (m *manager) get(ctx context.Context, id uuid.UUID) (*message, error) {
 	return m.cache.Get(ctx, id)
 }
 
-func (m *manager) GetIn(ctx context.Context, ids []uuid.UUID) ([]Message, error) {
-	messages, _, err := m.R.GetMessages(ctx, repository.MessagesQuery{IDIn: optional.From(ids)})
+func (m *manager) GetIn(ctx context.Context, ids []uuid.UUID, accessibleTo optional.Of[uuid.UUID]) ([]Message, error) {
+	if len(ids) == 0 {
+		return []Message{}, nil
+	}
+
+	ids = lo.Uniq(ids)
+	messages, _, err := m.R.GetMessages(ctx, repository.MessagesQuery{
+		IDIn:         optional.From(ids),
+		AccessibleTo: accessibleTo,
+	})
 	if err != nil {
 		return nil, err
 	}
-	ret := utils.Map(messages, func(m *model.Message) Message {
-		return &message{Model: m}
-	})
-	return ret, nil
+
+	byID := make(map[uuid.UUID]*message, len(messages))
+	for _, msg := range messages {
+		byID[msg.ID] = &message{Model: msg}
+	}
+
+	result := make([]Message, 0, len(messages))
+	for _, id := range ids {
+		if msg, ok := byID[id]; ok {
+			result = append(result, msg)
+		}
+	}
+
+	return result, nil
 }
 
 func (m *manager) GetTimeline(ctx context.Context, query TimelineQuery) (Timeline, error) {

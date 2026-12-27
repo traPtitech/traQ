@@ -246,6 +246,16 @@ func (repo *Repository) GetMessages(ctx context.Context, query repository.Messag
 	if query.IDIn.Valid {
 		tx = tx.Where("messages.id IN ?", query.IDIn.V)
 	}
+	if query.AccessibleTo.Valid {
+		tx = tx.Where(`EXISTS (
+			SELECT 1 FROM channels c
+			WHERE c.id = messages.channel_id AND c.deleted_at IS NULL
+			AND (c.type IN ? OR (c.type = ? AND EXISTS (
+				SELECT 1 FROM users_private_channels p
+				WHERE p.channel_id = c.id AND p.user_id = ?
+			)))
+		)`, []model.ChannelType{model.ChannelTypePublic, model.ChannelTypeThread}, model.ChannelTypeDM, query.AccessibleTo.V)
+	}
 	if query.Channel != uuid.Nil {
 		tx = tx.Where("messages.channel_id = ?", query.Channel)
 	}

@@ -8,9 +8,11 @@ import (
 
 	"github.com/gavv/httpexpect/v2"
 	"github.com/gofrs/uuid"
+	"github.com/labstack/echo/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/router/session"
 	"github.com/traPtitech/traQ/service/message"
 	mutil "github.com/traPtitech/traQ/utils/message"
@@ -119,6 +121,100 @@ func TestHandlers_ReadChannel(t *testing.T) {
 		require.NoError(t, err)
 		assert.Len(t, chs, 0)
 	})
+}
+
+func TestHandlers_QueryMessages(t *testing.T) {
+	t.Parallel()
+
+	const path = "/api/v3/messages"
+	env := Setup(t, common1)
+	user := env.CreateUser(t, rand)
+	other := env.CreateUser(t, rand)
+	third := env.CreateUser(t, rand)
+	s := env.S(t, user.GetID())
+	ch := env.CreateChannel(t, rand)
+	dm := env.CreateDMChannel(t, user.GetID(), other.GetID())
+	otherDM := env.CreateDMChannel(t, other.GetID(), third.GetID())
+	public := env.CreateMessage(t, other.GetID(), ch.ID, rand)
+	private := env.CreateMessage(t, other.GetID(), dm.ID, rand)
+	hidden := env.CreateMessage(t, other.GetID(), otherDM.ID, rand)
+	deleted := env.CreateMessage(t, other.GetID(), ch.ID, rand)
+	env.DeleteMessage(t, deleted.GetID())
+	missing := uuid.Must(uuid.NewV4())
+
+	t.Run("not logged in", func(t *testing.T) {
+		env.R(t).Request(echo.QUERY, path).
+			WithJSON(QueryMessagesRequest{MessageIDs: []uuid.UUID{public.GetID()}}).
+			Expect().
+			Status(http.StatusUnauthorized)
+	})
+
+	t.Run("forbidden without read scope", func(t *testing.T) {
+		client := env.CreateOAuth2Client(t, rand, user.GetID())
+		token, err := env.Repository.IssueToken(t.Context(), client, user.GetID(), client.RedirectURI, model.AccessScopes{"write": {}}, 86400, false)
+		require.NoError(t, err)
+		env.R(t).Request(echo.QUERY, path).
+			WithHeader("Authorization", "Bearer "+token.AccessToken).
+			WithJSON(QueryMessagesRequest{MessageIDs: []uuid.UUID{public.GetID()}}).
+			Expect().
+			Status(http.StatusForbidden)
+	})
+
+	t.Run("only accessible messages in request order", func(t *testing.T) {
+		messages := env.R(t).Request(echo.QUERY, path).
+			WithCookie(session.CookieName, s).
+			WithJSON(map[string]any{"messageIds": []uuid.UUID{
+				public.GetID(), hidden.GetID(), missing, private.GetID(), deleted.GetID(), public.GetID(),
+			}}).
+			Expect().
+			Status(http.StatusOK).
+			JSON().Array()
+
+		messages.Length().IsEqual(2)
+		messageEquals(t, public, messages.Value(0).Object())
+		messageEquals(t, private, messages.Value(1).Object())
+	})
+
+	t.Run("no accessible messages", func(t *testing.T) {
+		env.R(t).Request(echo.QUERY, path).
+			WithCookie(session.CookieName, s).
+			WithJSON(QueryMessagesRequest{MessageIDs: []uuid.UUID{hidden.GetID(), missing, deleted.GetID()}}).
+			Expect().
+			Status(http.StatusOK).
+			JSON().Array().IsEmpty()
+	})
+
+	ids := make([]uuid.UUID, 201)
+	for i := range ids {
+		ids[i] = public.GetID()
+	}
+	t.Run("maximum number of IDs", func(t *testing.T) {
+		env.R(t).Request(echo.QUERY, path).
+			WithCookie(session.CookieName, s).
+			WithJSON(QueryMessagesRequest{MessageIDs: ids[:200]}).
+			Expect().
+			Status(http.StatusOK).
+			JSON().Array().Length().IsEqual(1)
+	})
+
+	for _, tc := range []struct {
+		name string
+		body any
+	}{
+		{"missing IDs", map[string]any{}},
+		{"empty IDs", QueryMessagesRequest{MessageIDs: []uuid.UUID{}}},
+		{"invalid UUID", map[string]any{"messageIds": []string{"invalid"}}},
+		{"nil UUID", QueryMessagesRequest{MessageIDs: []uuid.UUID{public.GetID(), uuid.Nil}}},
+		{"too many IDs", QueryMessagesRequest{MessageIDs: ids}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env.R(t).Request(echo.QUERY, path).
+				WithCookie(session.CookieName, s).
+				WithJSON(tc.body).
+				Expect().
+				Status(http.StatusBadRequest)
+		})
+	}
 }
 
 func TestHandlers_GetMessage(t *testing.T) {
