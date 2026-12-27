@@ -25,5 +25,4 @@ If you want to contribute to traQ, then follow the instructions in [development.
 ## License
 Code licensed under [the MIT License](https://github.com/traPtitech/traQ/blob/master/LICENSE).
 
-This application uses [twemoji](https://twemoji.twitter.com)'s SVG images as Unicode emoji stamps.
-[twemoji](https://twemoji.twitter.com) by 2019 Twitter, Inc and other contributors is licensed under [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/). 
+See [NOTICE.md](NOTICE.md) for third-party attribution. Official backend images include the license bundle in `/app/licenses`.

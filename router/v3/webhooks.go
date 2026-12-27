@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -224,8 +225,8 @@ func (h *Handlers) PostWebhook(c *echo.Context) error {
 
 	// メッセージ投稿
 	if _, err := h.MessageManager.Create(ctx, channelID, w.GetBotUserID(), string(body)); err != nil {
-		switch err {
-		case message.ErrChannelArchived:
+		switch {
+		case errors.Is(err, message.ErrChannelArchived):
 			return herror.BadRequest("the channel has been archived")
 		default:
 			return herror.InternalServerError(err)
@@ -267,8 +268,8 @@ func (h *Handlers) DeleteWebhookMessage(c *echo.Context) error {
 	}
 
 	if err := h.MessageManager.Delete(c.Request().Context(), m.GetID()); err != nil {
-		switch err {
-		case message.ErrChannelArchived:
+		switch {
+		case errors.Is(err, message.ErrChannelArchived):
 			return herror.BadRequest("the channel of this message has been archived")
 		default:
 			return herror.InternalServerError(err)

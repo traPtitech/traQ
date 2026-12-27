@@ -138,8 +138,10 @@ func (h *Handlers) PostClipFolderMessage(c *echo.Context) error {
 	var cfm *model.ClipFolderMessage
 	cfm, err = h.Repo.AddClipFolderMessage(ctx, cf.ID, req.MessageID)
 	if err != nil {
-		switch err {
-		case repository.ErrAlreadyExists:
+		switch {
+		case repository.IsArgError(err):
+			return herror.BadRequest(err)
+		case err == repository.ErrAlreadyExists:
 			return herror.Conflict("clip folder message conflicts")
 		default:
 			return herror.InternalServerError(err)

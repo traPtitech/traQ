@@ -1,10 +1,12 @@
 package ogpparser
 
 import (
+	"cmp"
 	"errors"
 	"net"
 	"net/http"
 	"net/netip"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -90,4 +92,71 @@ func isPrivateIP(ip net.IP) bool {
 		}
 	}
 	return false
+}
+
+type userAgentTransport struct {
+	base     http.RoundTripper
+	exact    map[string]string
+	wildcard map[string]string
+}
+
+func newUserAgentTransport(base http.RoundTripper, agents map[string]string) userAgentTransport {
+	t := userAgentTransport{
+		base:     base,
+		exact:    make(map[string]string),
+		wildcard: make(map[string]string),
+	}
+
+	for pattern, agent := range agents {
+		host := normalizeHostname(pattern)
+		if _, ok := agents[host]; ok && host != pattern {
+			continue
+		}
+
+		if suffix, ok := strings.CutPrefix(host, "*."); ok {
+			t.wildcard[suffix] = agent
+		} else {
+			t.exact[host] = agent
+		}
+	}
+
+	return t
+}
+
+func (t userAgentTransport) userAgentForHost(host string) string {
+	// DNS 解決前に長いホスト名のサフィックスを繰り返しハッシュするのを防ぐ
+	if len(host) > 254 {
+		return userAgent
+	}
+
+	host = normalizeHostname(host)
+	if agent, ok := t.exact[host]; ok {
+		return cmp.Or(agent, userAgent)
+	}
+
+	if len(t.wildcard) == 0 {
+		return userAgent
+	}
+
+	// 最も具体的な設定を優先
+	for {
+		_, suffix, ok := strings.Cut(host, ".")
+		if !ok {
+			return userAgent
+		}
+
+		if agent, ok := t.wildcard[suffix]; ok {
+			return cmp.Or(agent, userAgent)
+		}
+
+		host = suffix
+	}
+}
+
+func (t userAgentTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	// リダイレクト先には元のホスト用の User-Agent を引き継がせない
+	out := req.Clone(req.Context())
+	out.Header.Set("User-Agent", t.userAgentForHost(req.URL.Hostname()))
+
+	return t.base.RoundTrip(out)
 }

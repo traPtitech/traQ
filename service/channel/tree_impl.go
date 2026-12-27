@@ -11,7 +11,7 @@ import (
 	"github.com/gofrs/uuid"
 
 	"github.com/traPtitech/traQ/model"
-	"github.com/traPtitech/traQ/utils/etag"
+	"github.com/traPtitech/traQ/utils/jsonutil"
 	"github.com/traPtitech/traQ/utils/optional"
 )
 
@@ -359,7 +359,7 @@ func compareChannelIDs(a, b uuid.UUID) int {
 }
 
 func marshalChannelEntries(entries []channelJSON) json.RawMessage {
-	data, err := etag.JSONIter.Marshal(entries)
+	data, err := jsonutil.Marshal(entries)
 	if err != nil {
 		panic(err)
 	}

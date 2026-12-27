@@ -80,6 +80,17 @@ func TestHandlers_GetUserGroups(t *testing.T) {
 	})
 }
 
+func TestUserGroupNameValidation(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{
+		"改\r行", "改\n行", "末尾\n", "改\r\n行", "改\v行", "改\f行",
+		"改\u0085行", "改\u2028行", "改\u2029行",
+	} {
+		assert.Error(t, (PostUserGroupRequest{Name: name}).Validate(), "create %q", name)
+		assert.Error(t, (PatchUserGroupRequest{Name: optional.From(name)}).Validate(), "rename to %q", name)
+	}
+}
+
 func TestPostUserGroupRequest_Validate(t *testing.T) {
 	t.Parallel()
 

@@ -1,16 +1,20 @@
 package storage
 
 import (
+	"context"
 	"fmt"
+	"net/netip"
 	"os"
 	"testing"
 	"time"
 
-	"github.com/ory/dockertest/v3"
-	"github.com/ory/dockertest/v3/docker"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/network"
+	"github.com/ory/dockertest/v4"
 )
 
 const (
+	s3Port      = "9000/tcp"
 	bucketName  = "test-bucket"
 	s3AccessKey = "GK0123456789abcdef0123456789abcdef"
 	s3SecretKey = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -28,63 +32,48 @@ func TestMain(m *testing.M) {
 }
 
 func runStorageTests(m *testing.M) (code int) {
-	pool, err := dockertest.NewPool("")
+	ctx := context.Background()
+	pool, err := dockertest.NewPool(ctx, "")
 	if err != nil {
 		fmt.Println("Could not connect to docker:", err)
 		return 1
 	}
-	pool.MaxWait = time.Minute
-
-	// dockertest's automatic pull passes Tag verbatim to the Docker API, which
-	// accepts a tag or digest but not "version@digest". Pull by digest first.
-	imageTag := rustfsVersion + "@" + rustfsDigest
-	if _, err := pool.Client.InspectImage(rustfsRepository + ":" + imageTag); err != nil {
-		if err := pool.Client.PullImage(docker.PullImageOptions{
-			Repository: rustfsRepository,
-			Tag:        rustfsDigest,
-		}, docker.AuthConfiguration{}); err != nil {
-			fmt.Println("Could not pull RustFS:", err)
-			return 1
+	defer func() {
+		if err := pool.Close(ctx); err != nil {
+			fmt.Println("Could not clean up RustFS:", err)
+			code = 1
 		}
-	}
+	}()
 
-	resource, err := pool.RunWithOptions(&dockertest.RunOptions{
-		Repository: rustfsRepository,
-		Tag:        imageTag,
-		Env: []string{
+	port := network.MustParsePort(s3Port)
+	resource, err := pool.Run(ctx, rustfsRepository,
+		dockertest.WithTag(rustfsVersion+"@"+rustfsDigest),
+		dockertest.WithoutReuse(),
+		dockertest.WithEnv([]string{
 			"RUSTFS_ACCESS_KEY=" + s3AccessKey,
 			"RUSTFS_SECRET_KEY=" + s3SecretKey,
 			"RUSTFS_REGION=ap-northeast-1",
 			"RUSTFS_CONSOLE_ENABLE=false",
 			"RUSTFS_OBS_LOGGER_LEVEL=error",
-		},
-		ExposedPorts: []string{"9000/tcp"},
-		PortBindings: map[docker.Port][]docker.PortBinding{
-			"9000/tcp": {{HostIP: "127.0.0.1", HostPort: "0"}},
-		},
-	}, func(config *docker.HostConfig) {
-		config.AutoRemove = true
-		// RustFS also exposes its console port, but the tests only need the S3 API.
-		config.PublishAllPorts = false
-		config.RestartPolicy = docker.RestartPolicy{Name: "no"}
-	})
+		}),
+		dockertest.WithContainerConfig(func(config *container.Config) {
+			config.ExposedPorts = network.PortSet{port: {}}
+		}),
+		dockertest.WithPortBindings(network.PortMap{
+			port: {{HostIP: netip.MustParseAddr("127.0.0.1"), HostPort: "0"}},
+		}),
+		dockertest.WithHostConfig(func(config *container.HostConfig) {
+			config.AutoRemove = true
+			// RustFS also exposes its console port, but the tests only need the S3 API.
+			config.PublishAllPorts = false
+		}),
+	)
 	if err != nil {
 		fmt.Println("Could not start RustFS:", err)
 		return 1
 	}
-	defer func() {
-		if err := pool.Purge(resource); err != nil {
-			fmt.Println("Could not purge RustFS:", err)
-			code = 1
-		}
-	}()
 
-	if err = resource.Expire(300); err != nil {
-		fmt.Println("Could not set RustFS expiration:", err)
-		return 1
-	}
-
-	if err = pool.Retry(s3Main.setupFunc(resource)); err != nil {
+	if err = pool.Retry(ctx, time.Minute, s3Main.setupFunc(resource)); err != nil {
 		fmt.Println("Unable to initialize RustFS:", err)
 		return 1
 	}
