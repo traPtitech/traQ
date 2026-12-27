@@ -97,6 +97,43 @@ paths:
             Not Found
             チャンネルが見つかりません。
   "/messages":
+    description: GET でメッセージを検索し、QUERY で指定したIDのメッセージを一括取得します。
+    # OpenAPI 3.0 は QUERY メソッドをサポートしていないため拡張として定義されています。
+    x-query:
+      summary: メッセージを一括取得
+      operationId: queryMessages
+      tags:
+        - message
+      description: |-
+        閲覧できるメッセージを指定されたID順に返します。重複したIDは最初の1件のみ返します。
+        存在しないメッセージ、削除済みのメッセージ、閲覧権限のないメッセージは除外します。
+        該当するメッセージがない場合は空配列を返します。
+        `QUERY /messages` は独自拡張 `x-query` で定義しているため、OpenAPI Generator の標準設定では対応するクライアントメソッドは生成されません。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/QueryMessagesRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Message"
+        "400":
+          description: Bad Request
+        "401":
+          description: Unauthorized
+        "403":
+          description: Forbidden
+        "411":
+          description: Length Required
+        "413":
+          description: リクエストボディが16KiBを超えています。
     get:
       summary: メッセージを検索
       description: メッセージを検索します。
@@ -5331,6 +5368,21 @@ components:
         - topic
         - name
         - children
+    QueryMessagesRequest:
+      title: QueryMessagesRequest
+      type: object
+      description: メッセージ一括取得リクエスト
+      properties:
+        messageIds:
+          type: array
+          description: 取得するメッセージのUUIDの配列。全てのビットが0のUUIDは指定できません。
+          minItems: 1
+          maxItems: 200
+          items:
+            type: string
+            format: uuid
+      required:
+        - messageIds
     PostMessageRequest:
       title: PostMessageRequest
       type: object
