@@ -18,6 +18,9 @@ import (
 // ErrServiceUnavailable エラー 現在検索サービスが利用できません
 var ErrServiceUnavailable = errors.New("search service is unavailable")
 
+// ErrImageSearchUnavailable エラー 画像検索が利用できません
+var ErrImageSearchUnavailable = errors.New("image search is unavailable")
+
 // Engine 検索エンジンインターフェイス
 type Engine interface {
 	// Do 与えられたクエリで検索を実行します
