@@ -16,6 +16,7 @@ import (
 	"github.com/traPtitech/traQ/service/qall"
 	"github.com/traPtitech/traQ/service/rbac"
 	"github.com/traPtitech/traQ/service/search"
+	userservice "github.com/traPtitech/traQ/service/user"
 	"github.com/traPtitech/traQ/service/viewer"
 	"github.com/traPtitech/traQ/service/webrtcv3"
 	"github.com/traPtitech/traQ/service/ws"
@@ -24,6 +25,7 @@ import (
 
 type Services struct {
 	Replacer             *mutil.Replacer
+	Users                *userservice.Service
 	BOT                  bot.Service
 	ChannelManager       channel.Manager
 	OnlineCounter        *counter.OnlineCounter

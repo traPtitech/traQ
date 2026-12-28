@@ -13,6 +13,7 @@ import (
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/consts"
 	"github.com/traPtitech/traQ/router/extension/herror"
+	userservice "github.com/traPtitech/traQ/service/user"
 	"github.com/traPtitech/traQ/utils/validator"
 )
 
@@ -38,10 +39,10 @@ func (h *Handlers) Login(c *echo.Context) error {
 		return err
 	}
 
-	user, err := h.Repo.GetUserByName(c.Request().Context(), req.Name, false)
+	user, err := h.Users.GetByName(c.Request().Context(), req.Name)
 	if err != nil {
 		switch err {
-		case repository.ErrNotFound:
+		case userservice.ErrNotFound:
 			h.L(c).Info("an api login attempt failed: unknown user", zap.String("username", req.Name))
 			return echo.NewHTTPError(http.StatusUnauthorized, "invalid name")
 		default:
@@ -186,7 +187,7 @@ func (h *Handlers) RevokeMyToken(c *echo.Context) error {
 
 // GetMyExternalAccounts GET /users/me/ex-accounts
 func (h *Handlers) GetMyExternalAccounts(c *echo.Context) error {
-	links, err := h.Repo.GetLinkedExternalUserAccounts(c.Request().Context(), getRequestUserID(c))
+	links, err := h.Users.LinkedAccounts(c.Request().Context(), getRequestUserID(c))
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -234,7 +235,7 @@ func (h *Handlers) LinkExternalAccount(c *echo.Context) error {
 		return herror.BadRequest("invalid provider name")
 	}
 
-	links, err := h.Repo.GetLinkedExternalUserAccounts(c.Request().Context(), getRequestUserID(c))
+	links, err := h.Users.LinkedAccounts(c.Request().Context(), getRequestUserID(c))
 	if err != nil {
 		return herror.InternalServerError(err)
 	}

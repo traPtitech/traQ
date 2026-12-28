@@ -36,6 +36,7 @@ import (
 	"github.com/traPtitech/traQ/service/rbac"
 	"github.com/traPtitech/traQ/service/rbac/role"
 	"github.com/traPtitech/traQ/service/search"
+	userservice "github.com/traPtitech/traQ/service/user"
 	"github.com/traPtitech/traQ/utils/gormzap"
 	mutil "github.com/traPtitech/traQ/utils/message"
 	"github.com/traPtitech/traQ/utils/optional"
@@ -117,8 +118,8 @@ func TestMain(m *testing.M) {
 			}
 		}
 		env.Repository = repo
-
 		tx := gorm2.NewTransactionManager(engine)
+		env.Users = userservice.NewService(repo, tx, env.Hub)
 		cache := message.NewCache(repo)
 		env.CM, _ = channel.InitChannelManager(repo, l.Named("CM"), tx, env.Hub, cache)
 		env.MM, _ = message.NewMessageManager(repo, env.CM, l.Named("MM"), tx, env.Hub, cache)
@@ -145,6 +146,7 @@ func TestMain(m *testing.M) {
 		}
 		handlers := &Handlers{
 			Soundboard:     soundboard,
+			Users:          env.Users,
 			RBAC:           r,
 			Repo:           env.Repository,
 			Hub:            env.Hub,
@@ -185,6 +187,7 @@ func TestMain(m *testing.M) {
 }
 
 type Env struct {
+	Users      *userservice.Service
 	Server     *httptest.Server
 	DB         *gorm.DB
 	Repository repository.Repository

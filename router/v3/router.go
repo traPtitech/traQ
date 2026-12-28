@@ -24,6 +24,7 @@ import (
 	"github.com/traPtitech/traQ/service/rbac"
 	"github.com/traPtitech/traQ/service/rbac/permission"
 	"github.com/traPtitech/traQ/service/search"
+	userservice "github.com/traPtitech/traQ/service/user"
 	"github.com/traPtitech/traQ/service/viewer"
 	"github.com/traPtitech/traQ/service/webrtcv3"
 	"github.com/traPtitech/traQ/service/ws"
@@ -31,6 +32,7 @@ import (
 )
 
 type Handlers struct {
+	Users          *userservice.Service
 	RBAC           rbac.RBAC
 	Repo           repository.Repository
 	WS             *ws.Streamer

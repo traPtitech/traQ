@@ -23,6 +23,7 @@ import (
 	"github.com/traPtitech/traQ/service/imaging"
 	"github.com/traPtitech/traQ/service/message"
 	"github.com/traPtitech/traQ/service/rbac"
+	userservice "github.com/traPtitech/traQ/service/user"
 	"github.com/traPtitech/traQ/testutils"
 	"github.com/traPtitech/traQ/utils/random"
 	"github.com/traPtitech/traQ/utils/storage"
@@ -73,6 +74,7 @@ func TestMain(m *testing.M) {
 		e.Use(extension.Wrap(env.Repository, env.ChannelManager))
 
 		handlers := &Handlers{
+			Users:          userservice.NewService(env.Repository, tx, env.Hub),
 			RBAC:           env.RBAC,
 			Repo:           env.Repository,
 			Hub:            env.Hub,

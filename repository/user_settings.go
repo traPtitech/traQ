@@ -10,7 +10,7 @@ import (
 
 // UserSettingsRepository ユーザセッティングレポジトリ
 type UserSettingsRepository interface {
-	// UpdateNotifyCitation メッセージ引用通知を設定します
+	// UpdateNotifyCitation トランザクション内でメッセージ引用通知を設定します
 	//
 	// isEnableがtrueの場合、メッセージ引用通知を有効にします
 	// isEnableがfalseの場合、メッセージ引用通知を無効にします

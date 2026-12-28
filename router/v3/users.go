@@ -31,19 +31,13 @@ import (
 
 // GetUsers GET /users
 func (h *Handlers) GetUsers(c *echo.Context) error {
-	q := repository.UsersQuery{}
-
-	if isTrue(c.QueryParam("include-suspended")) && len(c.QueryParam("name")) > 0 {
+	name := c.QueryParam("name")
+	includeSuspended := isTrue(c.QueryParam("include-suspended"))
+	if includeSuspended && name != "" {
 		return herror.BadRequest("include-suspended and name cannot be specified at the same time")
 	}
 
-	if len(c.QueryParam("name")) > 0 {
-		q = q.NameOf(c.QueryParam("name"))
-	} else if !isTrue(c.QueryParam("include-suspended")) {
-		q = q.Active()
-	}
-
-	users, err := h.Repo.GetUsers(c.Request().Context(), q)
+	users, err := h.Users.List(c.Request().Context(), name, includeSuspended)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -660,7 +654,7 @@ func (h *Handlers) getThreadSubscriptionChannel(c *echo.Context) (*model.Channel
 // GetUserStats GET /users/me/:userID/stats
 func (h *Handlers) GetUserStats(c *echo.Context) error {
 	userID := getParamAsUUID(c, consts.ParamUserID)
-	stats, err := h.Repo.GetUserStats(c.Request().Context(), userID)
+	stats, err := h.Users.GetStats(c.Request().Context(), userID)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}

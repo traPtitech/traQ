@@ -21,6 +21,7 @@ import (
 	"github.com/traPtitech/traQ/service/message"
 	"github.com/traPtitech/traQ/service/rbac"
 	"github.com/traPtitech/traQ/service/rbac/permission"
+	userservice "github.com/traPtitech/traQ/service/user"
 	mutil "github.com/traPtitech/traQ/utils/message"
 
 	"github.com/labstack/echo/v5"
@@ -32,6 +33,7 @@ func init() {
 
 // Handlers ハンドラ
 type Handlers struct {
+	Users          *userservice.Service
 	RBAC           rbac.RBAC
 	Repo           repository.Repository
 	Hub            *hub.Hub
