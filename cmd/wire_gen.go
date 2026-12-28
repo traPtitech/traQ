@@ -85,7 +85,7 @@ func newServer(hub2 *hub.Hub, db *gorm.DB, repo repository.Repository, fs storag
 	}
 	config := provideImageProcessorConfig(c2)
 	processor := imaging.NewProcessor(config)
-	fileManager, err := file.InitFileManager(repo, fs, processor, logger)
+	fileManager, err := file.InitFileManager(repo, transactionManager, fs, processor, logger)
 	if err != nil {
 		return nil, err
 	}

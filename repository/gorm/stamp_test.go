@@ -347,7 +347,7 @@ func TestRepositoryImpl_GetAllStampsWithThumbnail(t *testing.T) {
 	}
 	for range 10 {
 		stamp := mustMakeStamp(t, repo, rand, uuid.Nil)
-		err := repo.DeleteFileMeta(context.TODO(), stamp.FileID)
+		err := deleteFileMeta(t, repo, stamp.FileID)
 		require.NoError(err)
 	}
 

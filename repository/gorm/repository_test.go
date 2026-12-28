@@ -272,7 +272,7 @@ func mustMakeDummyFile(t *testing.T, repo repository.Repository, useUUIDv4 bool)
 			},
 		},
 	}
-	err := repo.SaveFileMeta(context.TODO(), meta, []*model.FileACLEntry{
+	err := saveFileMeta(t, repo, meta, []*model.FileACLEntry{
 		{UserID: uuid.Nil, Allow: true},
 	})
 	require.NoError(t, err)

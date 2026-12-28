@@ -181,7 +181,7 @@ func seedCommand() *cobra.Command {
 				return fmt.Errorf("failed to initialize repository: %w", err)
 			}
 
-			fm, err := file.InitFileManager(repo, fs, imaging.NewProcessor(provideImageProcessorConfig(&c)), logger)
+			fm, err := file.InitFileManager(repo, gorm.NewTransactionManager(db), fs, imaging.NewProcessor(provideImageProcessorConfig(&c)), logger)
 			if err != nil {
 				return fmt.Errorf("failed to initialize file manager: %w", err)
 			}

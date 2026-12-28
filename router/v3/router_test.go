@@ -130,7 +130,7 @@ func TestMain(m *testing.M) {
 			Concurrency:      1,
 			ThumbnailMaxSize: image.Pt(360, 480),
 		})
-		env.FM, _ = file.InitFileManager(repo, storage.NewInMemoryFileStorage(), env.IP, l.Named("FM"))
+		env.FM, _ = file.InitFileManager(repo, tx, storage.NewInMemoryFileStorage(), env.IP, l.Named("FM"))
 
 		// テスト用サーバー作成
 		e := echo.New()

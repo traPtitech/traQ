@@ -66,7 +66,7 @@ func TestMain(m *testing.M) {
 			Concurrency:      1,
 			ThumbnailMaxSize: image.Pt(360, 480),
 		})
-		env.FileManager, _ = file.InitFileManager(env.Repository, storage.NewInMemoryFileStorage(), env.ImageProcessor, zap.NewNop())
+		env.FileManager, _ = file.InitFileManager(env.Repository, tx, storage.NewInMemoryFileStorage(), env.ImageProcessor, zap.NewNop())
 
 		e := echo.New()
 		e.JSONSerializer = extension.JSONSerializer{}
