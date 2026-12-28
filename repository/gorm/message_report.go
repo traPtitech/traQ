@@ -12,6 +12,10 @@ import (
 
 // CreateMessageReport implements MessageReportRepository interface.
 func (repo *Repository) CreateMessageReport(ctx context.Context, messageID, reporterID uuid.UUID, reason string) error {
+	tx, err := repo.RequireTx(ctx)
+	if err != nil {
+		return err
+	}
 	// nil check
 	if messageID == uuid.Nil || reporterID == uuid.Nil {
 		return repository.ErrNilID
@@ -24,7 +28,7 @@ func (repo *Repository) CreateMessageReport(ctx context.Context, messageID, repo
 		Reporter:  reporterID,
 		Reason:    reason,
 	}
-	if err := repo.DB(ctx).Create(r).Error; err != nil {
+	if err := tx.Create(r).Error; err != nil {
 		if gormutil.IsMySQLDuplicatedRecordErr(err) {
 			return repository.ErrAlreadyExists
 		}

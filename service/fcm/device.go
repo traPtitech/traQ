@@ -43,5 +43,5 @@ func (m *DeviceManager) GetDeviceTokens(ctx context.Context, userIDs set.UUID) (
 }
 
 func (m *DeviceManager) DeleteDeviceTokens(ctx context.Context, tokens []string) error {
-	return m.repo.DeleteDeviceTokens(ctx, tokens)
+	return m.tx.WithinTransaction(ctx, func(ctx context.Context) error { return m.repo.DeleteDeviceTokens(ctx, tokens) })
 }

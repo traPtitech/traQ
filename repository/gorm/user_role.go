@@ -8,7 +8,11 @@ import (
 
 // CreateUserRoles implements UserRoleRepository interface.
 func (repo *Repository) CreateUserRoles(ctx context.Context, roles ...*model.UserRole) error {
-	return repo.DB(ctx).Create(roles).Error
+	tx, err := repo.RequireTx(ctx)
+	if err != nil {
+		return err
+	}
+	return tx.Create(roles).Error
 }
 
 // GetAllUserRoles implements UserRoleRepository interface.

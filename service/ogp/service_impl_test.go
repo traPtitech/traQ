@@ -87,3 +87,22 @@ func TestDeleteCacheAfterCommit(t *testing.T) {
 	require.NoError(t, s.DeleteCache(t.Context(), u))
 	checkReads(3)
 }
+
+func TestGetMetaBypassesSharedCacheInsideTransaction(t *testing.T) {
+	t.Parallel()
+	tx := &testutils.TransactionManager{}
+	repo := &cacheRepo{}
+	s, err := NewServiceImpl(repo, tx, zap.NewNop(), Config{})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, s.Shutdown()) })
+	u := &url.URL{Scheme: "https", Host: "example.com"}
+	read := func(ctx context.Context) error {
+		_, _, err := s.GetMeta(ctx, u)
+		return err
+	}
+	require.NoError(t, read(t.Context()))
+	require.NoError(t, tx.WithinTransaction(t.Context(), read))
+	require.Equal(t, 2, repo.reads)
+	require.NoError(t, read(t.Context()))
+	require.Equal(t, 2, repo.reads)
+}

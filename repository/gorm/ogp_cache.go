@@ -18,6 +18,10 @@ func getURLHash(url string) (string, error) {
 
 // CreateOgpCache implements OgpCacheRepository interface.
 func (repo *Repository) CreateOgpCache(ctx context.Context, url string, content *model.Ogp, cacheFor time.Duration) (*model.OgpCache, error) {
+	tx, err := repo.RequireTx(ctx)
+	if err != nil {
+		return nil, err
+	}
 	urlHash, err := getURLHash(url)
 	if err != nil {
 		return nil, err
@@ -35,7 +39,7 @@ func (repo *Repository) CreateOgpCache(ctx context.Context, url string, content 
 		ogpCache.Content = *content
 	}
 
-	if err := repo.DB(ctx).Create(ogpCache).Error; err != nil {
+	if err := tx.Create(ogpCache).Error; err != nil {
 		return nil, err
 	}
 	return ogpCache, nil
@@ -57,12 +61,16 @@ func (repo *Repository) GetOgpCache(ctx context.Context, url string) (c *model.O
 
 // DeleteOgpCache implements OgpCacheRepository interface.
 func (repo *Repository) DeleteOgpCache(ctx context.Context, url string) error {
+	tx, err := repo.RequireTx(ctx)
+	if err != nil {
+		return err
+	}
 	urlHash, err := getURLHash(url)
 	if err != nil {
 		return err
 	}
 	// URL は一意制約がないため、従来の Take と同じく 1 件だけ削除する。
-	result := repo.DB(ctx).Where(&model.OgpCache{URL: url, URLHash: urlHash}).Limit(1).Delete(&model.OgpCache{})
+	result := tx.Where(&model.OgpCache{URL: url, URLHash: urlHash}).Limit(1).Delete(&model.OgpCache{})
 	if result.Error != nil {
 		return convertError(result.Error)
 	}
@@ -74,7 +82,11 @@ func (repo *Repository) DeleteOgpCache(ctx context.Context, url string) error {
 
 // DeleteStaleOgpCache implements OgpCacheRepository interface.
 func (repo *Repository) DeleteStaleOgpCache(ctx context.Context) error {
-	return repo.DB(ctx).
+	tx, err := repo.RequireTx(ctx)
+	if err != nil {
+		return err
+	}
+	return tx.
 		Where("expires_at < ?", time.Now()).
 		Delete(&model.OgpCache{}).
 		Error

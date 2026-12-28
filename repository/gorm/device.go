@@ -56,5 +56,9 @@ func (repo *Repository) GetDeviceTokens(ctx context.Context, userIDs set.UUID) (
 
 // DeleteDeviceTokens implements DeviceRepository interface.
 func (repo *Repository) DeleteDeviceTokens(ctx context.Context, tokens []string) error {
-	return repo.DB(ctx).Where("token IN (?)", tokens).Delete(&model.Device{}).Error
+	tx, err := repo.RequireTx(ctx)
+	if err != nil {
+		return err
+	}
+	return tx.Where("token IN (?)", tokens).Delete(&model.Device{}).Error
 }

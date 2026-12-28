@@ -65,7 +65,7 @@ func (s *ServiceImpl) start() error {
 				if !ok {
 					return
 				}
-				if err := s.repo.DeleteStaleOgpCache(context.Background()); err != nil {
+				if err := s.tx.WithinTransaction(context.Background(), s.repo.DeleteStaleOgpCache); err != nil {
 					s.logger.Error("an error occurred while deleting stale ogp caches", zap.Error(err))
 				}
 			case <-s.serviceDone:
@@ -86,7 +86,12 @@ func (s *ServiceImpl) Shutdown() error {
 }
 
 func (s *ServiceImpl) GetMeta(ctx context.Context, url *url.URL) (ogp *model.Ogp, expiresAt time.Time, err error) {
-	res, err := s.inMemCache.Get(ctx, url.String())
+	var res fetchResult
+	if s.tx.InTransaction(ctx) {
+		res, err = s.getMetaOrCreate(ctx, url.String())
+	} else {
+		res, err = s.inMemCache.Get(ctx, url.String())
+	}
 	if err != nil {
 		return nil, time.Time{}, err
 	}
@@ -113,7 +118,7 @@ func (s *ServiceImpl) getMetaOrCreate(ctx context.Context, urlStr string) (res f
 		return fetchResult{nil, cache.ExpiresAt}, nil
 	}
 	if isCacheExpired {
-		if err := s.repo.DeleteOgpCache(ctx, urlStr); err != nil && err != repository.ErrNotFound {
+		if err := s.tx.WithinTransaction(ctx, func(ctx context.Context) error { return s.repo.DeleteOgpCache(ctx, urlStr) }); err != nil && err != repository.ErrNotFound {
 			return fetchResult{}, err
 		}
 	}
@@ -136,7 +141,11 @@ func (s *ServiceImpl) getMetaOrCreate(ctx context.Context, urlStr string) (res f
 		return fetchResult{content, time.Now().Add(inMemCacheTime)}, nil
 	}
 
-	cache, err = s.repo.CreateOgpCache(ctx, urlStr, content, duration)
+	err = s.tx.WithinTransaction(ctx, func(ctx context.Context) error {
+		var err error
+		cache, err = s.repo.CreateOgpCache(ctx, urlStr, content, duration)
+		return err
+	})
 	if err != nil {
 		return fetchResult{}, err
 	}
@@ -162,14 +171,16 @@ func cacheDuration(meta *ogpparser.DefaultPageMeta, err error) time.Duration {
 
 func (s *ServiceImpl) DeleteCache(ctx context.Context, url *url.URL) error {
 	key := url.String()
-	err := s.repo.DeleteOgpCache(ctx, key)
-	// キャッシュが見つからなかった場合でも、削除されてはいるので正常とみなす
-	if err != nil && err != repository.ErrNotFound {
-		return err
-	}
+	return s.tx.WithinTransaction(ctx, func(ctx context.Context) error {
+		err := s.repo.DeleteOgpCache(ctx, key)
+		// キャッシュが見つからなかった場合でも、削除されてはいるので正常とみなす
+		if err != nil && err != repository.ErrNotFound {
+			return err
+		}
 
-	s.tx.AfterCommit(ctx, func() {
-		s.inMemCache.Forget(key)
+		s.tx.AfterCommit(ctx, func() {
+			s.inMemCache.Forget(key)
+		})
+		return nil
 	})
-	return nil
 }

@@ -216,3 +216,19 @@ func TestTransactionInvalidContext(t *testing.T) {
 	require.ErrorIs(t, err, failure)
 	check(expired, r, sql.ErrTxDone)
 }
+
+func TestMaintenanceWritesRequireTransaction(t *testing.T) {
+	t.Parallel()
+	r := repositories[common]
+	ctx := t.Context()
+	id := mustGenerateUUID(false)
+	assert.ErrorIs(t, r.DeleteDeviceTokens(ctx, []string{"missing"}), repository.ErrTransactionRequired)
+	assert.ErrorIs(t, r.DeleteFileThumbnail(ctx, id, model.ThumbnailTypeImage), repository.ErrTransactionRequired)
+	assert.ErrorIs(t, r.CreateUserRoles(ctx, &model.UserRole{}), repository.ErrTransactionRequired)
+	assert.ErrorIs(t, r.CreateMessageReport(ctx, id, id, "report"), repository.ErrTransactionRequired)
+	assert.ErrorIs(t, r.DeleteSoundboardItem(ctx, id), repository.ErrTransactionRequired)
+	_, err := r.CreateOgpCache(ctx, "https://example.com/", nil, 0)
+	assert.ErrorIs(t, err, repository.ErrTransactionRequired)
+	assert.ErrorIs(t, r.DeleteOgpCache(ctx, "https://example.com/"), repository.ErrTransactionRequired)
+	assert.ErrorIs(t, r.DeleteStaleOgpCache(ctx), repository.ErrTransactionRequired)
+}

@@ -68,7 +68,7 @@ func TestMain(m *testing.M) {
 		env.SessStore = session.NewMemorySessionStore()
 		repo, tx := env.Repository, env.TX
 		l := zap.NewNop()
-		if err := repo.CreateUserRoles(context.Background(), role.SystemRoleModels()...); err != nil {
+		if err := rbac.InitializeRoles(context.Background(), repo, tx); err != nil {
 			panic(err)
 		}
 		env.Users = userservice.NewService(repo, tx, env.Hub)

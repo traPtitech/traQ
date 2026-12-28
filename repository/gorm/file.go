@@ -142,8 +142,12 @@ func filePreloads(db *gorm.DB) *gorm.DB {
 
 // DeleteFileThumbnail implements FileRepository interface.
 func (repo *Repository) DeleteFileThumbnail(ctx context.Context, fileID uuid.UUID, thumbnailType model.ThumbnailType) error {
+	tx, err := repo.RequireTx(ctx)
+	if err != nil {
+		return err
+	}
 	if fileID == uuid.Nil {
 		return repository.ErrNilID
 	}
-	return repo.DB(ctx).Delete(&model.FileThumbnail{}, &model.FileThumbnail{FileID: fileID, Type: thumbnailType}).Error
+	return tx.Delete(&model.FileThumbnail{}, &model.FileThumbnail{FileID: fileID, Type: thumbnailType}).Error
 }

@@ -19,6 +19,7 @@ import (
 	"github.com/traPtitech/traQ/service/file"
 	"github.com/traPtitech/traQ/service/imaging"
 	"github.com/traPtitech/traQ/service/message"
+	"github.com/traPtitech/traQ/service/rbac"
 	"github.com/traPtitech/traQ/service/rbac/role"
 	"github.com/traPtitech/traQ/service/stamp"
 	userservice "github.com/traPtitech/traQ/service/user"
@@ -182,15 +183,16 @@ func seedCommand() *cobra.Command {
 				return fmt.Errorf("failed to initialize repository: %w", err)
 			}
 
-			fm, err := file.InitFileManager(repo, gorm.NewTransactionManager(db), fs, imaging.NewProcessor(provideImageProcessorConfig(&c)), logger)
-			stamps := stamp.NewService(repo, gorm.NewTransactionManager(db), h)
-			users := userservice.NewService(repo, gorm.NewTransactionManager(db), h)
+			tx := gorm.NewTransactionManager(db)
+			fm, err := file.InitFileManager(repo, tx, fs, imaging.NewProcessor(provideImageProcessorConfig(&c)), logger)
+			stamps := stamp.NewService(repo, tx, h)
+			users := userservice.NewService(repo, tx, h)
 			if err != nil {
 				return fmt.Errorf("failed to initialize file manager: %w", err)
 			}
 
 			// システムユーザーロール投入
-			if err := repo.CreateUserRoles(ctx, role.SystemRoleModels()...); err != nil {
+			if err := rbac.InitializeRoles(ctx, repo, tx); err != nil {
 				logger.Warn("failed to create system roles (may already exist)", zap.Error(err))
 			}
 
@@ -210,7 +212,7 @@ func seedCommand() *cobra.Command {
 				logger.Info("traq admin user was created", zap.Stringer("uid", u.GetID()))
 			}
 
-			cm, err := channel.InitChannelManager(repo, logger, gorm.NewTransactionManager(db), h, message.NewCache(repo))
+			cm, err := channel.InitChannelManager(repo, logger, tx, h, message.NewCache(repo))
 			if err != nil {
 				return fmt.Errorf("failed to initialize channel manager: %w", err)
 			}

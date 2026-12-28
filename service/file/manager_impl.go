@@ -250,7 +250,7 @@ func (m *managerImpl) OpenThumbnail(ctx context.Context, meta model.File, thumbn
 	}
 	src, err := meta.OpenThumbnail(thumbnailType)
 	if errors.Is(err, storage.ErrFileNotFound) {
-		if err := m.repo.DeleteFileThumbnail(ctx, meta.GetID(), thumbnailType); err != nil {
+		if err := m.tx.WithinTransaction(ctx, func(ctx context.Context) error { return m.repo.DeleteFileThumbnail(ctx, meta.GetID(), thumbnailType) }); err != nil {
 			m.l.Warn("failed to delete thumbnail from database", zap.Error(err))
 			return nil, "", err
 		}
