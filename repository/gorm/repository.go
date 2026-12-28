@@ -12,7 +12,7 @@ import (
 
 // Repository リポジトリ実装
 type Repository struct {
-	db     *gorm.DB
+	DBProvider
 	hub    *hub.Hub
 	logger *zap.Logger
 	repository.StampRepository
@@ -33,7 +33,7 @@ func forShare(tx *gorm.DB) *gorm.DB {
 // スキーマが初期化された場合、init: true を返します。
 func NewGormRepository(db *gorm.DB, hub *hub.Hub, logger *zap.Logger, doMigration bool) (repo repository.Repository, init bool, err error) {
 	repo = &Repository{
-		db:              db,
+		DBProvider:      NewDBProvider(db),
 		hub:             hub,
 		logger:          logger.Named("repository"),
 		StampRepository: makeStampRepository(db, hub),

@@ -518,7 +518,7 @@ func TestRepositoryImpl_ReadChannelUntil(t *testing.T) {
 	h := hub.New()
 	t.Cleanup(h.Close)
 	sub := h.Subscribe(4, event.ChannelRead)
-	r := &Repository{db: getDB(repo), hub: h}
+	r := &Repository{DBProvider: NewDBProvider(getDB(repo)), hub: h}
 
 	createdAt := time.Date(2026, 1, 1, 0, 0, 0, 123456000, time.UTC)
 	add := func(id byte, at time.Time, noticeable bool) uuid.UUID {
