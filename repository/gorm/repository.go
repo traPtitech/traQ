@@ -32,13 +32,14 @@ func forShare(tx *gorm.DB) *gorm.DB {
 // NewGormRepository リポジトリ実装を初期化して生成します。
 // スキーマが初期化された場合、init: true を返します。
 func NewGormRepository(db *gorm.DB, hub *hub.Hub, logger *zap.Logger, doMigration bool) (repo repository.Repository, init bool, err error) {
-	repo = &Repository{
-		DBProvider:      NewDBProvider(db),
-		hub:             hub,
-		logger:          logger.Named("repository"),
-		StampRepository: makeStampRepository(db, hub),
-		UserRepository:  makeUserRepository(db, hub),
+	r := &Repository{
+		DBProvider:     NewDBProvider(db),
+		hub:            hub,
+		logger:         logger.Named("repository"),
+		UserRepository: makeUserRepository(db, hub),
 	}
+	r.StampRepository = makeStampRepository(r)
+	repo = r
 	if doMigration {
 		if init, err = migration.Migrate(db); err != nil {
 			return nil, false, err

@@ -23,6 +23,7 @@ import (
 	"github.com/traPtitech/traQ/service/imaging"
 	"github.com/traPtitech/traQ/service/message"
 	"github.com/traPtitech/traQ/service/rbac"
+	"github.com/traPtitech/traQ/service/stamp"
 	userservice "github.com/traPtitech/traQ/service/user"
 	"github.com/traPtitech/traQ/testutils"
 	"github.com/traPtitech/traQ/utils/random"
@@ -74,8 +75,11 @@ func TestMain(m *testing.M) {
 		e.HTTPErrorHandler = extension.ErrorHandler(zap.NewNop())
 		e.Use(extension.Wrap(users, env.ChannelManager))
 
+		stamps := stamp.NewService(env.Repository, &testutils.TransactionManager{}, env.Hub)
 		handlers := &Handlers{
 			Users:          users,
+			StampService:   stamps,
+			EmojiCache:     NewEmojiCache(stamps),
 			RBAC:           env.RBAC,
 			Repo:           env.Repository,
 			Hub:            env.Hub,

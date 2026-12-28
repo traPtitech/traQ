@@ -11,6 +11,7 @@ import (
 	"github.com/traPtitech/traQ/service/clip"
 	"github.com/traPtitech/traQ/service/file"
 	"github.com/traPtitech/traQ/service/message"
+	"github.com/traPtitech/traQ/service/stamp"
 )
 
 // ParamRetriever リクエストパスパラメータで指定された各種エンティティをrepositoryから取得するミドルウェア
@@ -85,7 +86,7 @@ func (pr *ParamRetriever) error(err error) error {
 			return herror.NotFound()
 		case file.ErrNotFound:
 			return herror.NotFound()
-		case message.ErrNotFound, clip.ErrNotFound:
+		case message.ErrNotFound, clip.ErrNotFound, stamp.ErrNotFound:
 			return herror.NotFound()
 		}
 		return herror.InternalServerError(err)
@@ -142,14 +143,14 @@ func (pr *ParamRetriever) WebhookID() echo.MiddlewareFunc {
 }
 
 // StampID リクエストURLの`stampID`パラメータからStampを取り出します
-func (pr *ParamRetriever) StampID(checkOnly bool) echo.MiddlewareFunc {
+func (pr *ParamRetriever) StampID(stamps *stamp.Service, checkOnly bool) echo.MiddlewareFunc {
 	if checkOnly {
 		return pr.checkOnlyByUUID(consts.ParamStampID, func(c *echo.Context, v uuid.UUID) (bool, error) {
-			return pr.repo.StampExists(c.Request().Context(), v)
+			return stamps.Exists(c.Request().Context(), v)
 		})
 	}
 	return pr.byUUID(consts.ParamStampID, consts.KeyParamStamp, func(c *echo.Context, v uuid.UUID) (interface{}, error) {
-		return pr.repo.GetStamp(c.Request().Context(), v)
+		return stamps.Get(c.Request().Context(), v)
 	})
 }
 

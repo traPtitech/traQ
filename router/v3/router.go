@@ -26,6 +26,7 @@ import (
 	"github.com/traPtitech/traQ/service/rbac"
 	"github.com/traPtitech/traQ/service/rbac/permission"
 	"github.com/traPtitech/traQ/service/search"
+	"github.com/traPtitech/traQ/service/stamp"
 	"github.com/traPtitech/traQ/service/star"
 	userservice "github.com/traPtitech/traQ/service/user"
 	"github.com/traPtitech/traQ/service/viewer"
@@ -36,6 +37,7 @@ import (
 
 type Handlers struct {
 	Users          *userservice.Service
+	StampService   *stamp.Service
 	ClipService    *clip.Service
 	StarService    *star.Service
 	RBAC           rbac.RBAC
@@ -258,7 +260,7 @@ func (h *Handlers) Setup(e *echo.Group) {
 				apiMessagesMIDStamps := apiMessagesMID.Group("/stamps")
 				{
 					apiMessagesMIDStamps.GET("", h.GetMessageStamps, requires(permission.GetMessage))
-					apiMessagesMIDStampsSID := apiMessagesMIDStamps.Group("/:stampID", retrieve.StampID(true))
+					apiMessagesMIDStampsSID := apiMessagesMIDStamps.Group("/:stampID", retrieve.StampID(h.StampService, true))
 					{
 						apiMessagesMIDStampsSID.POST("", h.AddMessageStamp, requires(permission.AddMessageStamp))
 						apiMessagesMIDStampsSID.DELETE("", h.RemoveMessageStamp, requires(permission.RemoveMessageStamp))
@@ -289,7 +291,7 @@ func (h *Handlers) Setup(e *echo.Group) {
 		{
 			apiStamps.GET("", h.GetStamps, requires(permission.GetStamp))
 			apiStamps.POST("", h.CreateStamp, requires(permission.CreateStamp))
-			apiStampsSID := apiStamps.Group("/:stampID", retrieve.StampID(false))
+			apiStampsSID := apiStamps.Group("/:stampID", retrieve.StampID(h.StampService, false))
 			{
 				apiStampsSID.GET("", h.GetStamp, requires(permission.GetStamp))
 				apiStampsSID.PATCH("", h.EditStamp, requires(permission.EditStamp))

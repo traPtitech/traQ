@@ -150,7 +150,7 @@ func serveCommand() *cobra.Command {
 
 				// unicodeスタンプインストール
 				if !skipInitEmojis {
-					if err := twemoji.Install(repo, server.SS.FileManager, logger, false); err != nil {
+					if err := twemoji.Install(server.SS.StampService, server.SS.FileManager, logger, false); err != nil {
 						logger.Error("failed to install unicode emojis", zap.Error(err))
 					}
 				}

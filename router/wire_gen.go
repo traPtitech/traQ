@@ -26,13 +26,15 @@ func newRouter(hub2 *hub.Hub, sessions *session.Service, repo repository.Reposit
 	manager := ss.ChannelManager
 	echo := newEcho(logger, config, userService, manager)
 	store := session2.NewStore(sessions)
+	stampService := ss.StampService
 	rbac := ss.RBAC
 	messageManager := ss.MessageManager
 	fileManager := ss.FileManager
 	replacer := ss.Replacer
-	emojiCache := v1.NewEmojiCache(repo)
+	emojiCache := v1.NewEmojiCache(stampService)
 	handlers := &v1.Handlers{
 		Users:          userService,
+		StampService:   stampService,
 		RBAC:           rbac,
 		Repo:           repo,
 		Hub:            hub2,
@@ -62,6 +64,7 @@ func newRouter(hub2 *hub.Hub, sessions *session.Service, repo repository.Reposit
 	v3Config := provideV3Config(config)
 	v3Handlers := &v3.Handlers{
 		Users:          userService,
+		StampService:   stampService,
 		ClipService:    clipService,
 		StarService:    starService,
 		RBAC:           rbac,

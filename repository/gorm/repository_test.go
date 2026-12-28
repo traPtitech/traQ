@@ -286,7 +286,7 @@ func mustMakeStamp(t *testing.T, repo repository.Repository, name string, userID
 		name = "stamp_" + random.AlphaNumeric(20)
 	}
 	fid := mustMakeDummyFile(t, repo, false).ID
-	s, err := repo.CreateStamp(context.TODO(), repository.CreateStampArgs{Name: name, FileID: fid, CreatorID: userID})
+	s, err := createStampInTx(t, repo, repository.CreateStampArgs{Name: name, FileID: fid, CreatorID: userID})
 	require.NoError(t, err)
 	return s
 }

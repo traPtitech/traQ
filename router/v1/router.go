@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/gofrs/uuid"
+	"github.com/labstack/echo/v5"
 	"github.com/leandro-lugaresi/hub"
 	"go.uber.org/zap"
 
@@ -21,10 +22,9 @@ import (
 	"github.com/traPtitech/traQ/service/message"
 	"github.com/traPtitech/traQ/service/rbac"
 	"github.com/traPtitech/traQ/service/rbac/permission"
+	"github.com/traPtitech/traQ/service/stamp"
 	userservice "github.com/traPtitech/traQ/service/user"
 	mutil "github.com/traPtitech/traQ/utils/message"
-
-	"github.com/labstack/echo/v5"
 )
 
 func init() {
@@ -34,6 +34,7 @@ func init() {
 // Handlers ハンドラ
 type Handlers struct {
 	Users          *userservice.Service
+	StampService   *stamp.Service
 	RBAC           rbac.RBAC
 	Repo           repository.Repository
 	Hub            *hub.Hub
@@ -314,7 +315,7 @@ func (h *Handlers) Setup(e *echo.Group) {
 			apiPublic.GET("/icon/:username", h.GetPublicUserIcon)
 			apiPublic.GET("/emoji.json", h.GetPublicEmojiJSON)
 			apiPublic.GET("/emoji.css", h.GetPublicEmojiCSS)
-			apiPublic.GET("/emoji/:stampID", h.GetPublicEmojiImage, retrieve.StampID(false))
+			apiPublic.GET("/emoji/:stampID", h.GetPublicEmojiImage, retrieve.StampID(h.StampService, false))
 		}
 		apiNoAuth.POST("/webhooks/:webhookID", gone)
 		apiNoAuth.POST("/webhooks/:webhookID/github", gone)

@@ -8,6 +8,7 @@ import (
 	"github.com/traPtitech/traQ/repository/gorm"
 	"github.com/traPtitech/traQ/service/file"
 	"github.com/traPtitech/traQ/service/imaging"
+	"github.com/traPtitech/traQ/service/stamp"
 	"github.com/traPtitech/traQ/utils/twemoji"
 )
 
@@ -57,16 +58,19 @@ func stampInstallEmojisCommand() *cobra.Command {
 			}
 
 			// Repository
-			repo, _, err := gorm.NewGormRepository(db, hub.New(), logger, false)
+			h := hub.New()
+			defer h.Close()
+			repo, _, err := gorm.NewGormRepository(db, h, logger, false)
 			if err != nil {
 				logger.Fatal("failed to initialize repository", zap.Error(err))
 			}
 			fm, err := file.InitFileManager(repo, gorm.NewTransactionManager(db), fs, imaging.NewProcessor(provideImageProcessorConfig(&c)), logger)
+			stamps := stamp.NewService(repo, gorm.NewTransactionManager(db), h)
 			if err != nil {
 				logger.Fatal("failed to initialize file manager", zap.Error(err))
 			}
 
-			if err := twemoji.Install(repo, fm, logger, update); err != nil {
+			if err := twemoji.Install(stamps, fm, logger, update); err != nil {
 				logger.Fatal(err.Error())
 			}
 		},

@@ -11,6 +11,7 @@ import (
 	"github.com/leandro-lugaresi/hub"
 	"github.com/spf13/cobra"
 	"go.uber.org/zap"
+	"gorm.io/gorm/clause"
 
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
@@ -20,9 +21,9 @@ import (
 	"github.com/traPtitech/traQ/service/imaging"
 	"github.com/traPtitech/traQ/service/message"
 	"github.com/traPtitech/traQ/service/rbac/role"
+	"github.com/traPtitech/traQ/service/stamp"
 	utilsimaging "github.com/traPtitech/traQ/utils/imaging"
 	"github.com/traPtitech/traQ/utils/optional"
-	"gorm.io/gorm/clause"
 )
 
 const (
@@ -182,6 +183,7 @@ func seedCommand() *cobra.Command {
 			}
 
 			fm, err := file.InitFileManager(repo, gorm.NewTransactionManager(db), fs, imaging.NewProcessor(provideImageProcessorConfig(&c)), logger)
+			stamps := stamp.NewService(repo, gorm.NewTransactionManager(db), h)
 			if err != nil {
 				return fmt.Errorf("failed to initialize file manager: %w", err)
 			}
@@ -434,7 +436,7 @@ func seedCommand() *cobra.Command {
 					if err != nil {
 						return fmt.Errorf("failed to generate stamp file (user=%d, stamp=%d): %w", i+1, j+1, err)
 					}
-					s, err := repo.CreateStamp(ctx, repository.CreateStampArgs{
+					s, err := stamps.Create(ctx, stamp.CreateArgs{
 						Name:      fmt.Sprintf("s%d-%d", i+1, j+1),
 						FileID:    fileID,
 						CreatorID: uid,

@@ -283,7 +283,7 @@ func (h *Handlers) GetMyStampHistory(c *echo.Context) error {
 	}
 
 	userID := getRequestUserID(c)
-	history, err := h.Repo.GetUserStampHistory(c.Request().Context(), userID, req.Limit)
+	history, err := h.StampService.History(c.Request().Context(), userID, req.Limit)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -313,7 +313,7 @@ func (h *Handlers) GetMyStampRecommendations(c *echo.Context) error {
 	}
 
 	userID := getRequestUserID(c)
-	recommendations, err := h.Repo.GetUserStampRecommendations(c.Request().Context(), userID, *req.Limit)
+	recommendations, err := h.StampService.Recommendations(c.Request().Context(), userID, *req.Limit)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
