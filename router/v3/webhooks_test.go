@@ -17,13 +17,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/traPtitech/traQ/model"
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/session"
 	"github.com/traPtitech/traQ/service/channel"
 	file2 "github.com/traPtitech/traQ/service/file"
 	"github.com/traPtitech/traQ/service/message"
 	"github.com/traPtitech/traQ/service/webhook"
 	"github.com/traPtitech/traQ/testdata/images"
+	"github.com/traPtitech/traQ/testutils/testdb"
 	"github.com/traPtitech/traQ/utils/optional"
 	random2 "github.com/traPtitech/traQ/utils/random"
 )
@@ -524,7 +524,7 @@ func TestHandlers_DeleteWebhook(t *testing.T) {
 			Status(http.StatusNoContent)
 
 		_, err := env.Repository.GetWebhook(context.TODO(), wh.GetID())
-		assert.ErrorIs(t, err, repository.ErrNotFound)
+		testdb.AssertNotFound(t, err)
 	})
 }
 
@@ -683,7 +683,7 @@ func TestHandlers_DeleteWebhookMessage(t *testing.T) {
 			Status(http.StatusNoContent)
 
 		_, err = env.Repository.GetMessageByID(ctx, msg.GetID())
-		assert.ErrorIs(t, err, repository.ErrNotFound)
+		testdb.AssertNotFound(t, err)
 		_, err = env.MM.Get(ctx, msg.GetID())
 		assert.ErrorIs(t, err, message.ErrNotFound)
 

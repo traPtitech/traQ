@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/traPtitech/traQ/model"
-	"github.com/traPtitech/traQ/repository"
+	"github.com/traPtitech/traQ/testutils/testdb"
 	random2 "github.com/traPtitech/traQ/utils/random"
 )
 
@@ -614,7 +614,7 @@ func runTokenEndpointRefreshTokenTests(t *testing.T, useUUIDv4 bool) {
 		obj.NotContainsKey("scope")
 
 		_, err := env.Repository.GetTokenByRefresh(context.TODO(), token.RefreshToken)
-		assert.EqualError(t, err, repository.ErrNotFound.Error())
+		testdb.AssertNotFound(t, err)
 	})
 
 	t.Run("Success with smaller scope", func(t *testing.T) {
@@ -638,7 +638,7 @@ func runTokenEndpointRefreshTokenTests(t *testing.T, useUUIDv4 bool) {
 		obj.Value("scope").String().IsEqual("read")
 
 		_, err := env.Repository.GetTokenByRefresh(context.TODO(), token.RefreshToken)
-		assert.EqualError(t, err, repository.ErrNotFound.Error())
+		testdb.AssertNotFound(t, err)
 	})
 
 	t.Run("Success with invalid scope", func(t *testing.T) {
@@ -662,7 +662,7 @@ func runTokenEndpointRefreshTokenTests(t *testing.T, useUUIDv4 bool) {
 		obj.Value("scope").String().IsEqual("read")
 
 		_, err := env.Repository.GetTokenByRefresh(context.TODO(), token.RefreshToken)
-		assert.EqualError(t, err, repository.ErrNotFound.Error())
+		testdb.AssertNotFound(t, err)
 	})
 
 	t.Run("Success with confidential client Basic Auth", func(t *testing.T) {
@@ -686,7 +686,7 @@ func runTokenEndpointRefreshTokenTests(t *testing.T, useUUIDv4 bool) {
 		obj.NotContainsKey("scope")
 
 		_, err := env.Repository.GetTokenByRefresh(context.TODO(), token.RefreshToken)
-		assert.EqualError(t, err, repository.ErrNotFound.Error())
+		testdb.AssertNotFound(t, err)
 	})
 
 	t.Run("Success with confidential client form Auth", func(t *testing.T) {
@@ -711,7 +711,7 @@ func runTokenEndpointRefreshTokenTests(t *testing.T, useUUIDv4 bool) {
 		obj.NotContainsKey("scope")
 
 		_, err := env.Repository.GetTokenByRefresh(context.TODO(), token.RefreshToken)
-		assert.EqualError(t, err, repository.ErrNotFound.Error())
+		testdb.AssertNotFound(t, err)
 	})
 
 	t.Run("Invalid Request (No refresh token)", func(t *testing.T) {
@@ -898,7 +898,7 @@ func runTokenEndpointAuthorizationCodeTests(t *testing.T, useUUIDv4 bool) {
 		obj.NotContainsKey("scope")
 
 		_, err := env.Repository.GetAuthorize(context.TODO(), authorize.Code)
-		assert.EqualError(t, err, repository.ErrNotFound.Error())
+		testdb.AssertNotFound(t, err)
 	})
 
 	t.Run("Success with arbitrary loopback redirect port", func(t *testing.T) {
@@ -949,7 +949,7 @@ func runTokenEndpointAuthorizationCodeTests(t *testing.T, useUUIDv4 bool) {
 		obj.NotContainsKey("scope")
 
 		_, err := env.Repository.GetAuthorize(context.TODO(), authorize.Code)
-		assert.EqualError(t, err, repository.ErrNotFound.Error())
+		testdb.AssertNotFound(t, err)
 	})
 
 	t.Run("Success with confidential client form Auth", func(t *testing.T) {
@@ -975,7 +975,7 @@ func runTokenEndpointAuthorizationCodeTests(t *testing.T, useUUIDv4 bool) {
 		obj.NotContainsKey("scope")
 
 		_, err := env.Repository.GetAuthorize(context.TODO(), authorize.Code)
-		assert.EqualError(t, err, repository.ErrNotFound.Error())
+		testdb.AssertNotFound(t, err)
 	})
 
 	t.Run("Success with PKCE(plain)", func(t *testing.T) {
@@ -1014,7 +1014,7 @@ func runTokenEndpointAuthorizationCodeTests(t *testing.T, useUUIDv4 bool) {
 		obj.NotContainsKey("scope")
 
 		_, err := env.Repository.GetAuthorize(context.TODO(), authorize.Code)
-		assert.EqualError(t, err, repository.ErrNotFound.Error())
+		testdb.AssertNotFound(t, err)
 	})
 
 	t.Run("Success with PKCE(S256)", func(t *testing.T) {
@@ -1053,7 +1053,7 @@ func runTokenEndpointAuthorizationCodeTests(t *testing.T, useUUIDv4 bool) {
 		obj.NotContainsKey("scope")
 
 		_, err := env.Repository.GetAuthorize(context.TODO(), authorize.Code)
-		assert.EqualError(t, err, repository.ErrNotFound.Error())
+		testdb.AssertNotFound(t, err)
 	})
 
 	t.Run("Success with smaller scope", func(t *testing.T) {
@@ -1089,7 +1089,7 @@ func runTokenEndpointAuthorizationCodeTests(t *testing.T, useUUIDv4 bool) {
 		obj.NotContainsKey("scope")
 
 		_, err := env.Repository.GetAuthorize(context.TODO(), authorize.Code)
-		assert.EqualError(t, err, repository.ErrNotFound.Error())
+		testdb.AssertNotFound(t, err)
 	})
 
 	t.Run("Success with invalid scope", func(t *testing.T) {
@@ -1127,7 +1127,7 @@ func runTokenEndpointAuthorizationCodeTests(t *testing.T, useUUIDv4 bool) {
 		assert.ElementsMatch(t, authorize.Scopes.StringArray(), actual.StringArray())
 
 		_, err := env.Repository.GetAuthorize(context.TODO(), authorize.Code)
-		assert.EqualError(t, err, repository.ErrNotFound.Error())
+		testdb.AssertNotFound(t, err)
 	})
 
 	t.Run("Invalid Request (No code)", func(t *testing.T) {
@@ -1161,7 +1161,7 @@ func runTokenEndpointAuthorizationCodeTests(t *testing.T, useUUIDv4 bool) {
 		res.JSON().Object().Value("error").IsEqual(errInvalidClient)
 
 		_, err := env.Repository.GetAuthorize(context.TODO(), authorize.Code)
-		assert.EqualError(t, err, repository.ErrNotFound.Error())
+		testdb.AssertNotFound(t, err)
 	})
 
 	t.Run("Invalid Client (Wrong client credentials)", func(t *testing.T) {
@@ -1181,7 +1181,7 @@ func runTokenEndpointAuthorizationCodeTests(t *testing.T, useUUIDv4 bool) {
 		res.JSON().Object().Value("error").IsEqual(errInvalidClient)
 
 		_, err := env.Repository.GetAuthorize(context.TODO(), authorize.Code)
-		assert.EqualError(t, err, repository.ErrNotFound.Error())
+		testdb.AssertNotFound(t, err)
 	})
 
 	t.Run("Invalid Client (Other client)", func(t *testing.T) {
@@ -1201,7 +1201,7 @@ func runTokenEndpointAuthorizationCodeTests(t *testing.T, useUUIDv4 bool) {
 		res.JSON().Object().Value("error").IsEqual(errInvalidClient)
 
 		_, err := env.Repository.GetAuthorize(context.TODO(), authorize.Code)
-		assert.EqualError(t, err, repository.ErrNotFound.Error())
+		testdb.AssertNotFound(t, err)
 	})
 
 	t.Run("Invalid Grant (Wrong code)", func(t *testing.T) {
@@ -1248,7 +1248,7 @@ func runTokenEndpointAuthorizationCodeTests(t *testing.T, useUUIDv4 bool) {
 		res.JSON().Object().Value("error").IsEqual(errInvalidGrant)
 
 		_, err := env.Repository.GetAuthorize(context.TODO(), authorize.Code)
-		assert.EqualError(t, err, repository.ErrNotFound.Error())
+		testdb.AssertNotFound(t, err)
 	})
 
 	t.Run("Invalid Client (client not found)", func(t *testing.T) {
@@ -1279,7 +1279,7 @@ func runTokenEndpointAuthorizationCodeTests(t *testing.T, useUUIDv4 bool) {
 		res.JSON().Object().Value("error").IsEqual(errInvalidClient)
 
 		_, err := env.Repository.GetAuthorize(context.TODO(), authorize.Code)
-		assert.EqualError(t, err, repository.ErrNotFound.Error())
+		testdb.AssertNotFound(t, err)
 	})
 
 	t.Run("Invalid Grant (different redirect)", func(t *testing.T) {
@@ -1299,7 +1299,7 @@ func runTokenEndpointAuthorizationCodeTests(t *testing.T, useUUIDv4 bool) {
 		res.JSON().Object().Value("error").IsEqual(errInvalidGrant)
 
 		_, err := env.Repository.GetAuthorize(context.TODO(), authorize.Code)
-		assert.EqualError(t, err, repository.ErrNotFound.Error())
+		testdb.AssertNotFound(t, err)
 	})
 
 	t.Run("Invalid Grant (different loopback redirect port)", func(t *testing.T) {
@@ -1355,7 +1355,7 @@ func runTokenEndpointAuthorizationCodeTests(t *testing.T, useUUIDv4 bool) {
 		res.JSON().Object().Value("error").IsEqual(errInvalidGrant)
 
 		_, err := env.Repository.GetAuthorize(context.TODO(), authorize.Code)
-		assert.EqualError(t, err, repository.ErrNotFound.Error())
+		testdb.AssertNotFound(t, err)
 	})
 
 	t.Run("Invalid Request (PKCE failure)", func(t *testing.T) {
@@ -1388,7 +1388,7 @@ func runTokenEndpointAuthorizationCodeTests(t *testing.T, useUUIDv4 bool) {
 		res.JSON().Object().Value("error").IsEqual(errInvalidRequest)
 
 		_, err := env.Repository.GetAuthorize(context.TODO(), authorize.Code)
-		assert.EqualError(t, err, repository.ErrNotFound.Error())
+		testdb.AssertNotFound(t, err)
 	})
 
 	t.Run("Invalid Request (unexpected PKCE)", func(t *testing.T) {
@@ -1409,6 +1409,6 @@ func runTokenEndpointAuthorizationCodeTests(t *testing.T, useUUIDv4 bool) {
 		res.JSON().Object().Value("error").IsEqual(errInvalidRequest)
 
 		_, err := env.Repository.GetAuthorize(context.TODO(), authorize.Code)
-		assert.EqualError(t, err, repository.ErrNotFound.Error())
+		testdb.AssertNotFound(t, err)
 	})
 }

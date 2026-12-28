@@ -11,10 +11,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/traPtitech/traQ/model"
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/session"
 	"github.com/traPtitech/traQ/service/rbac/role"
 	userservice "github.com/traPtitech/traQ/service/user"
+	"github.com/traPtitech/traQ/testutils/testdb"
 	"github.com/traPtitech/traQ/utils/optional"
 	"github.com/traPtitech/traQ/utils/random"
 )
@@ -416,7 +416,7 @@ func TestHandlers_RevokeMyToken(t *testing.T) {
 			Status(http.StatusNoContent)
 
 		_, err := env.Repository.GetTokenByID(context.TODO(), tok.ID)
-		assert.ErrorIs(t, err, repository.ErrNotFound)
+		testdb.AssertNotFound(t, err)
 	})
 }
 

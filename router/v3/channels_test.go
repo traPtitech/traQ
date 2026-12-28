@@ -14,10 +14,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/traPtitech/traQ/model"
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/session"
 	channelsvc "github.com/traPtitech/traQ/service/channel"
 	"github.com/traPtitech/traQ/service/message"
+	"github.com/traPtitech/traQ/testutils/testdb"
 	"github.com/traPtitech/traQ/utils/optional"
 	"github.com/traPtitech/traQ/utils/random"
 	"github.com/traPtitech/traQ/utils/set"
@@ -578,8 +578,8 @@ func TestHandlers_CreateThreads(t *testing.T) {
 			assert.Equal(t, parent.ID, ch.ParentID)
 			assert.Equal(t, model.ChannelTypeThread, ch.Type)
 
-			var stored model.Thread
-			require.NoError(t, env.DB.First(&stored, "channel_id = ?", id).Error)
+			stored, err := env.Repository.GetThread(ctx, id)
+			require.NoError(t, err)
 			assert.Equal(t, parentMessage.GetID(), stored.MessageID)
 
 			list := env.R(t).GET("/api/v3/channels/{channelId}/threads", parent.ID).
@@ -681,8 +681,8 @@ func TestHandlers_CreateThreads(t *testing.T) {
 			WithJSON(&PostThreadRequest{Name: "different-name", ParentMessageID: firstMessage.GetID()}).
 			Expect().
 			Status(http.StatusConflict)
-		var count int64
-		require.NoError(t, env.DB.Model(&model.Channel{}).Where("parent_id = ?", parent.ID).Count(&count).Error)
+		count, err := env.CountChildren(t.Context(), parent.ID)
+		require.NoError(t, err)
 		assert.EqualValues(t, 1, count)
 	})
 
@@ -700,8 +700,8 @@ func TestHandlers_CreateThreads(t *testing.T) {
 			WithJSON(&PostThreadRequest{Name: name, ParentMessageID: nextMessage.GetID()}).
 			Expect().
 			Status(http.StatusConflict)
-		var count int64
-		require.NoError(t, env.DB.Model(&model.Channel{}).Where("parent_id = ?", parent.ID).Count(&count).Error)
+		count, err := env.CountChildren(t.Context(), parent.ID)
+		require.NoError(t, err)
 		assert.EqualValues(t, 1, count)
 	})
 
@@ -720,8 +720,8 @@ func TestHandlers_CreateThreads(t *testing.T) {
 			WithJSON(&PostThreadRequest{Name: name, ParentMessageID: nextMessage.GetID()}).
 			Expect().
 			Status(http.StatusConflict)
-		var count int64
-		require.NoError(t, env.DB.Model(&model.Channel{}).Where("parent_id = ?", parent.ID).Count(&count).Error)
+		count, err := env.CountChildren(t.Context(), parent.ID)
+		require.NoError(t, err)
 		assert.EqualValues(t, 1, count)
 	})
 }
@@ -1742,7 +1742,7 @@ func TestHandlers_SetChannelSubscribers(t *testing.T) {
 			Expect().
 			Status(http.StatusNoContent)
 
-		subs, err := env.Repository.GetChannelSubscriptions(context.TODO(), repository.ChannelSubscriptionQuery{ChannelID: optional.From(channel.ID)})
+		subs, err := env.Subscriptions(t.Context(), channel.ID)
 		require.NoError(t, err)
 
 		if assert.Len(t, subs, 1) {
@@ -1865,7 +1865,7 @@ func TestHandlers_EditChannelSubscribers(t *testing.T) {
 			Expect().
 			Status(http.StatusNoContent)
 
-		subs, err := env.Repository.GetChannelSubscriptions(context.TODO(), repository.ChannelSubscriptionQuery{ChannelID: optional.From(channel.ID)})
+		subs, err := env.Subscriptions(t.Context(), channel.ID)
 		require.NoError(t, err)
 
 		if assert.Len(t, subs, 4) {
@@ -1918,7 +1918,7 @@ func TestHandlers_EditChannelSubscribers(t *testing.T) {
 		obj.ContainsOnly(user.GetID().String(), user3.GetID().String())
 
 		_, err := env.Repository.GetThreadSubscription(context.TODO(), user3.GetID(), thread.ChannelID)
-		assert.ErrorIs(t, err, repository.ErrNotFound)
+		testdb.AssertNotFound(t, err)
 	})
 }
 

@@ -3,7 +3,6 @@ package v3
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"image"
 	"net/http"
 	"net/http/httptest"
@@ -14,18 +13,10 @@ import (
 	"github.com/gavv/httpexpect/v2"
 	"github.com/gofrs/uuid"
 	"github.com/labstack/echo/v5"
-	"github.com/leandro-lugaresi/hub"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
-	"gorm.io/driver/mysql"
-	"gorm.io/gorm"
 
-	driverMysql "github.com/go-sql-driver/mysql"
-
-	"github.com/traPtitech/traQ/migration"
 	"github.com/traPtitech/traQ/model"
-	"github.com/traPtitech/traQ/repository"
-	gorm2 "github.com/traPtitech/traQ/repository/gorm"
 	"github.com/traPtitech/traQ/router/extension"
 	"github.com/traPtitech/traQ/router/session"
 	"github.com/traPtitech/traQ/service/bot"
@@ -48,7 +39,7 @@ import (
 	userservice "github.com/traPtitech/traQ/service/user"
 	"github.com/traPtitech/traQ/service/usergroup"
 	"github.com/traPtitech/traQ/service/webhook"
-	"github.com/traPtitech/traQ/utils/gormzap"
+	"github.com/traPtitech/traQ/testutils/testdb"
 	mutil "github.com/traPtitech/traQ/utils/message"
 	"github.com/traPtitech/traQ/utils/optional"
 	"github.com/traPtitech/traQ/utils/random"
@@ -56,80 +47,30 @@ import (
 )
 
 const (
-	dbPrefix = "traq-test-router-v3-"
-	common1  = "common1"
-	s1       = "s1"
-	s2       = "s2"
-	s3       = "s3"
-	rand     = "random"
+	common1 = "common1"
+	s1      = "s1"
+	s2      = "s2"
+	s3      = "s3"
+	rand    = "random"
 )
 
 var envs = map[string]*Env{}
 
 func TestMain(m *testing.M) {
-	user := getEnvOrDefault("MARIADB_USERNAME", "root")
-	pass := getEnvOrDefault("MARIADB_PASSWORD", "password")
-	host := getEnvOrDefault("MARIADB_HOSTNAME", "127.0.0.1")
-	port := getEnvOrDefault("MARIADB_PORT", "3306")
 	dbs := []string{
 		common1,
 		s1,
 		s2,
 		s3,
 	}
-	config := &driverMysql.Config{
-		User:                 user,
-		Passwd:               pass,
-		Net:                  "tcp",
-		Addr:                 fmt.Sprintf("%s:%s", host, port),
-		Collation:            "utf8mb4_general_ci",
-		ParseTime:            true,
-		AllowNativePasswords: true,
-	}
-	if err := migration.CreateDatabasesIfNotExists("mysql", fmt.Sprintf("%s:%s@tcp(%s:%s)/?charset=utf8mb4&parseTime=true", user, pass, host, port), dbPrefix, dbs...); err != nil {
-		panic(err)
-	}
-
 	for _, key := range dbs {
-		env := &Env{}
-		dbConfig := *config
-		dbConfig.DBName = fmt.Sprintf("%s%s", dbPrefix, key)
-		l := zap.NewNop()
-
-		// テスト用データベース接続
-		engine, err := gorm.Open(mysql.New(mysql.Config{
-			DSNConfig: &dbConfig,
-		}))
-		if err != nil {
-			panic(err)
-		}
-		db, err := engine.DB()
-		if err != nil {
-			panic(err)
-		}
-		db.SetMaxOpenConns(20)
-		engine.Logger = gormzap.New(l)
-		if err := migration.DropAll(engine); err != nil {
-			panic(err)
-		}
-
-		env.DB = engine
-		env.Hub = hub.New()
+		env := &Env{Fixture: testdb.OpenRouter("v3-" + key)}
 		env.SessStore = session.NewMemorySessionStore()
-
-		// テスト用リポジトリ作成
-		repo, init, err := gorm2.NewGormRepository(engine, env.Hub, l.Named("repository"), true)
-		if err != nil {
+		repo, tx := env.Repository, env.TX
+		l := zap.NewNop()
+		if err := repo.CreateUserRoles(context.Background(), role.SystemRoleModels()...); err != nil {
 			panic(err)
 		}
-		if init {
-			// システムユーザーロール投入
-			if err := repo.CreateUserRoles(context.TODO(), role.SystemRoleModels()...); err != nil {
-				panic(err)
-			}
-		}
-		env.Repository = repo
-		tx := gorm2.NewTransactionManager(engine)
 		env.Users = userservice.NewService(repo, tx, env.Hub)
 		cache := message.NewCache(repo)
 		env.CM, _ = channel.InitChannelManager(repo, l.Named("CM"), tx, env.Hub, cache)
@@ -142,7 +83,6 @@ func TestMain(m *testing.M) {
 		env.WebhookService = webhook.NewService(repo, tx, env.Hub)
 		env.UserGroups = usergroup.NewService(repo, tx, env.Hub)
 		env.Tags = tag.NewService(repo, tx, env.Hub)
-		env.TX = tx
 		env.IP = imaging.NewProcessor(imaging.Config{
 			MaxPixels:        1000 * 1000,
 			Concurrency:      1,
@@ -209,25 +149,21 @@ func TestMain(m *testing.M) {
 	// 後始末
 	for _, env := range envs {
 		env.Server.Close()
-		db, _ := env.DB.DB()
-		_ = db.Close()
-		env.Hub.Close()
+		env.Close()
 	}
 	os.Exit(code)
 }
 
 type Env struct {
+	*testdb.Fixture
 	Users               *userservice.Service
 	ClipService         *clip.Service
 	Server              *httptest.Server
-	DB                  *gorm.DB
-	Repository          repository.Repository
 	CM                  channel.Manager
 	MM                  message.Manager
 	FM                  file.Manager
 	IP                  imaging.Processor
 	SE                  search.Engine
-	Hub                 *hub.Hub
 	SessStore           session.Store
 	StarService         *star.Service
 	FCMDevices          *fcm.DeviceManager
@@ -237,7 +173,6 @@ type Env struct {
 	WebhookService      *webhook.Service
 	UserGroups          *usergroup.Service
 	Tags                *tag.Service
-	TX                  repository.TransactionManager
 }
 
 // Setup テストセットアップ
@@ -562,12 +497,4 @@ func (env *Env) CreateClipFolder(t *testing.T, name, desc string, creatorID uuid
 	cf, err := env.ClipService.CreateFolder(context.TODO(), creatorID, name, desc)
 	require.NoError(t, err)
 	return cf
-}
-
-func getEnvOrDefault(env string, def string) string {
-	s := os.Getenv(env)
-	if len(s) == 0 {
-		return def
-	}
-	return s
 }

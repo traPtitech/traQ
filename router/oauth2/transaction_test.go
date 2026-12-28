@@ -11,8 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/traPtitech/traQ/model"
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/service/oauth2"
+	"github.com/traPtitech/traQ/testutils/testdb"
 )
 
 func TestTokenExchangeOnce(t *testing.T) {
@@ -82,7 +82,7 @@ func TestRefreshRollback(t *testing.T) {
 		}
 		assert.Equal(t, "read", issued.Scope)
 		_, err = env.Repository.GetTokenByRefresh(ctx, old.RefreshToken)
-		assert.ErrorIs(t, err, repository.ErrNotFound)
+		testdb.AssertNotFound(t, err)
 		_, err = env.Repository.GetTokenByRefresh(ctx, issued.RefreshToken)
 		assert.NoError(t, err)
 		return rollback
@@ -91,5 +91,5 @@ func TestRefreshRollback(t *testing.T) {
 	_, err = env.Repository.GetTokenByRefresh(ctx, old.RefreshToken)
 	assert.NoError(t, err)
 	_, err = env.Repository.GetTokenByRefresh(ctx, issued.RefreshToken)
-	assert.ErrorIs(t, err, repository.ErrNotFound)
+	testdb.AssertNotFound(t, err)
 }

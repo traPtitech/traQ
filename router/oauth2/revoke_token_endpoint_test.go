@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/traPtitech/traQ/model"
-	"github.com/traPtitech/traQ/repository"
+	"github.com/traPtitech/traQ/testutils/testdb"
 )
 
 func TestHandlers_RevokeTokenEndpointHandler(t *testing.T) {
@@ -48,7 +48,7 @@ func runRevokeTokenEndpointTests(t *testing.T, useUUIDv4 bool) {
 			Status(http.StatusOK)
 
 		_, err := env.Repository.GetTokenByID(context.TODO(), token.ID)
-		assert.EqualError(t, err, repository.ErrNotFound.Error())
+		testdb.AssertNotFound(t, err)
 
 		d, err := env.Repository.GetTokenByIDWithDeleted(context.TODO(), token.ID)
 		assert.NoError(t, err)
@@ -66,7 +66,7 @@ func runRevokeTokenEndpointTests(t *testing.T, useUUIDv4 bool) {
 			Status(http.StatusOK)
 
 		_, err := env.Repository.GetTokenByID(context.TODO(), token.ID)
-		assert.EqualError(t, err, repository.ErrNotFound.Error())
+		testdb.AssertNotFound(t, err)
 
 		d, err := env.Repository.GetTokenByIDWithDeleted(context.TODO(), token.ID)
 		assert.NoError(t, err)
