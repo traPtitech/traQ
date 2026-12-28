@@ -93,7 +93,7 @@ func (h *Handlers) Setup(e *echo.Group) {
 	blockBot := middlewares.BlockBot()
 	blockNonBot := middlewares.BlockNonBot()
 	blockThread := middlewares.BlockThread()
-	noLogin := middlewares.NoLogin(h.SessStore, h.Repo)
+	noLogin := middlewares.NoLogin(h.SessStore, h.Users)
 
 	requiresBotAccessPerm := middlewares.CheckBotAccessPerm(h.RBAC)
 	requiresWebhookAccessPerm := middlewares.CheckWebhookAccessPerm(h.RBAC)

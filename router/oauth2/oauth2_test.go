@@ -28,6 +28,7 @@ import (
 	"github.com/traPtitech/traQ/router/extension"
 	"github.com/traPtitech/traQ/router/session"
 	"github.com/traPtitech/traQ/service/rbac/role"
+	userservice "github.com/traPtitech/traQ/service/user"
 	"github.com/traPtitech/traQ/testutils"
 	"github.com/traPtitech/traQ/utils/random"
 )
@@ -105,7 +106,7 @@ func TestMain(m *testing.M) {
 		e := echo.New()
 		e.JSONSerializer = extension.JSONSerializer{}
 		e.HTTPErrorHandler = extension.ErrorHandler(zap.NewNop())
-		e.Use(extension.Wrap(repo, nil))
+		e.Use(extension.Wrap(userservice.NewService(repo, gorm2.NewTransactionManager(engine), env.Hub), nil))
 
 		config := &Handler{
 			RBAC:      testutils.NewTestRBAC(),

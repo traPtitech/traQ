@@ -68,13 +68,14 @@ func TestMain(m *testing.M) {
 		})
 		env.FileManager, _ = file.InitFileManager(env.Repository, tx, storage.NewInMemoryFileStorage(), env.ImageProcessor, zap.NewNop())
 
+		users := userservice.NewService(env.Repository, tx, env.Hub)
 		e := echo.New()
 		e.JSONSerializer = extension.JSONSerializer{}
 		e.HTTPErrorHandler = extension.ErrorHandler(zap.NewNop())
-		e.Use(extension.Wrap(env.Repository, env.ChannelManager))
+		e.Use(extension.Wrap(users, env.ChannelManager))
 
 		handlers := &Handlers{
-			Users:          userservice.NewService(env.Repository, tx, env.Hub),
+			Users:          users,
 			RBAC:           env.RBAC,
 			Repo:           env.Repository,
 			Hub:            env.Hub,

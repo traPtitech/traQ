@@ -22,6 +22,7 @@ import (
 	"github.com/traPtitech/traQ/service"
 	"github.com/traPtitech/traQ/service/channel"
 	sessionservice "github.com/traPtitech/traQ/service/session"
+	userservice "github.com/traPtitech/traQ/service/user"
 )
 
 type Router struct {
@@ -93,7 +94,7 @@ Preferred-Languages: ja,en`)
 	return r.e
 }
 
-func newEcho(logger *zap.Logger, config *Config, repo repository.Repository, cm channel.Manager) *echo.Echo {
+func newEcho(logger *zap.Logger, config *Config, users *userservice.Service, cm channel.Manager) *echo.Echo {
 	e := echo.New()
 	e.JSONSerializer = extension.JSONSerializer{}
 	e.HTTPErrorHandler = extension.ErrorHandler(logger)
@@ -109,7 +110,7 @@ func newEcho(logger *zap.Logger, config *Config, repo repository.Repository, cm 
 	if config.Gzipped {
 		e.Use(middlewares.Gzip())
 	}
-	e.Use(extension.Wrap(repo, cm))
+	e.Use(extension.Wrap(users, cm))
 	e.Use(middlewares.RequestCounter())
 	e.Use(middleware.CORSWithConfig(middleware.CORSConfig{
 		AllowOrigins:  []string{"*"},

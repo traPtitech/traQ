@@ -136,7 +136,7 @@ func TestMain(m *testing.M) {
 		e := echo.New()
 		e.JSONSerializer = extension.JSONSerializer{}
 		e.HTTPErrorHandler = extension.ErrorHandler(l)
-		e.Use(extension.Wrap(repo, env.CM))
+		e.Use(extension.Wrap(env.Users, env.CM))
 
 		r, err := rbac.New(repo)
 		if err != nil {

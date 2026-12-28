@@ -43,8 +43,6 @@ import (
 
 func newServer(hub2 *hub.Hub, db *gorm.DB, repo repository.Repository, fs storage.FileStorage, logger *zap.Logger, c2 *Config) (*Server, error) {
 	transactionManager := gorm2.NewTransactionManager(db)
-	starService := star.NewService(repo, transactionManager, hub2)
-	userService := user.NewService(repo, transactionManager, hub2)
 	cache := message.NewCache(repo)
 	manager, err := channel.InitChannelManager(repo, logger, transactionManager, hub2, cache)
 	if err != nil {
@@ -52,6 +50,8 @@ func newServer(hub2 *hub.Hub, db *gorm.DB, repo repository.Repository, fs storag
 	}
 	replaceMapper := message.NewReplaceMapper(repo, manager)
 	replacer := message2.NewReplacer(replaceMapper)
+	userService := user.NewService(repo, transactionManager, hub2)
+	starService := star.NewService(repo, transactionManager, hub2)
 	webrtcv3Manager := webrtcv3.NewManager(hub2)
 	streamer := ws.NewStreamer(hub2, webrtcv3Manager, logger)
 	botService := bot.NewService(repo, manager, hub2, streamer, logger)

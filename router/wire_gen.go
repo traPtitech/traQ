@@ -22,10 +22,10 @@ import (
 // Injectors from router_wire.go:
 
 func newRouter(hub2 *hub.Hub, sessions *session.Service, repo repository.Repository, ss *service.Services, logger *zap.Logger, config *Config) *Router {
-	manager := ss.ChannelManager
-	echo := newEcho(logger, config, repo, manager)
-	store := session2.NewStore(sessions)
 	userService := ss.Users
+	manager := ss.ChannelManager
+	echo := newEcho(logger, config, userService, manager)
+	store := session2.NewStore(sessions)
 	rbac := ss.RBAC
 	messageManager := ss.MessageManager
 	fileManager := ss.FileManager
