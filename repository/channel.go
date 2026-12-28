@@ -47,12 +47,12 @@ type ChannelEventsQuery struct {
 	Asc       bool
 }
 
-// GetThreadChannelQuery GetThreadChannel用クエリ
+// ThreadChannelSort スレッドのソート順
 type ThreadChannelSort string
 
 const (
-	ThreadChannelSortCreatedAtAsc  ThreadChannelSort = "createdAt"
-	ThreadChannelSortCreatedAtDesc ThreadChannelSort = "-createdAt"
+	ThreadChannelSortCreatedAtDesc ThreadChannelSort = "createdAt"
+	ThreadChannelSortCreatedAtAsc  ThreadChannelSort = "-createdAt"
 )
 
 type GetThreadChannelQuery struct {

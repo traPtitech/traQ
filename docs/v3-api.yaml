@@ -3973,6 +3973,7 @@ paths:
             type: integer
             minimum: 1
             maximum: 100
+            default: 20
           in: query
           name: limit
           description: 取得するスレッドの最大件数
@@ -3986,11 +3987,11 @@ paths:
           name: sort
           schema:
             type: string
-            default: "-createdAt"
+            default: createdAt
             enum:
               - createdAt
               - "-createdAt"
-          description: "ソート順 (作成日時が新しい `createdAt`, 作成日時が古い `-createdAt`)"
+          description: "ソート順 (`createdAt` は作成日時の新しい順、`-createdAt` は古い順)"
   /threads:
     post:
       summary: スレッドを作成
