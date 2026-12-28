@@ -183,7 +183,7 @@ func (h *Handlers) EditThread(c *echo.Context) error {
 		V:     !req.Archived.V,
 		Valid: req.Archived.Valid,
 	}
-	args := repository.UpdateThreadArgs{
+	args := channel.UpdateThreadArgs{
 		UpdaterID:  userID,
 		Name:       req.Name,
 		Visibility: visibility,
@@ -273,7 +273,7 @@ func (h *Handlers) EditChannel(c *echo.Context) error {
 		}
 	}
 
-	args := repository.UpdateChannelArgs{
+	args := channel.UpdateChannelArgs{
 		UpdaterID:          getRequestUserID(c),
 		Name:               req.Name,
 		ForcedNotification: req.Force,
@@ -349,7 +349,7 @@ func (h *Handlers) EditChannelTopic(c *echo.Context) error {
 		return err
 	}
 
-	if err := h.ChannelManager.UpdateChannel(ctx, ch.ID, repository.UpdateChannelArgs{
+	if err := h.ChannelManager.UpdateChannel(ctx, ch.ID, channel.UpdateChannelArgs{
 		UpdaterID: getRequestUserID(c),
 		Topic:     optional.From(req.Topic),
 	}); err != nil {

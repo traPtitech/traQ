@@ -137,7 +137,7 @@ func (m *managerImpl) CreatePublicChannel(ctx context.Context, name string, pare
 	return ch, nil
 }
 
-func (m *managerImpl) UpdateChannel(ctx context.Context, id uuid.UUID, args repository.UpdateChannelArgs) error {
+func (m *managerImpl) UpdateChannel(ctx context.Context, id uuid.UUID, args UpdateChannelArgs) error {
 	ch, err := m.GetChannel(ctx, id)
 	if err != nil {
 		return ErrChannelNotFound
@@ -245,7 +245,14 @@ func (m *managerImpl) UpdateChannel(ctx context.Context, id uuid.UUID, args repo
 		}
 	}
 
-	ch, err = m.R.UpdateChannel(ctx, id, args)
+	ch, err = m.R.UpdateChannel(ctx, id, repository.UpdateChannelArgs{
+		UpdaterID:          args.UpdaterID,
+		Name:               args.Name,
+		Topic:              args.Topic,
+		Visibility:         args.Visibility,
+		ForcedNotification: args.ForcedNotification,
+		Parent:             args.Parent,
+	})
 	if err != nil {
 		if errors.Is(err, repository.ErrAlreadyExists) {
 			return ErrChannelNameConflicts
@@ -265,7 +272,7 @@ func (m *managerImpl) UpdateChannel(ctx context.Context, id uuid.UUID, args repo
 	return nil
 }
 
-func (m *managerImpl) UpdateThread(ctx context.Context, id uuid.UUID, args repository.UpdateThreadArgs) error {
+func (m *managerImpl) UpdateThread(ctx context.Context, id uuid.UUID, args UpdateThreadArgs) error {
 	if args.Name.Valid {
 		if err := vd.Validate(args.Name.V, validator.ThreadNameRuleRequired...); err != nil {
 			return ErrInvalidChannelName
@@ -316,7 +323,11 @@ func (m *managerImpl) UpdateThread(ctx context.Context, id uuid.UUID, args repos
 		return nil
 	}
 
-	updatedThread, err := m.R.UpdateThread(ctx, id, args)
+	updatedThread, err := m.R.UpdateThread(ctx, id, repository.UpdateThreadArgs{
+		UpdaterID:  args.UpdaterID,
+		Name:       args.Name,
+		Visibility: args.Visibility,
+	})
 	if err != nil {
 		if errors.Is(err, repository.ErrAlreadyExists) {
 			return ErrChannelNameConflicts
