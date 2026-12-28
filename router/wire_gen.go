@@ -11,7 +11,6 @@ import (
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/oauth2"
 	session2 "github.com/traPtitech/traQ/router/session"
-	"github.com/traPtitech/traQ/router/utils"
 	"github.com/traPtitech/traQ/router/v1"
 	"github.com/traPtitech/traQ/router/v3"
 	"github.com/traPtitech/traQ/service"
@@ -29,8 +28,7 @@ func newRouter(hub2 *hub.Hub, sessions *session.Service, repo repository.Reposit
 	rbac := ss.RBAC
 	messageManager := ss.MessageManager
 	fileManager := ss.FileManager
-	replaceMapper := utils.NewReplaceMapper(repo, manager)
-	replacer := message.NewReplacer(replaceMapper)
+	replacer := ss.Replacer
 	emojiCache := v1.NewEmojiCache(repo)
 	handlers := &v1.Handlers{
 		RBAC:           rbac,

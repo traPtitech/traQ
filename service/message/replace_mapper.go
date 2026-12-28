@@ -1,5 +1,4 @@
-// revive:disable-next-line FIXME: https://github.com/traPtitech/traQ/issues/2717
-package utils
+package message
 
 import (
 	"context"
@@ -8,7 +7,7 @@ import (
 
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/service/channel"
-	"github.com/traPtitech/traQ/utils/message"
+	mutil "github.com/traPtitech/traQ/utils/message"
 )
 
 type replaceMapperImpl struct {
@@ -45,7 +44,7 @@ func (m *replaceMapperImpl) User(ctx context.Context, name string) (uuid.UUID, b
 	return u.GetID(), true
 }
 
-func NewReplaceMapper(repo repository.Repository, cm channel.Manager) message.ReplaceMapper {
+func NewReplaceMapper(repo repository.Repository, cm channel.Manager) mutil.ReplaceMapper {
 	return &replaceMapperImpl{
 		repo: repo,
 		cm:   cm,

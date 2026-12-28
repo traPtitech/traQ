@@ -9,6 +9,8 @@ import (
 )
 
 type Soundboard interface {
+	// ListItems は利用可能なサウンドボードアイテムを取得する。
+	ListItems(ctx context.Context) ([]*model.SoundboardItem, error)
 	// SaveSoundboardItem サウンドボードアイテムを保存します
 	// 成功した場合、nilを返します
 	// イベント通知機能が実装されている場合、アイテム作成時にQallSoundboardItemCreatedイベントが発行されます

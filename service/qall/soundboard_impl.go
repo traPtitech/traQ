@@ -85,6 +85,10 @@ func (m *soundboardManager) SaveSoundboardItem(ctx context.Context, soundID uuid
 	return nil
 }
 
+func (m *soundboardManager) ListItems(ctx context.Context) ([]*model.SoundboardItem, error) {
+	return m.repo.GetAllSoundboardItems(ctx)
+}
+
 func (m *soundboardManager) GetURL(soundID uuid.UUID) (string, error) {
 	return m.fs.GenerateAccessURL(soundID.String(), model.FileTypeSoundboardItem)
 }

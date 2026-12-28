@@ -28,11 +28,11 @@ import (
 	gorm2 "github.com/traPtitech/traQ/repository/gorm"
 	"github.com/traPtitech/traQ/router/extension"
 	"github.com/traPtitech/traQ/router/session"
-	"github.com/traPtitech/traQ/router/utils"
 	"github.com/traPtitech/traQ/service/channel"
 	"github.com/traPtitech/traQ/service/file"
 	"github.com/traPtitech/traQ/service/imaging"
 	"github.com/traPtitech/traQ/service/message"
+	"github.com/traPtitech/traQ/service/qall"
 	"github.com/traPtitech/traQ/service/rbac"
 	"github.com/traPtitech/traQ/service/rbac/role"
 	"github.com/traPtitech/traQ/service/search"
@@ -137,14 +137,19 @@ func TestMain(m *testing.M) {
 		if err != nil {
 			panic(err)
 		}
+		soundboard, err := qall.NewSoundboardManager(repo, storage.NewInMemoryFileStorage(), l, env.Hub)
+		if err != nil {
+			panic(err)
+		}
 		handlers := &Handlers{
+			Soundboard:     soundboard,
 			RBAC:           r,
 			Repo:           env.Repository,
 			Hub:            env.Hub,
 			SessStore:      env.SessStore,
 			ChannelManager: env.CM,
 			MessageManager: env.MM,
-			Replacer:       mutil.NewReplacer(utils.NewReplaceMapper(repo, env.CM)),
+			Replacer:       mutil.NewReplacer(message.NewReplaceMapper(repo, env.CM)),
 			FileManager:    env.FM,
 			Logger:         l,
 			Imaging:        env.IP,

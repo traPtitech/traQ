@@ -27,6 +27,7 @@ import (
 	"github.com/traPtitech/traQ/service/viewer"
 	"github.com/traPtitech/traQ/service/webrtcv3"
 	ws2 "github.com/traPtitech/traQ/service/ws"
+	message2 "github.com/traPtitech/traQ/utils/message"
 	"github.com/traPtitech/traQ/utils/storage"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
@@ -43,6 +44,8 @@ func newServer(hub2 *hub.Hub, db *gorm.DB, repo repository.Repository, fs storag
 	if err != nil {
 		return nil, err
 	}
+	replaceMapper := message.NewReplaceMapper(repo, manager)
+	replacer := message2.NewReplacer(replaceMapper)
 	webrtcv3Manager := webrtcv3.NewManager(hub2)
 	streamer := ws.NewStreamer(hub2, webrtcv3Manager, logger)
 	botService := bot.NewService(repo, manager, hub2, streamer, logger)
@@ -106,6 +109,7 @@ func newServer(hub2 *hub.Hub, db *gorm.DB, repo repository.Repository, fs storag
 		return nil, err
 	}
 	services := &service.Services{
+		Replacer:             replacer,
 		BOT:                  botService,
 		ChannelManager:       manager,
 		OnlineCounter:        onlineCounter,

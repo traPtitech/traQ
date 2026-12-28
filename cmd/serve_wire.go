@@ -27,6 +27,7 @@ import (
 	"github.com/traPtitech/traQ/service/viewer"
 	"github.com/traPtitech/traQ/service/webrtcv3"
 	"github.com/traPtitech/traQ/service/ws"
+	mutil "github.com/traPtitech/traQ/utils/message"
 	"github.com/traPtitech/traQ/utils/storage"
 )
 
@@ -37,6 +38,8 @@ func newServer(hub *hub.Hub, db *gorm.DB, repo repository.Repository, fs storage
 		channel.InitChannelManager,
 		file.InitFileManager,
 		message.NewMessageManager,
+		message.NewReplaceMapper,
+		mutil.NewReplacer,
 		counter.NewOnlineCounter,
 		counter.NewUnreadMessageCounter,
 		counter.NewMessageCounter,

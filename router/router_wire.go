@@ -10,7 +10,6 @@ import (
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/oauth2"
 	"github.com/traPtitech/traQ/router/session"
-	"github.com/traPtitech/traQ/router/utils"
 	v1 "github.com/traPtitech/traQ/router/v1"
 	v3 "github.com/traPtitech/traQ/router/v3"
 	"github.com/traPtitech/traQ/service"
@@ -22,8 +21,6 @@ func newRouter(hub *hub.Hub, sessions *sessionservice.Service, repo repository.R
 	wire.Build(
 		service.ProviderSet,
 		newEcho,
-		utils.NewReplaceMapper,
-		message.NewReplacer,
 		message.NewNonceManager,
 		v1.NewEmojiCache,
 		provideOAuth2Config,

@@ -19,9 +19,11 @@ import (
 	"github.com/traPtitech/traQ/service/viewer"
 	"github.com/traPtitech/traQ/service/webrtcv3"
 	"github.com/traPtitech/traQ/service/ws"
+	mutil "github.com/traPtitech/traQ/utils/message"
 )
 
 type Services struct {
+	Replacer             *mutil.Replacer
 	BOT                  bot.Service
 	ChannelManager       channel.Manager
 	OnlineCounter        *counter.OnlineCounter

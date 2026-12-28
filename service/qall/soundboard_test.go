@@ -29,6 +29,17 @@ func setupSoundboardTest(t *testing.T) (*gomock.Controller, *mock_repository.Moc
 	return ctrl, mockRepo, mockStorage, h, impl
 }
 
+func TestSoundboardManager_ListItems(t *testing.T) {
+	t.Parallel()
+	_, repo, _, h, manager := setupSoundboardTest(t)
+	defer h.Close()
+	items := []*model.SoundboardItem{{ID: uuid.Must(uuid.NewV7())}}
+	repo.EXPECT().GetAllSoundboardItems(t.Context()).Return(items, nil)
+	got, err := manager.ListItems(t.Context())
+	assert.NoError(t, err)
+	assert.Equal(t, items, got)
+}
+
 func TestSoundboardManager_GetURL(t *testing.T) {
 	t.Parallel()
 

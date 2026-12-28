@@ -19,7 +19,7 @@ func (repo *Repository) CreateSoundboardItem(ctx context.Context, args repositor
 
 func (repo *Repository) GetAllSoundboardItems(ctx context.Context) ([]*model.SoundboardItem, error) {
 	items := make([]*model.SoundboardItem, 0)
-	if err := repo.db.WithContext(ctx).Find(&items).Error; err != nil {
+	if err := repo.DB(ctx).Find(&items).Error; err != nil {
 		return nil, err
 	}
 	return items, nil
