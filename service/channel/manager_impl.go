@@ -70,11 +70,11 @@ func (m *managerImpl) GetChannel(ctx context.Context, id uuid.UUID) (*model.Chan
 }
 
 func (m *managerImpl) GetChannelPathFromID(_ context.Context, id uuid.UUID) string {
-	return m.T.getChannelPath(id)
+	return m.T.GetChannelPath(id)
 }
 
 func (m *managerImpl) GetChannelFromPath(ctx context.Context, path string) (*model.Channel, error) {
-	id := m.T.getChannelIDFromPath(path)
+	id := m.T.GetChannelIDFromPath(path)
 	if id == uuid.Nil {
 		return nil, ErrInvalidChannelPath
 	}

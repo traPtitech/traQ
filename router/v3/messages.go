@@ -176,7 +176,11 @@ func (h *Handlers) QueryMessages(c *echo.Context) error {
 
 // GetMessage GET /messages/:messageID
 func (h *Handlers) GetMessage(c *echo.Context) error {
-	return c.JSON(http.StatusOK, getParamMessage(c))
+	m, err := h.getAccessibleMessage(c)
+	if err != nil {
+		return err
+	}
+	return c.JSON(http.StatusOK, m)
 }
 
 // PostMessageRequest POST /channels/:channelID/messages等リクエストボディ
@@ -196,7 +200,10 @@ func (r PostMessageRequest) Validate() error {
 func (h *Handlers) EditMessage(c *echo.Context) error {
 	ctx := c.Request().Context()
 	userID := getRequestUserID(c)
-	m := getParamMessage(c)
+	m, err := h.getAccessibleMessage(c)
+	if err != nil {
+		return err
+	}
 
 	var req PostMessageRequest
 	if err := bindAndValidate(c, &req); err != nil {
@@ -233,7 +240,10 @@ func (h *Handlers) EditMessage(c *echo.Context) error {
 func (h *Handlers) DeleteMessage(c *echo.Context) error {
 	ctx := c.Request().Context()
 	userID := getRequestUserID(c)
-	m := getParamMessage(c)
+	m, err := h.getAccessibleMessage(c)
+	if err != nil {
+		return err
+	}
 
 	if muid := m.GetUserID(); muid != userID {
 		mUser, err := h.Repo.GetUser(ctx, muid, false)
@@ -290,7 +300,10 @@ func (h *Handlers) DeleteMessage(c *echo.Context) error {
 
 // GetPin GET /messages/:messageID/pin
 func (h *Handlers) GetPin(c *echo.Context) error {
-	m := getParamMessage(c)
+	m, err := h.getAccessibleMessage(c)
+	if err != nil {
+		return err
+	}
 	if m.GetPin() == nil {
 		return herror.NotFound("this message is not pinned")
 	}
@@ -300,7 +313,10 @@ func (h *Handlers) GetPin(c *echo.Context) error {
 // CreatePin POST /messages/:messageID/pin
 func (h *Handlers) CreatePin(c *echo.Context) error {
 	ctx := c.Request().Context()
-	m := getParamMessage(c)
+	m, err := h.getAccessibleMessage(c)
+	if err != nil {
+		return err
+	}
 	p, err := h.MessageManager.Pin(ctx, m.GetID(), getRequestUserID(c))
 	if err != nil {
 		switch err {
@@ -320,7 +336,10 @@ func (h *Handlers) CreatePin(c *echo.Context) error {
 // RemovePin DELETE /messages/:messageID/pin
 func (h *Handlers) RemovePin(c *echo.Context) error {
 	ctx := c.Request().Context()
-	m := getParamMessage(c)
+	m, err := h.getAccessibleMessage(c)
+	if err != nil {
+		return err
+	}
 	if err := h.MessageManager.Unpin(ctx, m.GetID(), getRequestUserID(c)); err != nil {
 		switch err {
 		case message.ErrNotFound:
@@ -336,7 +355,11 @@ func (h *Handlers) RemovePin(c *echo.Context) error {
 
 // GetMessageStamps GET /messages/:messageID/stamps
 func (h *Handlers) GetMessageStamps(c *echo.Context) error {
-	return c.JSON(http.StatusOK, getParamMessage(c).GetStamps())
+	m, err := h.getAccessibleMessage(c)
+	if err != nil {
+		return err
+	}
+	return c.JSON(http.StatusOK, m.GetStamps())
 }
 
 // PostMessageStampRequest POST /messages/:messageID/stamps/:stampID リクエストボディ
@@ -356,17 +379,21 @@ func (r *PostMessageStampRequest) Validate() error {
 // AddMessageStamp POST /messages/:messageID/stamps/:stampID
 func (h *Handlers) AddMessageStamp(c *echo.Context) error {
 	ctx := c.Request().Context()
+	m, err := h.getAccessibleMessage(c)
+	if err != nil {
+		return err
+	}
+
 	var req PostMessageStampRequest
 	if err := bindAndValidate(c, &req); err != nil {
 		return err
 	}
 
 	userID := getRequestUserID(c)
-	messageID := getParamAsUUID(c, consts.ParamMessageID)
 	stampID := getParamAsUUID(c, consts.ParamStampID)
 
 	// スタンプをメッセージに押す
-	if _, err := h.MessageManager.AddStamps(ctx, messageID, stampID, userID, req.Count); err != nil {
+	if _, err := h.MessageManager.AddStamps(ctx, m.GetID(), stampID, userID, req.Count); err != nil {
 		switch err {
 		case message.ErrChannelArchived:
 			return herror.BadRequest("the channel of this message has been archived")
@@ -380,18 +407,22 @@ func (h *Handlers) AddMessageStamp(c *echo.Context) error {
 
 // RemoveMessageStamp DELETE /messages/:messageID/stamps/:stampID
 func (h *Handlers) RemoveMessageStamp(c *echo.Context) error {
+	ctx := c.Request().Context()
+	m, err := h.getAccessibleMessage(c)
+	if err != nil {
+		return err
+	}
+
 	var q DeleteStampsQuery
 	if err := bindAndValidate(c, &q); err != nil {
 		return herror.BadRequest(err)
 	}
 
-	ctx := c.Request().Context()
 	userID := getRequestUserID(c)
-	messageID := getParamAsUUID(c, consts.ParamMessageID)
 	stampID := getParamAsUUID(c, consts.ParamStampID)
 
 	// スタンプをメッセージから削除
-	if err := h.MessageManager.RemoveStamps(ctx, messageID, stampID, userID, q.UserIDs); err != nil {
+	if err := h.MessageManager.RemoveStamps(ctx, m.GetID(), stampID, userID, q.UserIDs); err != nil {
 		switch err {
 		case message.ErrChannelArchived:
 			return herror.BadRequest("the channel of this message has been archived")
@@ -407,10 +438,13 @@ func (h *Handlers) RemoveMessageStamp(c *echo.Context) error {
 
 // GetMessageClips GET /messages/:messageID/clips
 func (h *Handlers) GetMessageClips(c *echo.Context) error {
+	m, err := h.getAccessibleMessage(c)
+	if err != nil {
+		return err
+	}
 	userID := getRequestUserID(c)
-	messageID := getParamAsUUID(c, consts.ParamMessageID)
 
-	clips, err := h.Repo.GetMessageClips(c.Request().Context(), userID, messageID)
+	clips, err := h.Repo.GetMessageClips(c.Request().Context(), userID, m.GetID())
 	if err != nil {
 		return herror.InternalServerError(err)
 	}

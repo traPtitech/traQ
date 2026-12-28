@@ -262,7 +262,10 @@ func (h *Handlers) GetWebhookMessages(c *echo.Context) error {
 // DeleteWebhookMessage DELETE /webhooks/:webhookID/messages/:messageID
 func (h *Handlers) DeleteWebhookMessage(c *echo.Context) error {
 	w := getParamWebhook(c)
-	m := getParamMessage(c)
+	m, err := h.getAccessibleMessage(c)
+	if err != nil {
+		return err
+	}
 	if w.GetBotUserID() != m.GetUserID() {
 		return herror.Forbidden("you are not allowed to delete this message")
 	}
