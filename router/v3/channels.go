@@ -2,7 +2,6 @@ package v3
 
 import (
 	"errors"
-	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -12,7 +11,6 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/labstack/echo/v5"
 
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/consts"
 	"github.com/traPtitech/traQ/router/extension"
 	"github.com/traPtitech/traQ/router/extension/herror"
@@ -179,14 +177,10 @@ func (h *Handlers) EditThread(c *echo.Context) error {
 	if err := bindAndValidate(c, &req); err != nil {
 		return err
 	}
-	visibility := optional.Of[bool]{
-		V:     !req.Archived.V,
-		Valid: req.Archived.Valid,
-	}
-	args := repository.UpdateThreadArgs{
-		UpdaterID:  userID,
-		Name:       req.Name,
-		Visibility: visibility,
+	args := channel.UpdateThreadArgs{
+		UpdaterID: userID,
+		Name:      req.Name,
+		Archived:  req.Archived,
 	}
 	if err := h.ChannelManager.UpdateThread(ctx, channelID, args); err != nil {
 		switch err {
@@ -213,11 +207,11 @@ func (h *Handlers) GetChannel(c *echo.Context) error {
 	ch := getParamChannel(c)
 	res := formatChannel(ch, isTrue(c.QueryParam("include-archived-threads")))
 	if ch.IsThread() {
-		thread, err := h.Repo.GetThread(ctx, ch.ID)
+		parentMessageID, err := h.ChannelManager.GetThreadParentMessageID(ctx, ch.ID)
 		if err != nil {
 			return herror.InternalServerError(err)
 		}
-		res.ParentMessageID = &thread.MessageID
+		res.ParentMessageID = &parentMessageID
 		res.CreatorID = &ch.CreatorID
 	}
 	return c.JSON(http.StatusOK, res)
@@ -273,7 +267,7 @@ func (h *Handlers) EditChannel(c *echo.Context) error {
 		}
 	}
 
-	args := repository.UpdateChannelArgs{
+	args := channel.UpdateChannelArgs{
 		UpdaterID:          getRequestUserID(c),
 		Name:               req.Name,
 		ForcedNotification: req.Force,
@@ -307,7 +301,7 @@ func (h *Handlers) GetChannelViewers(c *echo.Context) error {
 func (h *Handlers) GetChannelStats(c *echo.Context) error {
 	channelID := getParamAsUUID(c, consts.ParamChannelID)
 	excludeDeletedMessages := isTrue(c.QueryParam("exclude-deleted-messages"))
-	stats, err := h.Repo.GetChannelStats(c.Request().Context(), channelID, excludeDeletedMessages)
+	stats, err := h.ChannelManager.GetChannelStats(c.Request().Context(), channelID, excludeDeletedMessages)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -349,7 +343,7 @@ func (h *Handlers) EditChannelTopic(c *echo.Context) error {
 		return err
 	}
 
-	if err := h.ChannelManager.UpdateChannel(ctx, ch.ID, repository.UpdateChannelArgs{
+	if err := h.ChannelManager.UpdateChannel(ctx, ch.ID, channel.UpdateChannelArgs{
 		UpdaterID: getRequestUserID(c),
 		Topic:     optional.From(req.Topic),
 	}); err != nil {
@@ -395,15 +389,14 @@ func (q *channelEventsQuery) Validate() error {
 	)
 }
 
-func (q *channelEventsQuery) convert(cid uuid.UUID) repository.ChannelEventsQuery {
-	return repository.ChannelEventsQuery{
+func (q *channelEventsQuery) convert() channel.EventsQuery {
+	return channel.EventsQuery{
 		Since:     q.Since,
 		Until:     q.Until,
 		Inclusive: q.Inclusive,
 		Limit:     q.Limit,
 		Offset:    q.Offset,
 		Asc:       strings.ToLower(q.Order) == "asc",
-		Channel:   cid,
 	}
 }
 
@@ -416,7 +409,7 @@ func (h *Handlers) GetChannelEvents(c *echo.Context) error {
 		return err
 	}
 
-	events, more, err := h.Repo.GetChannelEvents(c.Request().Context(), req.convert(channelID))
+	events, more, err := h.ChannelManager.GetChannelEvents(c.Request().Context(), channelID, req.convert())
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -539,33 +532,28 @@ func (q *getThreadChannelQuery) Validate() error {
 	if q.Limit == 0 {
 		q.Limit = 20
 	}
-	if q.Sort == "" {
-		q.Sort = string(repository.ThreadChannelSortCreatedAtDesc)
-	}
 	return vd.ValidateStruct(q,
 		vd.Field(&q.Limit, vd.Min(1), vd.Max(100)),
 		vd.Field(&q.Offset, vd.Min(0)),
 	)
 }
 
-func (q *getThreadChannelQuery) convert(cid uuid.UUID) (repository.GetThreadChannelQuery, error) {
-	var sort repository.ThreadChannelSort
-
+func (q *getThreadChannelQuery) convert() (channel.ThreadQuery, error) {
+	var sort channel.ThreadSort
 	switch q.Sort {
-	case string(repository.ThreadChannelSortCreatedAtAsc):
-		sort = repository.ThreadChannelSortCreatedAtAsc
-	case string(repository.ThreadChannelSortCreatedAtDesc):
-		sort = repository.ThreadChannelSortCreatedAtDesc
+	case "createdAt":
+		sort = channel.ThreadSortCreatedAtAsc
+	case "", "-createdAt":
+		sort = channel.ThreadSortCreatedAtDesc
 	default:
-		return repository.GetThreadChannelQuery{}, fmt.Errorf("invalid sort parameter")
+		return channel.ThreadQuery{}, errors.New("invalid sort parameter")
 	}
 
-	return repository.GetThreadChannelQuery{
-		Archived:  q.Archived,
-		Limit:     q.Limit,
-		Offset:    q.Offset,
-		Sort:      sort,
-		ChannelID: cid,
+	return channel.ThreadQuery{
+		IncludeArchived: q.Archived,
+		Limit:           q.Limit,
+		Offset:          q.Offset,
+		Sort:            sort,
 	}, nil
 }
 
@@ -579,12 +567,12 @@ func (h *Handlers) GetThreadChannels(c *echo.Context) error {
 	if err := bindAndValidate(c, &req); err != nil {
 		return err
 	}
-	reqConverted, err := req.convert(channelID)
+	reqConverted, err := req.convert()
 	if err != nil {
 		return herror.BadRequest(err.Error())
 	}
 
-	channelThreads, err := h.ChannelManager.GetThreadChannels(ctx, reqConverted)
+	channelThreads, err := h.ChannelManager.GetThreadChannels(ctx, channelID, reqConverted)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}

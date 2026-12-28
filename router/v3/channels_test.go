@@ -16,6 +16,7 @@ import (
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/session"
+	channelsvc "github.com/traPtitech/traQ/service/channel"
 	"github.com/traPtitech/traQ/service/message"
 	"github.com/traPtitech/traQ/utils/optional"
 	"github.com/traPtitech/traQ/utils/random"
@@ -102,9 +103,9 @@ func TestHandlers_GetChannels(t *testing.T) {
 	dm := env.CreateDMChannel(t, user1.GetID(), user2.GetID())
 	visibleThread := env.CreateThread(t, user1.GetID(), channel.ID)
 	archivedThread := env.CreateThread(t, user1.GetID(), channel.ID)
-	require.NoError(t, env.CM.UpdateThread(t.Context(), archivedThread.ChannelID, repository.UpdateThreadArgs{
-		UpdaterID:  user1.GetID(),
-		Visibility: optional.From(false),
+	require.NoError(t, env.CM.UpdateThread(t.Context(), archivedThread.ChannelID, channelsvc.UpdateThreadArgs{
+		UpdaterID: user1.GetID(),
+		Archived:  optional.From(true),
 	}))
 	etagThread := env.CreateThread(t, user1.GetID(), subchannel.ID)
 	env.DeleteMessage(t, visibleThread.MessageID)
@@ -133,9 +134,9 @@ func TestHandlers_GetChannels(t *testing.T) {
 			Expect().
 			Status(http.StatusNoContent)
 		t.Cleanup(func() {
-			require.NoError(t, env.CM.UpdateThread(context.Background(), etagThread.ChannelID, repository.UpdateThreadArgs{
-				UpdaterID:  user1.GetID(),
-				Visibility: optional.From(true),
+			require.NoError(t, env.CM.UpdateThread(context.Background(), etagThread.ChannelID, channelsvc.UpdateThreadArgs{
+				UpdaterID: user1.GetID(),
+				Archived:  optional.From(false),
 			}))
 		})
 
@@ -806,9 +807,9 @@ func TestHandlers_GetChannel(t *testing.T) {
 		parent := env.CreateChannel(t, rand)
 		env.CreateThread(t, user.GetID(), parent.ID)
 		thread := env.CreateThread(t, user.GetID(), parent.ID)
-		require.NoError(t, env.CM.UpdateThread(context.TODO(), thread.ChannelID, repository.UpdateThreadArgs{
-			UpdaterID:  user.GetID(),
-			Visibility: optional.From(false),
+		require.NoError(t, env.CM.UpdateThread(context.TODO(), thread.ChannelID, channelsvc.UpdateThreadArgs{
+			UpdaterID: user.GetID(),
+			Archived:  optional.From(true),
 		}))
 
 		for _, tt := range []struct {
@@ -869,9 +870,9 @@ func TestHandlers_GetChannel(t *testing.T) {
 			}
 			threadChannel := *thread.Channel
 			if tt.archived {
-				require.NoError(t, env.CM.UpdateThread(context.TODO(), thread.ChannelID, repository.UpdateThreadArgs{
-					UpdaterID:  user.GetID(),
-					Visibility: optional.From(false),
+				require.NoError(t, env.CM.UpdateThread(context.TODO(), thread.ChannelID, channelsvc.UpdateThreadArgs{
+					UpdaterID: user.GetID(),
+					Archived:  optional.From(true),
 				}))
 				threadChannel.IsVisible = false
 			}
@@ -1283,7 +1284,7 @@ func TestHandlers_GetChannelTopic(t *testing.T) {
 	user2 := env.CreateUser(t, rand)
 	dm := env.CreateDMChannel(t, user.GetID(), user2.GetID())
 	channel := env.CreateChannel(t, rand)
-	require.NoError(t, env.CM.UpdateChannel(context.TODO(), channel.ID, repository.UpdateChannelArgs{Topic: optional.From("this is channel topic")}))
+	require.NoError(t, env.CM.UpdateChannel(context.TODO(), channel.ID, channelsvc.UpdateChannelArgs{Topic: optional.From("this is channel topic")}))
 	commonSession := env.S(t, user.GetID())
 
 	t.Run("not logged in", func(t *testing.T) {
@@ -1537,7 +1538,7 @@ func TestHandlers_GetChannelEvents(t *testing.T) {
 	user := env.CreateUser(t, rand)
 	channel := env.CreateChannel(t, rand)
 	// TopicChanged
-	require.NoError(t, env.CM.UpdateChannel(context.TODO(), channel.ID, repository.UpdateChannelArgs{UpdaterID: user.GetID(), Topic: optional.From("test topic")}))
+	require.NoError(t, env.CM.UpdateChannel(context.TODO(), channel.ID, channelsvc.UpdateChannelArgs{UpdaterID: user.GetID(), Topic: optional.From("test topic")}))
 	commonSession := env.S(t, user.GetID())
 
 	t.Run("not logged in", func(t *testing.T) {
@@ -1603,7 +1604,7 @@ func TestHandlers_GetChannelSubscribers(t *testing.T) {
 	}, false, user.GetID())
 	require.NoError(t, err)
 	forced := env.CreateChannel(t, rand)
-	require.NoError(t, env.CM.UpdateChannel(context.TODO(), forced.ID, repository.UpdateChannelArgs{ForcedNotification: optional.From(true)}))
+	require.NoError(t, env.CM.UpdateChannel(context.TODO(), forced.ID, channelsvc.UpdateChannelArgs{ForcedNotification: optional.From(true)}))
 	dm := env.CreateDMChannel(t, user.GetID(), user2.GetID())
 	commonSession := env.S(t, user.GetID())
 
@@ -1689,7 +1690,7 @@ func TestHandlers_SetChannelSubscribers(t *testing.T) {
 	}, false, user.GetID())
 	require.NoError(t, err)
 	forced := env.CreateChannel(t, rand)
-	require.NoError(t, env.CM.UpdateChannel(context.TODO(), forced.ID, repository.UpdateChannelArgs{ForcedNotification: optional.From(true)}))
+	require.NoError(t, env.CM.UpdateChannel(context.TODO(), forced.ID, channelsvc.UpdateChannelArgs{ForcedNotification: optional.From(true)}))
 	dm := env.CreateDMChannel(t, user.GetID(), user2.GetID())
 	commonSession := env.S(t, user.GetID())
 
@@ -1800,7 +1801,7 @@ func TestHandlers_EditChannelSubscribers(t *testing.T) {
 	}, false, user.GetID())
 	require.NoError(t, err)
 	forced := env.CreateChannel(t, rand)
-	require.NoError(t, env.CM.UpdateChannel(context.TODO(), forced.ID, repository.UpdateChannelArgs{ForcedNotification: optional.From(true)}))
+	require.NoError(t, env.CM.UpdateChannel(context.TODO(), forced.ID, channelsvc.UpdateChannelArgs{ForcedNotification: optional.From(true)}))
 	dm := env.CreateDMChannel(t, user.GetID(), user2.GetID())
 	commonSession := env.S(t, user.GetID())
 

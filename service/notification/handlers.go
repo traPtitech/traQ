@@ -15,6 +15,7 @@ import (
 	"github.com/traPtitech/traQ/event"
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
+	"github.com/traPtitech/traQ/service/channel"
 	"github.com/traPtitech/traQ/service/fcm"
 	"github.com/traPtitech/traQ/service/qall"
 	"github.com/traPtitech/traQ/service/viewer"
@@ -533,10 +534,9 @@ func subscriptionChangeTarget(ns *Service, channelID uuid.UUID, userIDs []uuid.U
 	changedUsers := set.UUIDSetFromArray(userIDs)
 
 	if includeThreads {
-		threads, err := ns.cm.GetThreadChannels(context.Background(), repository.GetThreadChannelQuery{
-			ChannelID: channelID,
-			Archived:  true,
-			Limit:     -1,
+		threads, err := ns.cm.GetThreadChannels(context.Background(), channelID, channel.ThreadQuery{
+			IncludeArchived: true,
+			Limit:           -1,
 		})
 		if err != nil {
 			ns.logger.Error("failed to GetThreadChannels", zap.Error(err), zap.Stringer("channel_id", channelID))

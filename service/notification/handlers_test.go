@@ -819,8 +819,8 @@ func TestChannelSubscribersChangedNotification(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		chID, subscriber := newID(), newID()
 		cm := mock_channel.NewMockManager(gomock.NewController(t))
-		cm.EXPECT().GetThreadChannels(gomock.Any(), repository.GetThreadChannelQuery{
-			ChannelID: chID, Archived: true, Limit: -1,
+		cm.EXPECT().GetThreadChannels(gomock.Any(), chID, channel.ThreadQuery{
+			IncludeArchived: true, Limit: -1,
 		}).Return(nil, nil)
 
 		h, writer := startService(notificationDeps{cm: cm})
@@ -1154,8 +1154,8 @@ func TestSubscriptionChangeTarget(t *testing.T) {
 		cm := mock_channel.NewMockManager(gomock.NewController(t))
 
 		if includeThreads {
-			cm.EXPECT().GetThreadChannels(gomock.Any(), repository.GetThreadChannelQuery{
-				ChannelID: parent, Archived: true, Limit: -1,
+			cm.EXPECT().GetThreadChannels(gomock.Any(), parent, channel.ThreadQuery{
+				IncludeArchived: true, Limit: -1,
 			}).Return([]*model.Thread{{ChannelID: thread}}, nil)
 		}
 
@@ -1199,7 +1199,7 @@ func TestSubscriptionChangeTarget(t *testing.T) {
 		t.Parallel()
 		cm := mock_channel.NewMockManager(gomock.NewController(t))
 
-		cm.EXPECT().GetThreadChannels(gomock.Any(), gomock.Any()).Return(nil, errors.New("lookup failed"))
+		cm.EXPECT().GetThreadChannels(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, errors.New("lookup failed"))
 
 		ns := &Service{cm: cm, logger: zap.NewNop()}
 		target := subscriptionChangeTarget(ns, parent, []uuid.UUID{changedUser}, true)
