@@ -69,7 +69,7 @@ func filePruneCommand() *cobra.Command {
 			}
 
 			// Repository
-			repo, _, err := gorm.NewGormRepository(db, hub.New(), logger, false)
+			repo, _, err := gorm.NewGormRepository(db, logger, false)
 			if err != nil {
 				logger.Fatal("failed to initialize repository", zap.Error(err))
 			}
@@ -370,7 +370,7 @@ func genGroupImages() *cobra.Command {
 			// Repository
 			h := hub.New()
 			defer h.Close()
-			repo, _, err := gorm.NewGormRepository(db, h, logger, false)
+			repo, _, err := gorm.NewGormRepository(db, logger, false)
 			if err != nil {
 				logger.Fatal("failed to initialize repository", zap.Error(err))
 			}

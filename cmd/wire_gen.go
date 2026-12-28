@@ -127,7 +127,7 @@ func newServer(hub2 *hub.Hub, db *gorm.DB, repo repository.Repository, fs storag
 	}
 	webhookService := webhook.NewService(repo, transactionManager, hub2)
 	roomStateManager := provideQallRoomStateManager(c2, hub2)
-	soundboard, err := provideQallSoundboard(repo, fs, logger, hub2)
+	soundboard, err := provideQallSoundboard(repo, transactionManager, fs, logger, hub2)
 	if err != nil {
 		return nil, err
 	}

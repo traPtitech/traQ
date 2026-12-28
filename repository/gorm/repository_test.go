@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/gofrs/uuid"
-	"github.com/leandro-lugaresi/hub"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
@@ -98,7 +97,7 @@ func TestMain(m *testing.M) {
 			panic(err)
 		}
 
-		repo, _, err := NewGormRepository(engine, hub.New(), zap.NewNop(), true)
+		repo, _, err := NewGormRepository(engine, zap.NewNop(), true)
 		if err != nil {
 			panic(err)
 		}
@@ -112,7 +111,6 @@ func TestMain(m *testing.M) {
 	for _, v := range repositories {
 		db, _ := v.db.DB()
 		_ = db.Close()
-		v.hub.Close()
 	}
 	os.Exit(code)
 }

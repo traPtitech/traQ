@@ -1,7 +1,6 @@
 package gorm
 
 import (
-	"github.com/leandro-lugaresi/hub"
 	"github.com/motoki317/sc"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
@@ -15,7 +14,6 @@ import (
 // Repository リポジトリ実装
 type Repository struct {
 	DBProvider
-	hub    *hub.Hub
 	logger *zap.Logger
 	repository.StampRepository
 	users *sc.Cache[getUserArg, model.UserInfo]
@@ -33,10 +31,9 @@ func forShare(tx *gorm.DB) *gorm.DB {
 
 // NewGormRepository リポジトリ実装を初期化して生成します。
 // スキーマが初期化された場合、init: true を返します。
-func NewGormRepository(db *gorm.DB, hub *hub.Hub, logger *zap.Logger, doMigration bool) (repo repository.Repository, init bool, err error) {
+func NewGormRepository(db *gorm.DB, logger *zap.Logger, doMigration bool) (repo repository.Repository, init bool, err error) {
 	r := &Repository{
 		DBProvider: NewDBProvider(db),
-		hub:        hub,
 		logger:     logger.Named("repository"),
 	}
 	r.StampRepository = makeStampRepository(r)

@@ -32,13 +32,13 @@ func TestMessageService_ThreadParentNotification(t *testing.T) {
 
 	ctx := context.Background()
 
-	setupThread := func(t *testing.T) (*Repository, model.UserInfo, *model.Thread, *model.Message) {
+	setupThread := func(t *testing.T) (*Repository, model.UserInfo, *model.Thread, *model.Message, *hub.Hub) {
 		t.Helper()
 
 		// 並列テストで発行されるイベントと混ざらないようにHubを分離する。
 		repo := *repositories[common]
-		repo.hub = hub.New()
-		t.Cleanup(repo.hub.Close)
+		h := hub.New()
+		t.Cleanup(h.Close)
 
 		parent := mustMakeChannel(t, &repo, rand)
 		user := mustMakeUser(t, &repo, rand, false)
@@ -48,7 +48,7 @@ func TestMessageService_ThreadParentNotification(t *testing.T) {
 		}, model.Thread{MessageID: message.ID})
 		require.NoError(t, err)
 
-		return &repo, user, thread, message
+		return &repo, user, thread, message, h
 	}
 
 	nextEvent := func(t *testing.T, receiver <-chan hub.Message) hub.Message {
@@ -66,9 +66,9 @@ func TestMessageService_ThreadParentNotification(t *testing.T) {
 	t.Run("Only the first post includes the parent message", func(t *testing.T) {
 		t.Parallel()
 
-		repo, user, thread, parent := setupThread(t)
-		mm := newMessageService(t, repo, repo.hub)
-		sub := repo.hub.Subscribe(2, event.MessageCreated)
+		repo, user, thread, parent, h := setupThread(t)
+		mm := newMessageService(t, repo, h)
+		sub := h.Subscribe(2, event.MessageCreated)
 
 		_, err := mm.Create(ctx, thread.ChannelID, user.GetID(), "first")
 		require.NoError(t, err)
@@ -86,14 +86,14 @@ func TestMessageService_ThreadParentNotification(t *testing.T) {
 	t.Run("Reposting after deleting all posts notifies the parent again", func(t *testing.T) {
 		t.Parallel()
 
-		repo, user, thread, parent := setupThread(t)
-		mm := newMessageService(t, repo, repo.hub)
+		repo, user, thread, parent, h := setupThread(t)
+		mm := newMessageService(t, repo, h)
 
 		first, err := mm.Create(ctx, thread.ChannelID, user.GetID(), "first")
 		require.NoError(t, err)
 		require.NoError(t, mm.Delete(ctx, first.GetID()))
 
-		sub := repo.hub.Subscribe(1, event.MessageCreated)
+		sub := h.Subscribe(1, event.MessageCreated)
 
 		_, err = mm.Create(ctx, thread.ChannelID, user.GetID(), "second")
 		require.NoError(t, err)
@@ -104,8 +104,8 @@ func TestMessageService_ThreadParentNotification(t *testing.T) {
 	t.Run("Deleting the first post while another remains does not notify again", func(t *testing.T) {
 		t.Parallel()
 
-		repo, user, thread, _ := setupThread(t)
-		mm := newMessageService(t, repo, repo.hub)
+		repo, user, thread, _, h := setupThread(t)
+		mm := newMessageService(t, repo, h)
 
 		first, err := mm.Create(ctx, thread.ChannelID, user.GetID(), "first")
 		require.NoError(t, err)
@@ -113,7 +113,7 @@ func TestMessageService_ThreadParentNotification(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, mm.Delete(ctx, first.GetID()))
 
-		sub := repo.hub.Subscribe(1, event.MessageCreated)
+		sub := h.Subscribe(1, event.MessageCreated)
 
 		_, err = mm.Create(ctx, thread.ChannelID, user.GetID(), "third")
 		require.NoError(t, err)
@@ -124,9 +124,9 @@ func TestMessageService_ThreadParentNotification(t *testing.T) {
 	t.Run("Concurrent posts notify the parent only once", func(t *testing.T) {
 		t.Parallel()
 
-		repo, user, thread, parent := setupThread(t)
-		mm := newMessageService(t, repo, repo.hub)
-		sub := repo.hub.Subscribe(2, event.MessageCreated)
+		repo, user, thread, parent, h := setupThread(t)
+		mm := newMessageService(t, repo, h)
+		sub := h.Subscribe(2, event.MessageCreated)
 
 		start := make(chan struct{})
 		results := make(chan error, 2)
@@ -150,14 +150,14 @@ func TestMessageService_ThreadParentNotification(t *testing.T) {
 		assert.ElementsMatch(t, []uuid.UUID{parent.ID, uuid.Nil}, ids)
 	})
 
-	checkPostWithoutThreadLock := func(t *testing.T, repo *Repository, userID, channelID uuid.UUID) {
+	checkPostWithoutThreadLock := func(t *testing.T, repo *Repository, h *hub.Hub, userID, channelID uuid.UUID) {
 		t.Helper()
 
 		var queries bytes.Buffer
 		repo.db = repo.db.Session(&gorm.Session{Logger: logger.New(log.New(&queries, "", 0), logger.Config{LogLevel: logger.Info})})
-		sub := repo.hub.Subscribe(1, event.MessageCreated)
+		sub := h.Subscribe(1, event.MessageCreated)
 
-		_, err := newMessageService(t, repo, repo.hub).Create(ctx, channelID, userID, "message")
+		_, err := newMessageService(t, repo, h).Create(ctx, channelID, userID, "message")
 		require.NoError(t, err)
 
 		assert.Equal(t, uuid.Nil, nextEvent(t, sub.Receiver).Fields["thread_parent_message_id"])
@@ -168,18 +168,18 @@ func TestMessageService_ThreadParentNotification(t *testing.T) {
 	t.Run("Public channel posts do not lock threads", func(t *testing.T) {
 		t.Parallel()
 
-		repo, user, _, parent := setupThread(t)
-		checkPostWithoutThreadLock(t, repo, user.GetID(), parent.ChannelID)
+		repo, user, _, parent, h := setupThread(t)
+		checkPostWithoutThreadLock(t, repo, h, user.GetID(), parent.ChannelID)
 	})
 
 	t.Run("DM posts do not lock threads", func(t *testing.T) {
 		t.Parallel()
 
-		repo, user, _, _ := setupThread(t)
+		repo, user, _, _, h := setupThread(t)
 		dm, err := createChannelInTx(ctx, repo, model.Channel{Name: user.GetID().String()}, set.UUID{user.GetID(): struct{}{}}, model.ChannelTypeDM)
 		require.NoError(t, err)
 
-		checkPostWithoutThreadLock(t, repo, user.GetID(), dm.ID)
+		checkPostWithoutThreadLock(t, repo, h, user.GetID(), dm.ID)
 	})
 }
 

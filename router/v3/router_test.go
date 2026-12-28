@@ -101,7 +101,7 @@ func TestMain(m *testing.M) {
 		if err != nil {
 			panic(err)
 		}
-		soundboard, err := qall.NewSoundboardManager(repo, storage.NewInMemoryFileStorage(), l, env.Hub)
+		soundboard, err := qall.NewSoundboardManager(repo, tx, storage.NewInMemoryFileStorage(), l, env.Hub)
 		if err != nil {
 			panic(err)
 		}

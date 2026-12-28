@@ -9,8 +9,10 @@ import (
 	"github.com/golang/mock/gomock"
 	"github.com/leandro-lugaresi/hub"
 	"github.com/stretchr/testify/assert"
+	"github.com/traPtitech/traQ/event"
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository/mock_repository"
+	"github.com/traPtitech/traQ/testutils"
 	"github.com/traPtitech/traQ/utils/storage/mock_storage"
 	"go.uber.org/zap"
 )
@@ -22,7 +24,7 @@ func setupSoundboardTest(t *testing.T) (*gomock.Controller, *mock_repository.Moc
 	h := hub.New()
 	logger := zap.NewNop()
 
-	manager, _ := NewSoundboardManager(mockRepo, mockStorage, logger, h)
+	manager, _ := NewSoundboardManager(mockRepo, &testutils.TransactionManager{}, mockStorage, logger, h)
 	impl, ok := manager.(*soundboardManager)
 	assert.True(t, ok)
 
@@ -167,7 +169,7 @@ func TestNewSoundboardManager(t *testing.T) {
 		logger := zap.NewNop()
 
 		// テスト実行
-		manager, err := NewSoundboardManager(mockRepo, mockStorage, logger, h)
+		manager, err := NewSoundboardManager(mockRepo, &testutils.TransactionManager{}, mockStorage, logger, h)
 
 		// 検証
 		assert.NoError(t, err)
@@ -177,4 +179,30 @@ func TestNewSoundboardManager(t *testing.T) {
 		_, ok := manager.(*soundboardManager)
 		assert.True(t, ok)
 	})
+}
+
+func TestDeleteSoundboardEventAfterCommit(t *testing.T) {
+	t.Parallel()
+	_, repo, storage, h, manager := setupSoundboardTest(t)
+	defer h.Close()
+	sub := h.Subscribe(2, event.QallSoundboardItemDeleted)
+	id := uuid.Must(uuid.NewV7())
+	storage.EXPECT().DeleteByKey(id.String(), model.FileTypeSoundboardItem).Return(nil).Times(2)
+	repo.EXPECT().DeleteSoundboardItem(gomock.Any(), id).Return(nil).Times(2)
+	fail := errors.New("outer transaction failed")
+	remove := func(result error) error {
+		return manager.tx.WithinTransaction(t.Context(), func(ctx context.Context) error {
+			if err := manager.DeleteSoundboardItem(ctx, id); err != nil {
+				return err
+			}
+			assert.Empty(t, sub.Receiver)
+			return result
+		})
+	}
+	assert.ErrorIs(t, remove(fail), fail)
+	assert.Empty(t, sub.Receiver)
+	assert.NoError(t, remove(nil))
+	if assert.Len(t, sub.Receiver, 1) {
+		assert.Equal(t, id, (<-sub.Receiver).Fields["sound_id"])
+	}
 }

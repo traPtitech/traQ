@@ -60,7 +60,7 @@ func stampInstallEmojisCommand() *cobra.Command {
 			// Repository
 			h := hub.New()
 			defer h.Close()
-			repo, _, err := gorm.NewGormRepository(db, h, logger, false)
+			repo, _, err := gorm.NewGormRepository(db, logger, false)
 			if err != nil {
 				logger.Fatal("failed to initialize repository", zap.Error(err))
 			}

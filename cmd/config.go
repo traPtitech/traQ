@@ -622,6 +622,6 @@ func provideQallRoomStateManager(c *Config, h *hub.Hub) qall.RoomStateManager {
 	return qall.NewRoomStateManager(c.LiveKit.Host, c.LiveKit.APIKey, c.LiveKit.APISecret, h)
 }
 
-func provideQallSoundboard(repo repository.Repository, fs storage.FileStorage, logger *zap.Logger, h *hub.Hub) (qall.Soundboard, error) {
-	return qall.NewSoundboardManager(repo, fs, logger, h)
+func provideQallSoundboard(repo repository.Repository, tx repository.TransactionManager, fs storage.FileStorage, logger *zap.Logger, h *hub.Hub) (qall.Soundboard, error) {
+	return qall.NewSoundboardManager(repo, tx, fs, logger, h)
 }

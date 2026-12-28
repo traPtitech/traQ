@@ -177,7 +177,7 @@ func seedCommand() *cobra.Command {
 
 			h := hub.New()
 			defer h.Close()
-			repo, _, err := gorm.NewGormRepository(db, h, logger, false)
+			repo, _, err := gorm.NewGormRepository(db, logger, false)
 			if err != nil {
 				return fmt.Errorf("failed to initialize repository: %w", err)
 			}

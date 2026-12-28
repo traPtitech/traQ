@@ -85,7 +85,7 @@ func serveCommand() *cobra.Command {
 
 			// Repository
 			logger.Info("setting up repository...")
-			repo, init, err := gorm.NewGormRepository(engine, hub, logger, true)
+			repo, init, err := gorm.NewGormRepository(engine, logger, true)
 			if err != nil {
 				logger.Fatal("failed to initialize repository", zap.Error(err))
 			}

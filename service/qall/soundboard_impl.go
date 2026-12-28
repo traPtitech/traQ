@@ -21,17 +21,18 @@ import (
 
 type soundboardManager struct {
 	repo repository.SoundboardRepository
+	tx   repository.TransactionManager
 	fs   storage.FileStorage
 	l    *zap.Logger
 	hub  *hub.Hub
 }
 
-func NewSoundboardManager(repo repository.SoundboardRepository, fs storage.FileStorage, logger *zap.Logger, hub *hub.Hub) (Soundboard, error) {
+func NewSoundboardManager(repo repository.SoundboardRepository, tx repository.TransactionManager, fs storage.FileStorage, logger *zap.Logger, hub *hub.Hub) (Soundboard, error) {
 	return &soundboardManager{
-		repo: repo,
-		fs:   fs,
-		l:    logger.Named("soundboard_manager"),
-		hub:  hub,
+		repo: repo, tx: tx,
+		fs:  fs,
+		l:   logger.Named("soundboard_manager"),
+		hub: hub,
 	}, nil
 }
 
@@ -65,24 +66,24 @@ func (m *soundboardManager) SaveSoundboardItem(ctx context.Context, soundID uuid
 		CreatorID: creatorID,
 	}
 
-	err = m.repo.CreateSoundboardItem(ctx, args)
-	if err != nil {
-		return err
-	}
-
-	// イベント発行
-	if m.hub != nil {
-		m.hub.Publish(hub.Message{
-			Name: event.QallSoundboardItemCreated,
-			Fields: hub.Fields{
-				"sound_id":   soundID,
-				"name":       soundName,
-				"creator_id": creatorID,
-			},
-		})
-	}
-
-	return nil
+	return m.tx.WithinTransaction(ctx, func(ctx context.Context) error {
+		if err := m.repo.CreateSoundboardItem(ctx, args); err != nil {
+			return err
+		}
+		if m.hub != nil {
+			m.tx.AfterCommit(ctx, func() {
+				m.hub.Publish(hub.Message{
+					Name: event.QallSoundboardItemCreated,
+					Fields: hub.Fields{
+						"sound_id":   soundID,
+						"name":       soundName,
+						"creator_id": creatorID,
+					},
+				})
+			})
+		}
+		return nil
+	})
 }
 
 func (m *soundboardManager) ListItems(ctx context.Context) ([]*model.SoundboardItem, error) {
@@ -100,22 +101,22 @@ func (m *soundboardManager) DeleteSoundboardItem(ctx context.Context, soundID uu
 		return err
 	}
 
-	err = m.repo.DeleteSoundboardItem(ctx, soundID)
-	if err != nil {
-		return err
-	}
-
-	// イベント発行
-	if m.hub != nil {
-		m.hub.Publish(hub.Message{
-			Name: event.QallSoundboardItemDeleted,
-			Fields: hub.Fields{
-				"sound_id": soundID,
-			},
-		})
-	}
-
-	return nil
+	return m.tx.WithinTransaction(ctx, func(ctx context.Context) error {
+		if err := m.repo.DeleteSoundboardItem(ctx, soundID); err != nil {
+			return err
+		}
+		if m.hub != nil {
+			m.tx.AfterCommit(ctx, func() {
+				m.hub.Publish(hub.Message{
+					Name: event.QallSoundboardItemDeleted,
+					Fields: hub.Fields{
+						"sound_id": soundID,
+					},
+				})
+			})
+		}
+		return nil
+	})
 }
 
 // checkAudioDuration は拡張子(ext)に基づいて対応ライブラリを使い、秒数をチェックする

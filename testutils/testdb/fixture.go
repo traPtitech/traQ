@@ -66,7 +66,7 @@ func OpenRouter(name string) *Fixture {
 		panic(err)
 	}
 	h := hub.New()
-	repo, _, err := store.NewGormRepository(db, h, logger, true)
+	repo, _, err := store.NewGormRepository(db, logger, true)
 	if err != nil {
 		panic(err)
 	}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/leandro-lugaresi/hub"
 	"github.com/stretchr/testify/require"
 
 	"github.com/traPtitech/traQ/repository"
@@ -15,7 +16,9 @@ func TestUserSettingsTransaction(t *testing.T) {
 	t.Parallel()
 	r, _, _, u := setupWithUser(t, common3, false)
 	tx := NewTransactionManager(getDB(r))
-	users := user.NewService(r, tx, r.(*Repository).hub)
+	h := hub.New()
+	defer h.Close()
+	users := user.NewService(r, tx, h)
 	ctx, id := t.Context(), u.GetID()
 	require.ErrorIs(t, r.UpdateNotifyCitation(ctx, id, true), repository.ErrTransactionRequired)
 
