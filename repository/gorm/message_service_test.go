@@ -403,3 +403,56 @@ func TestMessageService_StampsAfterCommit(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, got.GetStamps())
 }
+
+// 実際の INSERT 後に失敗させ、チャンネルと投稿のロールバックを同時に確認する。
+type failingDMRepository struct {
+	repository.Repository
+	channelID uuid.UUID
+	messageID uuid.UUID
+}
+
+func (r *failingDMRepository) CreateMessage(ctx context.Context, userID, channelID uuid.UUID, text string) (*model.Message, uuid.UUID, error) {
+	msg, _, err := r.Repository.CreateMessage(ctx, userID, channelID, text)
+	if err != nil {
+		return nil, uuid.Nil, err
+	}
+	r.channelID, r.messageID = channelID, msg.ID
+	return nil, uuid.Nil, assert.AnError
+}
+
+func TestMessageService_FirstDM(t *testing.T) {
+	t.Parallel()
+	r := repositories[common3]
+	from := mustMakeUser(t, r, rand, false).GetID()
+	to := mustMakeUser(t, r, rand, false).GetID()
+	h := hub.New()
+	defer h.Close()
+	cm := newTestChannelManager(t, r, h)
+	events := h.Subscribe(4, event.ChannelCreated, event.MessageCreated).Receiver
+	manager := func(repo repository.Repository) message.Manager {
+		m, err := message.NewMessageManager(repo, cm, zap.NewNop(), NewTransactionManager(r.db), h, message.NewCache(repo))
+		require.NoError(t, err)
+		return m
+	}
+	ctx := t.Context()
+	failing := &failingDMRepository{Repository: r}
+	msg, err := manager(failing).CreateDM(ctx, from, to, "first")
+	require.ErrorIs(t, err, assert.AnError)
+	require.Nil(t, msg)
+	require.Empty(t, events)
+	_, err = r.GetDirectMessageChannel(ctx, from, to)
+	require.ErrorIs(t, err, repository.ErrNotFound)
+	_, err = r.GetChannel(ctx, failing.channelID)
+	require.ErrorIs(t, err, repository.ErrNotFound)
+	_, err = r.GetMessageByID(ctx, failing.messageID)
+	require.ErrorIs(t, err, repository.ErrNotFound)
+
+	msg, err = manager(r).CreateDM(ctx, from, to, "retry")
+	require.NoError(t, err)
+	channel, err := r.GetDirectMessageChannel(ctx, from, to)
+	require.NoError(t, err)
+	require.Equal(t, channel.ID, msg.GetChannelID())
+	require.Len(t, events, 2)
+	require.Equal(t, event.ChannelCreated, (<-events).Name)
+	require.Equal(t, event.MessageCreated, (<-events).Name)
+}

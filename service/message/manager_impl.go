@@ -157,13 +157,20 @@ func (m *manager) GetChannelLatestMessages(ctx context.Context, query ChannelLat
 }
 
 func (m *manager) CreateDM(ctx context.Context, from, to uuid.UUID, content string) (Message, error) {
-	// DMチャンネルを取得
-	ch, err := m.CM.GetDMChannel(ctx, from, to)
+	// 初回の DM チャンネル作成と投稿は同時に確定する。
+	var msg Message
+	err := m.tx.WithinTransaction(ctx, func(ctx context.Context) error {
+		ch, err := m.CM.GetDMChannel(ctx, from, to)
+		if err != nil {
+			return err
+		}
+		msg, err = m.create(ctx, ch.ID, from, content)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
-
-	return m.create(ctx, ch.ID, from, content)
+	return msg, nil
 }
 
 func (m *manager) Create(ctx context.Context, channelID, userID uuid.UUID, content string) (Message, error) {
