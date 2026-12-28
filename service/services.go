@@ -4,6 +4,7 @@ import (
 	"github.com/traPtitech/traQ/service/bot"
 	botWS "github.com/traPtitech/traQ/service/bot/ws"
 	"github.com/traPtitech/traQ/service/channel"
+	"github.com/traPtitech/traQ/service/clip"
 	"github.com/traPtitech/traQ/service/counter"
 	"github.com/traPtitech/traQ/service/exevent"
 	"github.com/traPtitech/traQ/service/fcm"
@@ -27,6 +28,7 @@ import (
 type Services struct {
 	Replacer             *mutil.Replacer
 	Users                *userservice.Service
+	ClipService          *clip.Service
 	StarService          *star.Service
 	BOT                  bot.Service
 	ChannelManager       channel.Manager

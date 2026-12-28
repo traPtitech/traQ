@@ -27,34 +27,34 @@ type ClipRepository interface {
 	CreateClipFolder(ctx context.Context, userID uuid.UUID, name, description string) (*model.ClipFolder, error)
 	// UpdateClipFolder 指定したクリップフォルダーの情報を変更します
 	//
-	// 成功した場合、nilを返します。
+	// 更新に使ったモデルと更新後に再取得したフォルダーを返します。
 	// 引数に問題がある場合、ArgumentErrorを返します。
 	// 引数にuuid.Nilを指定した場合、ErrNilIDを返します。
 	// 存在しないクリップフォルダーを指定した場合、ErrNotFoundを返します。
 	// DBによるエラーを返すことがあります。
-	UpdateClipFolder(ctx context.Context, folderID uuid.UUID, name, description optional.Of[string]) error
+	UpdateClipFolder(ctx context.Context, folderID uuid.UUID, name, description optional.Of[string]) (updated, reloaded *model.ClipFolder, err error)
 	// DeleteClipFolder 指定したクリップフォルダーを削除します。
 	//
-	// 成功した場合、nilを返します。
+	// 削除したフォルダーを返します。
 	// 引数にuuid.Nilを指定した場合、ErrNilIDを返します。
 	// 存在しないクリップフォルダーを指定した場合、ErrNotFoundを返します。
 	// DBによるエラーを返すことがあります。
-	DeleteClipFolder(ctx context.Context, folderID uuid.UUID) error
+	DeleteClipFolder(ctx context.Context, folderID uuid.UUID) (*model.ClipFolder, error)
 	// DeleteClipFolderMessage 指定したクリップフォルダーのメッセージを削除します。
 	//
-	// 成功した場合、nilを返します。
+	// メッセージとフォルダーの所有者IDを返します。
 	// 引数にuuid.Nilを指定した場合、ErrNilIDを返します。
-	// 存在しないクリップフォルダーメッセージを指定した場合、ErrNotFoundを返します。
+	// フォルダーがなければErrNotFound、削除済みのクリップには空のメッセージを返します。
 	// DBによるエラーを返すことがあります。
-	DeleteClipFolderMessage(ctx context.Context, folderID, messageID uuid.UUID) error
+	DeleteClipFolderMessage(ctx context.Context, folderID, messageID uuid.UUID) (message *model.ClipFolderMessage, ownerID uuid.UUID, err error)
 	// AddClipFolderMessage 指定したクリップフォルダーに指定したメッセージを追加します。
 	//
-	// 成功した場合、nilを返します。
+	// メッセージとフォルダーの所有者IDを返します。
 	// 引数にuuid.Nilを指定した場合、ErrNilIDを返します。
 	// 存在しないクリップフォルダーを指定した場合、ErrNotFoundを返します。
 	// 既に存在するフォルダーとメッセージの組み合わせを指定した場合、ErrAlreadyExistsを返します。
 	// DBによるエラーを返すことがあります。
-	AddClipFolderMessage(ctx context.Context, folderID, messageID uuid.UUID) (*model.ClipFolderMessage, error)
+	AddClipFolderMessage(ctx context.Context, folderID, messageID uuid.UUID) (message *model.ClipFolderMessage, ownerID uuid.UUID, err error)
 	// GetClipFoldersByUserID ユーザーのクリップフォルダーを取得します。
 	//
 	// 成功した場合クリップフォルダーのスライスとnilを返します。

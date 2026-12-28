@@ -29,6 +29,7 @@ import (
 	"github.com/traPtitech/traQ/router/extension"
 	"github.com/traPtitech/traQ/router/session"
 	"github.com/traPtitech/traQ/service/channel"
+	"github.com/traPtitech/traQ/service/clip"
 	"github.com/traPtitech/traQ/service/fcm"
 	"github.com/traPtitech/traQ/service/file"
 	"github.com/traPtitech/traQ/service/imaging"
@@ -125,6 +126,7 @@ func TestMain(m *testing.M) {
 		cache := message.NewCache(repo)
 		env.CM, _ = channel.InitChannelManager(repo, l.Named("CM"), tx, env.Hub, cache)
 		env.MM, _ = message.NewMessageManager(repo, env.CM, l.Named("MM"), tx, env.Hub, cache)
+		env.ClipService = clip.NewService(repo, tx, env.Hub)
 		env.StarService = star.NewService(repo, tx, env.Hub)
 		env.IP = imaging.NewProcessor(imaging.Config{
 			MaxPixels:        1000 * 1000,
@@ -151,6 +153,7 @@ func TestMain(m *testing.M) {
 		handlers := &Handlers{
 			Soundboard:     soundboard,
 			Users:          env.Users,
+			ClipService:    env.ClipService,
 			StarService:    env.StarService,
 			RBAC:           r,
 			Repo:           env.Repository,
@@ -194,6 +197,7 @@ func TestMain(m *testing.M) {
 
 type Env struct {
 	Users       *userservice.Service
+	ClipService *clip.Service
 	Server      *httptest.Server
 	DB          *gorm.DB
 	Repository  repository.Repository
@@ -521,7 +525,7 @@ func (env *Env) CreateClipFolder(t *testing.T, name, desc string, creatorID uuid
 	if desc == rand {
 		desc = random.AlphaNumeric(20)
 	}
-	cf, err := env.Repository.CreateClipFolder(context.TODO(), creatorID, name, desc)
+	cf, err := env.ClipService.CreateFolder(context.TODO(), creatorID, name, desc)
 	require.NoError(t, err)
 	return cf
 }

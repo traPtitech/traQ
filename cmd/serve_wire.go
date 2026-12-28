@@ -15,6 +15,7 @@ import (
 	"github.com/traPtitech/traQ/service/bot"
 	botWS "github.com/traPtitech/traQ/service/bot/ws"
 	"github.com/traPtitech/traQ/service/channel"
+	"github.com/traPtitech/traQ/service/clip"
 	"github.com/traPtitech/traQ/service/counter"
 	"github.com/traPtitech/traQ/service/exevent"
 	"github.com/traPtitech/traQ/service/fcm"
@@ -47,6 +48,8 @@ func newServer(hub *hub.Hub, db *gorm.DB, repo repository.Repository, fs storage
 		message.NewMessageManager,
 		message.NewReplaceMapper,
 		mutil.NewReplacer,
+		clip.NewService,
+		wire.Bind(new(repository.ClipRepository), new(repository.Repository)),
 		star.NewService,
 		wire.Bind(new(repository.StarRepository), new(repository.Repository)),
 		counter.NewOnlineCounter,

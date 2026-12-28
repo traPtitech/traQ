@@ -8,6 +8,7 @@ import (
 	"github.com/traPtitech/traQ/router/consts"
 	"github.com/traPtitech/traQ/router/extension/herror"
 	"github.com/traPtitech/traQ/service/channel"
+	"github.com/traPtitech/traQ/service/clip"
 	"github.com/traPtitech/traQ/service/file"
 	"github.com/traPtitech/traQ/service/message"
 )
@@ -84,7 +85,7 @@ func (pr *ParamRetriever) error(err error) error {
 			return herror.NotFound()
 		case file.ErrNotFound:
 			return herror.NotFound()
-		case message.ErrNotFound:
+		case message.ErrNotFound, clip.ErrNotFound:
 			return herror.NotFound()
 		}
 		return herror.InternalServerError(err)
@@ -172,8 +173,8 @@ func (pr *ParamRetriever) UserID(checkOnly bool) echo.MiddlewareFunc {
 }
 
 // ClipFolderID リクエストURLの`folderID`パラメータからClipFolderを取り出す
-func (pr *ParamRetriever) ClipFolderID() echo.MiddlewareFunc {
+func (pr *ParamRetriever) ClipFolderID(clips *clip.Service) echo.MiddlewareFunc {
 	return pr.byUUID(consts.ParamClipFolderID, consts.KeyParamClipFolder, func(c *echo.Context, v uuid.UUID) (interface{}, error) {
-		return pr.repo.GetClipFolder(c.Request().Context(), v)
+		return clips.GetFolder(c.Request().Context(), v)
 	})
 }

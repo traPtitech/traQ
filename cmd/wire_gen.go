@@ -15,6 +15,7 @@ import (
 	"github.com/traPtitech/traQ/service/bot"
 	"github.com/traPtitech/traQ/service/bot/ws"
 	"github.com/traPtitech/traQ/service/channel"
+	"github.com/traPtitech/traQ/service/clip"
 	"github.com/traPtitech/traQ/service/counter"
 	"github.com/traPtitech/traQ/service/exevent"
 	"github.com/traPtitech/traQ/service/fcm"
@@ -52,6 +53,7 @@ func newServer(hub2 *hub.Hub, db *gorm.DB, repo repository.Repository, fs storag
 	replaceMapper := message.NewReplaceMapper(repo, manager)
 	replacer := message2.NewReplacer(replaceMapper)
 	userService := user.NewService(repo, transactionManager, hub2)
+	clipService := clip.NewService(repo, transactionManager, hub2)
 	starService := star.NewService(repo, transactionManager, hub2)
 	webrtcv3Manager := webrtcv3.NewManager(hub2)
 	streamer := ws.NewStreamer(hub2, webrtcv3Manager, logger)
@@ -118,6 +120,7 @@ func newServer(hub2 *hub.Hub, db *gorm.DB, repo repository.Repository, fs storag
 	services := &service.Services{
 		Replacer:             replacer,
 		Users:                userService,
+		ClipService:          clipService,
 		StarService:          starService,
 		BOT:                  botService,
 		ChannelManager:       manager,

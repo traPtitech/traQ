@@ -14,6 +14,7 @@ import (
 	"github.com/traPtitech/traQ/router/session"
 	botWS "github.com/traPtitech/traQ/service/bot/ws"
 	"github.com/traPtitech/traQ/service/channel"
+	"github.com/traPtitech/traQ/service/clip"
 	"github.com/traPtitech/traQ/service/counter"
 	"github.com/traPtitech/traQ/service/fcm"
 	"github.com/traPtitech/traQ/service/file"
@@ -35,6 +36,7 @@ import (
 
 type Handlers struct {
 	Users          *userservice.Service
+	ClipService    *clip.Service
 	StarService    *star.Service
 	RBAC           rbac.RBAC
 	Repo           repository.Repository
@@ -407,7 +409,7 @@ func (h *Handlers) Setup(e *echo.Group) {
 		{
 			apiClipFolders.GET("", h.GetClipFolders, requires(permission.GetClipFolder))
 			apiClipFolders.POST("", h.CreateClipFolder, requires(permission.CreateClipFolder))
-			apiClipFoldersFID := apiClipFolders.Group("/:folderID", retrieve.ClipFolderID(), requiresClipFolderAccessPerm)
+			apiClipFoldersFID := apiClipFolders.Group("/:folderID", retrieve.ClipFolderID(h.ClipService), requiresClipFolderAccessPerm)
 			{
 				apiClipFoldersFID.GET("", h.GetClipFolder, requires(permission.GetClipFolder))
 				apiClipFoldersFID.PATCH("", h.EditClipFolder, requires(permission.EditClipFolder))

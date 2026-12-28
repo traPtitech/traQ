@@ -410,7 +410,7 @@ func (h *Handlers) GetMessageClips(c *echo.Context) error {
 	userID := getRequestUserID(c)
 	messageID := getParamAsUUID(c, consts.ParamMessageID)
 
-	clips, err := h.Repo.GetMessageClips(c.Request().Context(), userID, messageID)
+	clips, err := h.ClipService.ListMessageClips(c.Request().Context(), userID, messageID)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
