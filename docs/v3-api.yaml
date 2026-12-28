@@ -8254,6 +8254,7 @@ components:
         - create_channel
         - get_channel
         - edit_channel
+        - edit_thread
         - delete_channel
         - change_parent_channel
         - edit_channel_topic
