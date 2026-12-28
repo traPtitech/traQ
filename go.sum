@@ -452,8 +452,8 @@ github.com/leandro-lugaresi/hub v1.1.2 h1:rjXLZkgU1E0hynHHa18Hl/vEyAKHw/QuWu0bL0
 github.com/leandro-lugaresi/hub v1.1.2/go.mod h1:XEFWanhHv6Rt3XlteHMxuNDYi8dJcpJjodpqkU+BtIo=
 github.com/lestrrat-go/dsig v1.5.0 h1:LH1PTowBMbEsPHqEiBoELCvzpnnL35S+CNKC/2D0mF8=
 github.com/lestrrat-go/dsig v1.5.0/go.mod h1:bewaRWYa6Rb68eTvMbJQl88t7loWCZ2/nPMnGRQYmsg=
-github.com/lestrrat-go/jwx/v4 v4.7.2 h1:ofcvF4iMtQH8imtMbexUkFaF3fQ4Imgm4u/JNEO/IU0=
-github.com/lestrrat-go/jwx/v4 v4.7.2/go.mod h1:PrZHnBzQYILtj39Q5KHS+Zx3VFE3AQW38J+vWIcaRL4=
+github.com/lestrrat-go/jwx/v4 v4.8.0 h1:V/fvJfPMZtdpEcMkkWYitPGgugZ6JI2a/D6uEKI5dFU=
+github.com/lestrrat-go/jwx/v4 v4.8.0/go.mod h1:6g6O9f0Y1U6yAiKK7aLyaXIkYJv8HWnBQKkUnnPGrn0=
 github.com/lestrrat-go/option/v3 v3.0.0-alpha1 h1:dvdzLwm/Ba5CJUF3jQP7w/iNYSLfy7yyh9XXNa1WjxI=
 github.com/lestrrat-go/option/v3 v3.0.0-alpha1/go.mod h1:5KSg20dfsKkNJtjDmaQRLZVXuUrzuCCcz/gbDK0pfKk=
 github.com/lithammer/shortuuid/v4 v4.3.0 h1:XRr80OYPOlqxgnCv2/iuElkl/ZtXtPtLKk2AvpXGdWA=
@@ -498,8 +498,8 @@ github.com/motoki317/go-identicon v0.0.1 h1:PF14Gwx6Qu+fqR9KTMvmKzJCzV3WOwzpisgV
 github.com/motoki317/go-identicon v0.0.1/go.mod h1:c4MUzyFQAOv/N7KYiPjWHK5CkMR0PhxEpSrWGwCY+qs=
 github.com/motoki317/go-waveform v0.0.3 h1:6efPqPi1VXRtFCIVworPclxzh0ysP2k9+5CwnEv56bg=
 github.com/motoki317/go-waveform v0.0.3/go.mod h1:qvnSTo335eMOHcawLX9By5yNC+FQ1FFCHe5HkisfUTo=
-github.com/motoki317/sc v1.8.2 h1:JzhmFKl4ZS0VxuRYRBQ07o3DcGdvhn2NwqnUcPJmCjY=
-github.com/motoki317/sc v1.8.2/go.mod h1:IwywgSXTlBxHV8a6lHNiQYmTBh7Dc4f9KjzXVdl8/Bk=
+github.com/motoki317/sc v1.8.3 h1:ADH/2IKcORhb2ZOa4s8CwSWruZhIDFoLTEH71IjKmXo=
+github.com/motoki317/sc v1.8.3/go.mod h1:r4HW9Ckt0uafcZqsApxOurRbutgUwimK7peaHlvQXM4=
 github.com/muhlemmer/gu v0.3.1 h1:7EAqmFrW7n3hETvuAdmFmn4hS8W+z3LgKtrnow+YzNM=
 github.com/muhlemmer/gu v0.3.1/go.mod h1:YHtHR+gxM+bKEIIs7Hmi9sPT3ZDUvTN/i88wQpZkrdM=
 github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 h1:C3w9PqII01/Oq1c1nUAm88MOHcQC9l5mIlSMApZMrHA=

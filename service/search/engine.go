@@ -63,6 +63,7 @@ func (q Query) Validate() error {
 		limit = q.Limit.V
 	}
 	return vd.ValidateStruct(&q,
+		vd.Field(&q.Word, vd.RuneLength(0, 1000)),
 		vd.Field(&q.Limit, vd.Min(1), vd.Max(100)),
 		vd.Field(&q.Offset, vd.Min(0), vd.Max(maxResultWindow-limit).
 			Error(fmt.Sprintf("limit (%d) + offset (%d) must be less than or equal to %d", limit, q.Offset.V, maxResultWindow))),

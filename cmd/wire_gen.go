@@ -78,7 +78,8 @@ func newServer(hub2 *hub.Hub, db *gorm.DB, repo repository.Repository, fs storag
 	wsStreamer := ws2.NewStreamer(hub2, viewerManager, webrtcv3Manager, logger)
 	serverOriginString := provideServerOriginString(c2)
 	notificationService := notification.NewService(repo, manager, messageManager, fileManager, hub2, logger, client, wsStreamer, viewerManager, serverOriginString)
-	ogpService, err := ogp.NewServiceImpl(repo, logger)
+	ogpConfig := provideOGPConfig(c2)
+	ogpService, err := ogp.NewServiceImpl(repo, logger, ogpConfig)
 	if err != nil {
 		return nil, err
 	}
