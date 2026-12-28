@@ -2,31 +2,33 @@ package gorm
 
 import (
 	"context"
-	"database/sql"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/gofrs/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	"github.com/traPtitech/traQ/event"
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
-	"github.com/traPtitech/traQ/utils/message"
 	"github.com/traPtitech/traQ/utils/optional"
 )
 
 // CreateMessage implements MessageRepository interface.
-func (repo *Repository) CreateMessage(ctx context.Context, userID, channelID uuid.UUID, text string) (*model.Message, error) {
+func (repo *Repository) CreateMessage(ctx context.Context, userID, channelID uuid.UUID, text string) (msg *model.Message, threadParentMessageID uuid.UUID, err error) {
 	if userID == uuid.Nil || channelID == uuid.Nil {
-		return nil, repository.ErrNilID
+		return nil, uuid.Nil, repository.ErrNilID
+	}
+	tx, err := repo.RequireTx(ctx)
+	if err != nil {
+		return nil, uuid.Nil, err
 	}
 
-	ch, err := repo.GetChannel(ctx, channelID)
-	if err != nil {
-		return nil, err
+	// 通常の SELECT でスナップショットを確定すると、同時投稿時に
+	// channel_latest_messages の Upsert が MariaDB の更新競合になる。
+	var ch model.Channel
+	if err := forShare(tx).First(&ch, &model.Channel{ID: channelID}).Error; err != nil {
+		return nil, uuid.Nil, convertError(err)
 	}
 
 	m := &model.Message{
@@ -36,167 +38,136 @@ func (repo *Repository) CreateMessage(ctx context.Context, userID, channelID uui
 		Text:      text,
 		Stamps:    []model.MessageStamp{},
 	}
-
-	threadParentMessageID := uuid.Nil
-	err = repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if ch.IsThread() {
-			var thread model.Thread
-			err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-				Where("channel_id = ?", channelID).Take(&thread).Error
-			if err != nil {
-				return err
-			}
-
-			err = tx.Select("id").Where("channel_id = ?", channelID).Take(&model.Message{}).Error
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				threadParentMessageID = thread.MessageID
-			} else if err != nil {
-				return err
-			}
+	if ch.IsThread() {
+		var thread model.Thread
+		err := forUpdate(tx).
+			Where("channel_id = ?", channelID).Take(&thread).Error
+		if err != nil {
+			return nil, uuid.Nil, err
 		}
 
-		if err := tx.Create(m).Error; err != nil {
-			return err
+		// スレッドのロック取得後に初めて通常の SELECT を行い、同時初回投稿を直列化する。
+		err = tx.Select("id").Where("channel_id = ?", channelID).Take(&model.Message{}).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			threadParentMessageID = thread.MessageID
+		} else if err != nil {
+			return nil, uuid.Nil, err
 		}
-
-		clm := &model.ChannelLatestMessage{
-			ChannelID: m.ChannelID,
-			MessageID: m.ID,
-			DateTime:  m.CreatedAt,
-		}
-
-		return tx.
-			Clauses(clause.OnConflict{UpdateAll: true}).
-			Create(clm).
-			Error
-	})
-	if err != nil {
-		return nil, err
 	}
 
-	parseResult := message.Parse(text)
-	event.Publish(repo.hub, event.MessageCreatedPayload{
-		MessageID:             m.ID,
-		Message:               m,
-		ParseResult:           parseResult,
-		ThreadParentMessageID: threadParentMessageID,
-	})
-	if len(parseResult.Citation) > 0 {
-		event.Publish(repo.hub, event.MessageCitedPayload{
-			MessageID: m.ID,
-			Message:   m,
-			CitedIDs:  parseResult.Citation,
-		})
+	if err := tx.Create(m).Error; err != nil {
+		return nil, uuid.Nil, err
 	}
-	return m, nil
+
+	clm := &model.ChannelLatestMessage{
+		ChannelID: m.ChannelID,
+		MessageID: m.ID,
+		DateTime:  m.CreatedAt,
+	}
+
+	if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(clm).Error; err != nil {
+		return nil, uuid.Nil, err
+	}
+	return m, threadParentMessageID, nil
 }
 
 // UpdateMessage implements MessageRepository interface.
-func (repo *Repository) UpdateMessage(ctx context.Context, messageID uuid.UUID, text string) error {
+func (repo *Repository) UpdateMessage(ctx context.Context, messageID uuid.UUID, text string) (before, after *model.Message, err error) {
 	if messageID == uuid.Nil {
-		return repository.ErrNilID
+		return nil, nil, repository.ErrNilID
+	}
+	tx, err := repo.RequireTx(ctx)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	var (
 		oldMes model.Message
 		newMes model.Message
 	)
-	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := forUpdate(tx).First(&oldMes, &model.Message{ID: messageID}).Error; err != nil {
-			return convertError(err)
-		}
-
-		// archiving
-		if err := tx.Create(&model.ArchivedMessage{
-			ID:        uuid.Must(uuid.NewV7()),
-			MessageID: oldMes.ID,
-			UserID:    oldMes.UserID,
-			Text:      oldMes.Text,
-			DateTime:  oldMes.UpdatedAt,
-		}).Error; err != nil {
-			return err
-		}
-
-		// update
-		if err := tx.Model(&oldMes).Update("text", text).Error; err != nil {
-			return err
-		}
-
-		return tx.Where(&model.Message{ID: messageID}).First(&newMes).Error
-	})
-	if err != nil {
-		return err
+	if err := forUpdate(tx).First(&oldMes, &model.Message{ID: messageID}).Error; err != nil {
+		return nil, nil, convertError(err)
 	}
-	event.Publish(repo.hub, event.MessageUpdatedPayload{
-		MessageID:  messageID,
-		OldMessage: &oldMes,
-		Message:    &newMes,
-	})
-	return nil
+
+	// archiving
+	if err := tx.Create(&model.ArchivedMessage{
+		ID:        uuid.Must(uuid.NewV7()),
+		MessageID: oldMes.ID,
+		UserID:    oldMes.UserID,
+		Text:      oldMes.Text,
+		DateTime:  oldMes.UpdatedAt,
+	}).Error; err != nil {
+		return nil, nil, err
+	}
+
+	// update
+	if err := tx.Model(&model.Message{ID: messageID}).Update("text", text).Error; err != nil {
+		return nil, nil, err
+	}
+
+	if err := tx.Where(&model.Message{ID: messageID}).First(&newMes).Error; err != nil {
+		return nil, nil, err
+	}
+	return &oldMes, &newMes, nil
 }
 
 // DeleteMessage implements MessageRepository interface.
-func (repo *Repository) DeleteMessage(ctx context.Context, messageID uuid.UUID) error {
+func (repo *Repository) DeleteMessage(ctx context.Context, messageID uuid.UUID) (msg *model.Message, unreads []*model.Unread, err error) {
 	if messageID == uuid.Nil {
-		return repository.ErrNilID
+		return nil, nil, repository.ErrNilID
+	}
+	tx, err := repo.RequireTx(ctx)
+	if err != nil {
+		return nil, nil, err
 	}
 
-	var (
-		m       model.Message
-		unreads []*model.Unread
-	)
-	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := forUpdate(tx).Where(&model.Message{ID: messageID}).First(&m).Error; err != nil {
-			return convertError(err)
-		}
+	var m model.Message
+	if err := forUpdate(tx).Where(&model.Message{ID: messageID}).First(&m).Error; err != nil {
+		return nil, nil, convertError(err)
+	}
 
-		if err := forUpdate(tx).Find(&unreads, &model.Unread{MessageID: messageID}).Error; err != nil {
-			return err
-		}
+	if err := forUpdate(tx).Find(&unreads, &model.Unread{MessageID: messageID}).Error; err != nil {
+		return nil, nil, err
+	}
 
-		if err := tx.Delete(&m).Error; err != nil {
-			return err
-		}
-		if err := tx.Delete(model.Unread{}, &model.Unread{MessageID: messageID}).Error; err != nil {
-			return err
-		}
-		if err := tx.Delete(model.Pin{}, &model.Pin{MessageID: messageID}).Error; err != nil {
-			return err
-		}
-		if err := tx.Delete(model.ClipFolderMessage{}, &model.ClipFolderMessage{MessageID: messageID}).Error; err != nil {
-			return err
-		}
+	if err := tx.Delete(&m).Error; err != nil {
+		return nil, nil, err
+	}
+	if err := tx.Delete(model.Unread{}, &model.Unread{MessageID: messageID}).Error; err != nil {
+		return nil, nil, err
+	}
+	if err := tx.Delete(model.Pin{}, &model.Pin{MessageID: messageID}).Error; err != nil {
+		return nil, nil, err
+	}
+	if err := tx.Delete(model.ClipFolderMessage{}, &model.ClipFolderMessage{MessageID: messageID}).Error; err != nil {
+		return nil, nil, err
+	}
 
-		// 同じチャンネルでの投稿・削除と競合しないよう、最新メッセージを選び直す前に更新先をロックする。
-		if err := forUpdate(tx).Where("channel_id = ?", m.ChannelID).Find(&model.ChannelLatestMessage{}).Error; err != nil {
-			return err
-		}
-		var mes []model.Message
-		if err := tx.
-			Where(&model.Message{ChannelID: m.ChannelID}).
-			Order(clause.OrderByColumn{Column: clause.Column{Name: "created_at"}, Desc: true}).
-			Limit(1).
-			Find(&mes).Error; err != nil {
-			return err
-		}
-		if len(mes) == 0 {
-			return tx.Delete(&model.ChannelLatestMessage{ChannelID: m.ChannelID}).Error
-		}
-		return tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&model.ChannelLatestMessage{
+	// 同じチャンネルでの投稿・削除と競合しないよう、最新メッセージを選び直す前に更新先をロックする。
+	if err := forUpdate(tx).Where("channel_id = ?", m.ChannelID).Find(&model.ChannelLatestMessage{}).Error; err != nil {
+		return nil, nil, err
+	}
+	var mes []model.Message
+	if err := tx.
+		Where(&model.Message{ChannelID: m.ChannelID}).
+		Order(clause.OrderByColumn{Column: clause.Column{Name: "created_at"}, Desc: true}).
+		Limit(1).
+		Find(&mes).Error; err != nil {
+		return nil, nil, err
+	}
+	if len(mes) == 0 {
+		err = tx.Delete(&model.ChannelLatestMessage{ChannelID: m.ChannelID}).Error
+	} else {
+		err = tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&model.ChannelLatestMessage{
 			ChannelID: mes[0].ChannelID,
 			MessageID: mes[0].ID,
 			DateTime:  mes[0].CreatedAt,
 		}).Error
-	})
-	if err != nil {
-		return err
 	}
-	event.Publish(repo.hub, event.MessageDeletedPayload{
-		MessageID:      messageID,
-		Message:        &m,
-		DeletedUnreads: unreads,
-	})
-	return nil
+	if err != nil {
+		return nil, nil, err
+	}
+	return &m, unreads, nil
 }
 
 // GetMessageByID implements MessageRepository interface.
@@ -215,7 +186,7 @@ func (repo *Repository) GetMessageByID(ctx context.Context, messageID uuid.UUID)
 func (repo *Repository) GetMessages(ctx context.Context, query repository.MessagesQuery) (messages []*model.Message, more bool, err error) {
 	messages = make([]*model.Message, 0)
 
-	tx := repo.db.WithContext(ctx)
+	tx := repo.DB(ctx)
 	if !query.DisablePreload {
 		tx = tx.Scopes(messagePreloads)
 	}
@@ -292,8 +263,7 @@ func (repo *Repository) GetMessages(ctx context.Context, query repository.Messag
 
 // GetUpdatedMessagesAfter implements MessageRepository interface.
 func (repo *Repository) GetUpdatedMessagesAfter(ctx context.Context, after time.Time, limit int) (messages []*model.Message, more bool, err error) {
-	err = repo.db.
-		WithContext(ctx).
+	err = repo.DB(ctx).
 		Raw("SELECT * FROM `messages` USE INDEX (idx_messages_deleted_at_updated_at) WHERE `messages`.`deleted_at` IS NULL AND `messages`.`updated_at` > ? ORDER BY `messages`.`updated_at` LIMIT ?", after, limit+1).
 		Scan(&messages).
 		Error
@@ -307,8 +277,7 @@ func (repo *Repository) GetUpdatedMessagesAfter(ctx context.Context, after time.
 
 // GetDeletedMessagesAfter implements MessageRepository interface.
 func (repo *Repository) GetDeletedMessagesAfter(ctx context.Context, after time.Time, limit int) (messages []*model.Message, more bool, err error) {
-	err = repo.db.
-		WithContext(ctx).
+	err = repo.DB(ctx).
 		Raw("SELECT * FROM `messages` USE INDEX (idx_messages_deleted_at_updated_at) WHERE `messages`.`deleted_at` > ? ORDER BY `messages`.`deleted_at` LIMIT ?", after, limit+1).
 		Scan(&messages).
 		Error
@@ -321,100 +290,90 @@ func (repo *Repository) GetDeletedMessagesAfter(ctx context.Context, after time.
 }
 
 // SetMessageUnreads implements MessageRepository interface.
-func (repo *Repository) SetMessageUnreads(ctx context.Context, userNoticeableMap map[uuid.UUID]bool, messageID uuid.UUID) error {
+func (repo *Repository) SetMessageUnreads(ctx context.Context, userNoticeableMap map[uuid.UUID]bool, messageID uuid.UUID) ([]*model.Unread, error) {
 	if messageID == uuid.Nil {
-		return repository.ErrNilID
+		return nil, repository.ErrNilID
+	}
+	tx, err := repo.RequireTx(ctx)
+	if err != nil {
+		return nil, err
 	}
 	if len(userNoticeableMap) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	userIDs := make([]uuid.UUID, 0, len(userNoticeableMap))
 	for userID := range userNoticeableMap {
 		if userID == uuid.Nil {
-			return repository.ErrNilID
+			return nil, repository.ErrNilID
 		}
 		userIDs = append(userIDs, userID)
 	}
 
 	unreadListToInsert := make([]*model.Unread, 0, len(userNoticeableMap))
-	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var msg model.Message
-		err := forUpdate(tx).First(&msg, &model.Message{ID: messageID}).Error
-		if err != nil {
-			return err
-		}
 
-		// ReadChannel による削除と競合する既存行をロックし、READ COMMITTED でギャップロックを避ける。
-		var unreadList []model.Unread
-		if err := forUpdate(tx).Where("user_id IN (?) AND channel_id = ? AND message_id = ?", userIDs, msg.ChannelID, messageID).Find(&unreadList).Error; err != nil {
-			if !errors.Is(err, gorm.ErrRecordNotFound) {
-				return err
-			}
-		}
-
-		unreadRecordMap := make(map[uuid.UUID]model.Unread, len(unreadList))
-		for _, u := range unreadList {
-			unreadRecordMap[u.UserID] = u
-		}
-
-		userIDListToBeNoticeable := make([]uuid.UUID, 0, len(unreadList))
-		userIDListToBeUnnoticeable := make([]uuid.UUID, 0, len(unreadList))
-
-		for userID, noticeable := range userNoticeableMap {
-			if u, ok := unreadRecordMap[userID]; ok {
-				toBeNoticeable := userNoticeableMap[u.UserID]
-				if toBeNoticeable == u.Noticeable {
-					continue
-				}
-
-				if toBeNoticeable {
-					userIDListToBeNoticeable = append(userIDListToBeNoticeable, u.UserID)
-				} else {
-					userIDListToBeUnnoticeable = append(userIDListToBeUnnoticeable, u.UserID)
-				}
-			} else {
-				unreadListToInsert = append(unreadListToInsert, &model.Unread{
-					UserID:           userID,
-					ChannelID:        msg.ChannelID,
-					MessageID:        messageID,
-					Noticeable:       noticeable,
-					MessageCreatedAt: msg.CreatedAt,
-				})
-			}
-		}
-
-		if len(unreadListToInsert) != 0 {
-			if err := tx.Create(&unreadListToInsert).Error; err != nil {
-				return err
-			}
-		}
-
-		if len(userIDListToBeNoticeable) != 0 {
-			if err := tx.Model(model.Unread{}).Where("channel_id = ? AND message_id = ? AND user_id IN ?", msg.ChannelID, messageID, userIDListToBeNoticeable).Update("noticeable", true).Error; err != nil {
-				return err
-			}
-		}
-		if len(userIDListToBeUnnoticeable) != 0 {
-			if err := tx.Model(model.Unread{}).Where("channel_id = ? AND message_id = ? AND user_id IN ?", msg.ChannelID, messageID, userIDListToBeUnnoticeable).Update("noticeable", false).Error; err != nil {
-				return err
-			}
-		}
-
-		return nil
-	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	var msg model.Message
+	err = forUpdate(tx).First(&msg, &model.Message{ID: messageID}).Error
 	if err != nil {
-		return err
-	}
-	for _, unread := range unreadListToInsert {
-		event.Publish(repo.hub, event.MessageUnreadPayload{
-			MessageID:  messageID,
-			UserID:     unread.UserID,
-			Noticeable: unread.Noticeable,
-		})
+		return nil, err
 	}
 
-	return nil
+	// ReadChannel による削除と競合する既存行をロックし、READ COMMITTED でギャップロックを避ける。
+	var unreadList []model.Unread
+	if err := forUpdate(tx).Where("user_id IN (?) AND channel_id = ? AND message_id = ?", userIDs, msg.ChannelID, messageID).Find(&unreadList).Error; err != nil {
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, err
+		}
+	}
+
+	unreadRecordMap := make(map[uuid.UUID]model.Unread, len(unreadList))
+	for _, u := range unreadList {
+		unreadRecordMap[u.UserID] = u
+	}
+
+	userIDListToBeNoticeable := make([]uuid.UUID, 0, len(unreadList))
+	userIDListToBeUnnoticeable := make([]uuid.UUID, 0, len(unreadList))
+
+	for userID, noticeable := range userNoticeableMap {
+		if u, ok := unreadRecordMap[userID]; ok {
+			toBeNoticeable := userNoticeableMap[u.UserID]
+			if toBeNoticeable == u.Noticeable {
+				continue
+			}
+
+			if toBeNoticeable {
+				userIDListToBeNoticeable = append(userIDListToBeNoticeable, u.UserID)
+			} else {
+				userIDListToBeUnnoticeable = append(userIDListToBeUnnoticeable, u.UserID)
+			}
+		} else {
+			unreadListToInsert = append(unreadListToInsert, &model.Unread{
+				UserID:           userID,
+				ChannelID:        msg.ChannelID,
+				MessageID:        messageID,
+				Noticeable:       noticeable,
+				MessageCreatedAt: msg.CreatedAt,
+			})
+		}
+	}
+
+	if len(unreadListToInsert) != 0 {
+		if err := tx.Create(&unreadListToInsert).Error; err != nil {
+			return nil, err
+		}
+	}
+
+	if len(userIDListToBeNoticeable) != 0 {
+		if err := tx.Model(model.Unread{}).Where("channel_id = ? AND message_id = ? AND user_id IN ?", msg.ChannelID, messageID, userIDListToBeNoticeable).Update("noticeable", true).Error; err != nil {
+			return nil, err
+		}
+	}
+	if len(userIDListToBeUnnoticeable) != 0 {
+		if err := tx.Model(model.Unread{}).Where("channel_id = ? AND message_id = ? AND user_id IN ?", msg.ChannelID, messageID, userIDListToBeUnnoticeable).Update("noticeable", false).Error; err != nil {
+			return nil, err
+		}
+	}
+	return unreadListToInsert, nil
 }
 
 // GetUnreadMessagesByUserID implements MessageRepository interface.
@@ -423,8 +382,7 @@ func (repo *Repository) GetUnreadMessagesByUserID(ctx context.Context, userID uu
 	if userID == uuid.Nil {
 		return unreads, nil
 	}
-	err = repo.db.
-		WithContext(ctx).
+	err = repo.DB(ctx).
 		Joins("INNER JOIN unreads ON unreads.message_id = messages.id AND unreads.user_id = ?", userID.String()).
 		Order("messages.created_at").
 		Find(&unreads).
@@ -433,12 +391,12 @@ func (repo *Repository) GetUnreadMessagesByUserID(ctx context.Context, userID uu
 }
 
 // GetUserUnreadChannels implements MessageRepository interface.
-func (repo *Repository) GetUserUnreadChannels(ctx context.Context, userID uuid.UUID) ([]*repository.UserUnreadChannel, error) {
-	res := make([]*repository.UserUnreadChannel, 0)
+func (repo *Repository) GetUserUnreadChannels(ctx context.Context, userID uuid.UUID) ([]*model.UserUnreadChannel, error) {
+	res := make([]*model.UserUnreadChannel, 0)
 	if userID == uuid.Nil {
 		return res, nil
 	}
-	return res, repo.db.WithContext(ctx).Raw(`
+	return res, repo.DB(ctx).Raw(`
 		SELECT
 			a.channel_id,
 			c.parent_id AS parent_id,
@@ -478,23 +436,25 @@ func (repo *Repository) GetUserUnreadChannels(ctx context.Context, userID uuid.U
 }
 
 // ReadChannel implements MessageRepository interface.
-func (repo *Repository) ReadChannel(ctx context.Context, query repository.ReadChannelQuery) error {
+func (repo *Repository) ReadChannel(ctx context.Context, query repository.ReadChannelQuery) (count int, until optional.Of[repository.ReadBoundary], err error) {
 	if query.ChannelID == uuid.Nil || query.UserID == uuid.Nil || (query.Until.Valid && query.Until.V == uuid.Nil) {
-		return repository.ErrNilID
+		return 0, until, repository.ErrNilID
 	}
 
-	db := repo.db.WithContext(ctx)
+	db, err := repo.RequireTx(ctx)
+	if err != nil {
+		return 0, until, err
+	}
 	unreads := db.Where("user_id = ? AND channel_id = ?", query.UserID, query.ChannelID)
-	var until optional.Of[event.ReadBoundary]
 
 	if query.Until.Valid {
-		var boundary event.ReadBoundary
+		var boundary repository.ReadBoundary
 		err := db.Unscoped().Model(&model.Message{}).
 			Select("id", "created_at").
 			Where("id = ? AND channel_id = ?", query.Until.V, query.ChannelID).
 			Take(&boundary).Error
 		if err != nil {
-			return convertError(err)
+			return 0, until, convertError(err)
 		}
 
 		until = optional.From(boundary)
@@ -506,19 +466,9 @@ func (repo *Repository) ReadChannel(ctx context.Context, query repository.ReadCh
 
 	result := unreads.Delete(&model.Unread{})
 	if result.Error != nil {
-		return result.Error
+		return 0, until, result.Error
 	}
-
-	if result.RowsAffected > 0 {
-		event.Publish(repo.hub, event.ChannelReadPayload{
-			ChannelID:       query.ChannelID,
-			UserID:          query.UserID,
-			Until:           until,
-			ReadMessagesNum: int(result.RowsAffected),
-		})
-	}
-
-	return nil
+	return int(result.RowsAffected), until, nil
 }
 
 // GetChannelLatestMessages implements MessageRepository interface.
@@ -556,73 +506,56 @@ func (repo *Repository) AddStampToMessage(ctx context.Context, messageID, stampI
 		return nil, repository.ErrNilID
 	}
 
-	err = repo.db.
-		WithContext(ctx).
-		Clauses(clause.OnConflict{
-			DoUpdates: clause.Assignments(map[string]interface{}{
-				"count":      gorm.Expr(fmt.Sprintf("count + %d", count)),
-				"updated_at": gorm.Expr("now()"),
-			}),
-		}).
-		Create(&model.MessageStamp{MessageID: messageID, StampID: stampID, UserID: userID, Count: count}).
-		Error
+	tx, err := repo.RequireTx(ctx)
+	if err != nil {
+		return nil, err
+	}
+	err = tx.Clauses(clause.OnConflict{
+		DoUpdates: clause.Assignments(map[string]interface{}{
+			"count":      gorm.Expr("count + ?", count),
+			"updated_at": gorm.Expr("now()"),
+		}),
+	}).Create(&model.MessageStamp{MessageID: messageID, StampID: stampID, UserID: userID, Count: count}).Error
 	if err != nil {
 		return nil, err
 	}
 
-	// 楽観的に取得し直す。
+	// Upsert のロックを保持したまま加算後の値を取得する。
 	ms = &model.MessageStamp{}
-	if err := repo.db.WithContext(ctx).Take(ms, &model.MessageStamp{MessageID: messageID, StampID: stampID, UserID: userID}).Error; err != nil {
+	if err := tx.Take(ms, &model.MessageStamp{MessageID: messageID, StampID: stampID, UserID: userID}).Error; err != nil {
 		return nil, err
 	}
-	event.Publish(repo.hub, event.MessageStampedPayload{
-		MessageID: messageID,
-		StampID:   stampID,
-		UserID:    userID,
-		Count:     ms.Count,
-		CreatedAt: ms.CreatedAt,
-	})
 	return ms, nil
 }
 
 // RemoveStampsFromMessage implements MessageRepository interface.
-func (repo *Repository) RemoveStampsFromMessage(ctx context.Context, messageID, stampID uuid.UUID, userIDs []uuid.UUID) (err error) {
+func (repo *Repository) RemoveStampsFromMessage(ctx context.Context, messageID, stampID uuid.UUID, userIDs []uuid.UUID) ([]model.MessageStamp, error) {
 	if messageID == uuid.Nil || stampID == uuid.Nil || len(userIDs) == 0 {
-		return repository.ErrNilID
+		return nil, repository.ErrNilID
 	}
 	for _, userID := range userIDs {
 		if userID == uuid.Nil {
-			return repository.ErrNilID
+			return nil, repository.ErrNilID
 		}
+	}
+	tx, err := repo.RequireTx(ctx)
+	if err != nil {
+		return nil, err
 	}
 	var stamps []model.MessageStamp
-	err = repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := forUpdate(tx).
-			Where("message_id = ? AND stamp_id = ? AND user_id IN (?)", messageID, stampID, userIDs).
-			Find(&stamps).
-			Error; err != nil {
-			return err
-		}
-		if len(stamps) == 0 {
-			return nil
-		}
-		return tx.
-			Where("message_id = ? AND stamp_id = ? AND user_id IN (?)", messageID, stampID, userIDs).
-			Delete(&model.MessageStamp{}).
-			Error
-	})
-	if err != nil {
-		return err
+	if err := forUpdate(tx).
+		Where("message_id = ? AND stamp_id = ? AND user_id IN (?)", messageID, stampID, userIDs).
+		Find(&stamps).Error; err != nil {
+		return nil, err
 	}
-
-	for _, stamp := range stamps {
-		event.Publish(repo.hub, event.MessageUnstampedPayload{
-			MessageID: stamp.MessageID,
-			StampID:   stamp.StampID,
-			UserID:    stamp.UserID,
-		})
+	if len(stamps) == 0 {
+		return nil, nil
 	}
-	return nil
+	if err := tx.Where("message_id = ? AND stamp_id = ? AND user_id IN (?)", messageID, stampID, userIDs).
+		Delete(&model.MessageStamp{}).Error; err != nil {
+		return nil, err
+	}
+	return stamps, nil
 }
 
 func messagePreloads(db *gorm.DB) *gorm.DB {

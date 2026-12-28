@@ -9,8 +9,10 @@ import (
 	"github.com/golang/mock/gomock"
 	"github.com/leandro-lugaresi/hub"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 
+	"github.com/traPtitech/traQ/event"
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/service/channel/mock_channel"
@@ -168,7 +170,7 @@ func TestManager_Create(t *testing.T) {
 		repo.MockMessageRepository.
 			EXPECT().
 			CreateMessage(gomock.Any(), uid, cid, content).
-			Return(&model.Message{ID: uuid.NewV3(uuid.Nil, "m1"), UserID: uid, ChannelID: cid, Text: content}, nil).
+			Return(&model.Message{ID: uuid.NewV3(uuid.Nil, "m1"), UserID: uid, ChannelID: cid, Text: content}, uuid.Nil, nil).
 			Times(1)
 
 		msg, err := m.Create(context.TODO(), cid, uid, content)
@@ -219,7 +221,7 @@ func TestManager_CreateDM(t *testing.T) {
 		repo.MockMessageRepository.
 			EXPECT().
 			CreateMessage(gomock.Any(), from, cid, content).
-			Return(&model.Message{ID: uuid.NewV3(uuid.Nil, "m1"), UserID: from, ChannelID: cid, Text: content}, nil).
+			Return(&model.Message{ID: uuid.NewV3(uuid.Nil, "m1"), UserID: from, ChannelID: cid, Text: content}, uuid.Nil, nil).
 			Times(1)
 
 		msg, err := m.CreateDM(context.TODO(), from, to, content)
@@ -308,7 +310,7 @@ func TestManager_Edit(t *testing.T) {
 		repo.MockMessageRepository.
 			EXPECT().
 			UpdateMessage(gomock.Any(), id, newContent).
-			Return(nil).
+			Return(&model.Message{ID: id}, &model.Message{ID: id, Text: newContent}, nil).
 			Times(1)
 
 		err := m.Edit(context.TODO(), id, newContent)
@@ -369,7 +371,7 @@ func TestManager_Delete(t *testing.T) {
 		repo.MockMessageRepository.
 			EXPECT().
 			DeleteMessage(gomock.Any(), id).
-			Return(nil).
+			Return(&model.Message{ID: id}, nil, nil).
 			Times(1)
 
 		err := m.Delete(context.TODO(), id)
@@ -568,7 +570,7 @@ func TestManager_RemoveStamps(t *testing.T) {
 		repo.MockMessageRepository.
 			EXPECT().
 			RemoveStampsFromMessage(gomock.Any(), id, sid, []uuid.UUID{uid}).
-			Return(nil).
+			Return(nil, nil).
 			Times(1)
 
 		err := m.RemoveStamps(context.TODO(), id, sid, uid, nil)
@@ -620,7 +622,7 @@ func TestManager_RemoveStamps(t *testing.T) {
 			repo.MockMessageRepository.EXPECT().GetMessageByID(gomock.Any(), id).
 				Return(&model.Message{ID: id, ChannelID: cid, UserID: ownerID}, nil)
 			cm.EXPECT().IsArchivedChannel(ctx, cid).Return(false, nil)
-			repo.MockMessageRepository.EXPECT().RemoveStampsFromMessage(ctx, id, sid, userIDs).Return(nil)
+			repo.MockMessageRepository.EXPECT().RemoveStampsFromMessage(gomock.Any(), id, sid, userIDs).Return(nil, nil)
 
 			assert.NoError(t, m.RemoveStamps(ctx, id, sid, uid, userIDs))
 		})
@@ -713,7 +715,7 @@ func TestManager_RemoveStamps(t *testing.T) {
 		repo.MockMessageRepository.
 			EXPECT().
 			RemoveStampsFromMessage(gomock.Any(), id, sid, userIDs).
-			Return(nil).
+			Return(nil, nil).
 			Times(1)
 
 		err := m.RemoveStamps(context.TODO(), id, sid, uid, userIDs)
@@ -764,10 +766,43 @@ func TestManager_RemoveStamps(t *testing.T) {
 		repo.MockMessageRepository.
 			EXPECT().
 			RemoveStampsFromMessage(gomock.Any(), id, sid, []uuid.UUID{uid}).
-			Return(assert.AnError).
+			Return(nil, assert.AnError).
 			Times(1)
 
 		err := m.RemoveStamps(context.TODO(), id, sid, uid, nil)
 		assert.ErrorContains(t, err, "failed to RemoveStampsFromMessage")
 	})
+}
+
+func TestManager_MessageCommitFailure(t *testing.T) {
+	t.Parallel()
+	ctrl := gomock.NewController(t)
+	repo := NewMockRepo(ctrl)
+	cm := mock_channel.NewMockManager(ctrl)
+	h := hub.New()
+	defer h.Close()
+	events := h.Subscribe(4, event.MessageCreated, event.MessageStamped).Receiver
+	tx := &testutils.TransactionManager{CommitErr: assert.AnError}
+	m, err := NewMessageManager(repo, cm, zap.NewNop(), tx, h, NewCache(repo))
+	require.NoError(t, err)
+	id, channelID, userID, stampID := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
+	msg := &model.Message{ID: id, UserID: userID, ChannelID: channelID, Text: "test"}
+	cm.EXPECT().IsArchivedChannel(gomock.Any(), channelID).Return(false, nil).Times(2)
+	repo.MockMessageRepository.EXPECT().CreateMessage(gomock.Any(), userID, channelID, msg.Text).Return(msg, uuid.Nil, nil)
+	created, err := m.Create(t.Context(), channelID, userID, msg.Text)
+	require.ErrorIs(t, err, assert.AnError)
+	require.Nil(t, created)
+
+	repo.MockMessageRepository.EXPECT().GetMessageByID(gomock.Any(), id).Return(msg, nil)
+	cached, err := m.Get(t.Context(), id)
+	require.NoError(t, err)
+	repo.MockMessageRepository.EXPECT().AddStampToMessage(gomock.Any(), id, stampID, userID, 1).
+		Return(&model.MessageStamp{MessageID: id, StampID: stampID, UserID: userID, Count: 1}, nil)
+	stamp, err := m.AddStamps(t.Context(), id, stampID, userID, 1)
+	require.ErrorIs(t, err, assert.AnError)
+	require.Nil(t, stamp)
+	require.Empty(t, events)
+	got, err := m.Get(t.Context(), id)
+	require.NoError(t, err)
+	require.Same(t, cached, got)
 }

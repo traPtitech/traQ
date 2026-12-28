@@ -1,23 +1,17 @@
 package gorm
 
 import (
-	"bytes"
 	"context"
-	"log"
+	"database/sql"
 	"testing"
 	"time"
 
 	"github.com/gofrs/uuid"
-	"github.com/leandro-lugaresi/hub"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 
-	"github.com/traPtitech/traQ/event"
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
-	"github.com/traPtitech/traQ/utils/message"
 	"github.com/traPtitech/traQ/utils/optional"
 	"github.com/traPtitech/traQ/utils/set"
 )
@@ -29,14 +23,14 @@ func TestRepositoryImpl_CreateMessage(t *testing.T) {
 	t.Run("failures 1", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := repo.CreateMessage(context.TODO(), user.GetID(), uuid.Nil, "a")
+		_, err := createMessageInTx(repo, user.GetID(), uuid.Nil, "a")
 		assert.Error(t, err)
 	})
 
 	t.Run("failures 2", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := repo.CreateMessage(context.TODO(), uuid.Nil, channel.ID, "a")
+		_, err := createMessageInTx(repo, uuid.Nil, channel.ID, "a")
 		assert.Error(t, err)
 	})
 
@@ -44,7 +38,7 @@ func TestRepositoryImpl_CreateMessage(t *testing.T) {
 		t.Parallel()
 		assert := assert.New(t)
 
-		m, err := repo.CreateMessage(context.TODO(), user.GetID(), channel.ID, "test")
+		m, err := createMessageInTx(repo, user.GetID(), channel.ID, "test")
 		if assert.NoError(err) {
 			assert.NotZero(m.ID)
 			assert.Equal(user.GetID(), m.UserID)
@@ -55,7 +49,7 @@ func TestRepositoryImpl_CreateMessage(t *testing.T) {
 			assert.False(m.DeletedAt.Valid)
 		}
 
-		m, err = repo.CreateMessage(context.TODO(), user.GetID(), channel.ID, "")
+		m, err = createMessageInTx(repo, user.GetID(), channel.ID, "")
 		if assert.NoError(err) {
 			assert.NotZero(m.ID)
 			assert.Equal(user.GetID(), m.UserID)
@@ -71,7 +65,7 @@ func TestRepositoryImpl_CreateMessage(t *testing.T) {
 		t.Parallel()
 		assert := assert.New(t)
 
-		m, err := repo.CreateMessage(context.TODO(), user.GetID(), channel.ID, "")
+		m, err := createMessageInTx(repo, user.GetID(), channel.ID, "")
 		if assert.NoError(err) {
 			assert.NotZero(m.ID)
 			assert.Equal(user.GetID(), m.UserID)
@@ -91,10 +85,10 @@ func TestRepositoryImpl_UpdateMessage(t *testing.T) {
 	m := mustMakeMessage(t, repo, user.GetID(), channel.ID)
 	originalText := m.Text
 
-	assert.EqualError(repo.UpdateMessage(context.TODO(), uuid.Must(uuid.NewV4()), "new message"), repository.ErrNotFound.Error())
-	assert.EqualError(repo.UpdateMessage(context.TODO(), uuid.Must(uuid.NewV7()), "new message"), repository.ErrNotFound.Error())
-	assert.EqualError(repo.UpdateMessage(context.TODO(), uuid.Nil, "new message"), repository.ErrNilID.Error())
-	assert.NoError(repo.UpdateMessage(context.TODO(), m.ID, "new message"))
+	assert.EqualError(updateMessageInTx(repo, uuid.Must(uuid.NewV4()), "new message"), repository.ErrNotFound.Error())
+	assert.EqualError(updateMessageInTx(repo, uuid.Must(uuid.NewV7()), "new message"), repository.ErrNotFound.Error())
+	assert.EqualError(updateMessageInTx(repo, uuid.Nil, "new message"), repository.ErrNilID.Error())
+	assert.NoError(updateMessageInTx(repo, m.ID, "new message"))
 
 	m, err := repo.GetMessageByID(context.TODO(), m.ID)
 	if assert.NoError(err) {
@@ -110,7 +104,7 @@ func TestRepositoryImpl_UpdateMessageConcurrently(t *testing.T) {
 
 	edits := []string{"first", "second", "third"}
 	runConcurrently(len(edits), func(i int) {
-		assert.NoError(repo.UpdateMessage(t.Context(), m.ID, edits[i]))
+		assert.NoError(updateMessageInTx(repo, m.ID, edits[i]))
 	})
 
 	// 同時に編集しても、元の本文と各編集結果が履歴と現在の本文に1回ずつ残る。
@@ -127,13 +121,13 @@ func TestRepositoryImpl_DeleteMessage(t *testing.T) {
 
 	m := mustMakeMessage(t, repo, user.GetID(), channel.ID)
 
-	assert.EqualError(repo.DeleteMessage(context.TODO(), uuid.Nil), repository.ErrNilID.Error())
+	assert.EqualError(deleteMessageInTx(repo, uuid.Nil), repository.ErrNilID.Error())
 
-	if assert.NoError(repo.DeleteMessage(context.TODO(), m.ID)) {
+	if assert.NoError(deleteMessageInTx(repo, m.ID)) {
 		_, err := repo.GetMessageByID(context.TODO(), m.ID)
 		assert.EqualError(err, repository.ErrNotFound.Error())
 	}
-	assert.EqualError(repo.DeleteMessage(context.TODO(), m.ID), repository.ErrNotFound.Error())
+	assert.EqualError(deleteMessageInTx(repo, m.ID), repository.ErrNotFound.Error())
 }
 
 func TestRepositoryImpl_DeleteMessagesConcurrently(t *testing.T) {
@@ -145,14 +139,14 @@ func TestRepositoryImpl_DeleteMessagesConcurrently(t *testing.T) {
 		ids[i] = mustMakeMessage(t, repo, user.GetID(), channel.ID).ID
 	}
 	runConcurrently(len(ids), func(i int) {
-		assert.NoError(repo.DeleteMessage(t.Context(), ids[i]))
+		assert.NoError(deleteMessageInTx(repo, ids[i]))
 	})
 
 	var latest model.ChannelLatestMessage
 	require.NoError(getDB(repo).First(&latest, "channel_id = ?", channel.ID).Error)
 	assert.Equal(remaining.ID, latest.MessageID)
 
-	require.NoError(repo.DeleteMessage(t.Context(), remaining.ID))
+	require.NoError(deleteMessageInTx(repo, remaining.ID))
 	assert.Equal(0, count(t, getDB(repo).Model(&model.ChannelLatestMessage{}).Where("channel_id = ?", channel.ID)))
 }
 
@@ -352,9 +346,9 @@ func TestRepositoryImpl_SetMessageUnreads(t *testing.T) {
 
 	m := mustMakeMessage(t, repo, user1.GetID(), channel.ID)
 
-	assert.NoError(repo.SetMessageUnreads(context.TODO(), nil, m.ID))
-	assert.Error(repo.SetMessageUnreads(context.TODO(), map[uuid.UUID]bool{uuid.Nil: true}, uuid.Nil))
-	if assert.NoError(repo.SetMessageUnreads(context.TODO(), map[uuid.UUID]bool{user1.GetID(): true, user2.GetID(): false}, m.ID)) {
+	assert.NoError(setMessageUnreadsInTx(repo, nil, m.ID))
+	assert.Error(setMessageUnreadsInTx(repo, map[uuid.UUID]bool{uuid.Nil: true}, uuid.Nil))
+	if assert.NoError(setMessageUnreadsInTx(repo, map[uuid.UUID]bool{user1.GetID(): true, user2.GetID(): false}, m.ID)) {
 		assert.Equal(1, count(t, getDB(repo).Model(model.Unread{}).Where(model.Unread{UserID: user1.GetID()})))
 		assert.Equal(1, count(t, getDB(repo).Model(model.Unread{}).Where(model.Unread{UserID: user2.GetID()})))
 		var messageCreatedAt time.Time
@@ -369,7 +363,7 @@ func TestRepositoryImpl_SetMessageUnreads(t *testing.T) {
 		assert.Equal(false, noticeable)
 
 	}
-	if assert.NoError(repo.SetMessageUnreads(context.TODO(), map[uuid.UUID]bool{user1.GetID(): false, user2.GetID(): true, user3.GetID(): false}, m.ID)) {
+	if assert.NoError(setMessageUnreadsInTx(repo, map[uuid.UUID]bool{user1.GetID(): false, user2.GetID(): true, user3.GetID(): false}, m.ID)) {
 		var noticeable bool
 		assert.NoError(getDB(repo).Model(model.Unread{}).Where(model.Unread{UserID: user1.GetID()}).Select("noticeable").Row().Scan(&noticeable))
 		assert.Equal(false, noticeable)
@@ -387,10 +381,10 @@ func TestRepositoryImpl_SetMessageUnreadsConcurrently(t *testing.T) {
 	second := mustMakeMessage(t, repo, user.GetID(), channel.ID)
 	ids := []uuid.UUID{first.ID, second.ID}
 	runConcurrently(len(ids), func(i int) {
-		assert.NoError(repo.SetMessageUnreads(t.Context(), map[uuid.UUID]bool{user.GetID(): true}, ids[i]))
+		assert.NoError(setMessageUnreadsInTx(repo, map[uuid.UUID]bool{user.GetID(): true}, ids[i]))
 	})
 
-	require.NoError(repo.SetMessageUnreads(t.Context(), map[uuid.UUID]bool{user.GetID(): false}, first.ID))
+	require.NoError(setMessageUnreadsInTx(repo, map[uuid.UUID]bool{user.GetID(): false}, first.ID))
 	var other model.Unread
 	require.NoError(getDB(repo).Where("message_id = ? AND user_id = ?", second.ID, user.GetID()).First(&other).Error)
 	assert.True(other.Noticeable)
@@ -454,7 +448,7 @@ func TestRepositoryImpl_GetUserUnreadChannels(t *testing.T) {
 		unreads, err := repo.GetUserUnreadChannels(context.TODO(), user.GetID())
 		require.NoError(t, err)
 		require.Len(t, unreads, 3)
-		byID := make(map[uuid.UUID]*repository.UserUnreadChannel, len(unreads))
+		byID := make(map[uuid.UUID]*model.UserUnreadChannel, len(unreads))
 		for _, unread := range unreads {
 			byID[unread.ChannelID] = unread
 		}
@@ -492,80 +486,29 @@ func TestRepositoryImpl_ReadChannel(t *testing.T) {
 	mustMakeMessageUnread(t, repo, user.GetID(), excluded.ID)
 	mustMakeMessageUnread(t, repo, creator.GetID(), m.ID)
 
+	read := func(query repository.ReadChannelQuery) error {
+		return NewTransactionManager(getDB(repo)).WithinTransaction(ctx, func(ctx context.Context) error {
+			_, _, err := repo.ReadChannel(ctx, query)
+			return err
+		})
+	}
 	query := repository.ReadChannelQuery{UserID: user.GetID(), ChannelID: channel.ID}
-	assert.ErrorIs(repo.ReadChannel(ctx, repository.ReadChannelQuery{ChannelID: channel.ID}), repository.ErrNilID)
-	assert.ErrorIs(repo.ReadChannel(ctx, repository.ReadChannelQuery{UserID: user.GetID()}), repository.ErrNilID)
+	assert.ErrorIs(read(repository.ReadChannelQuery{ChannelID: channel.ID}), repository.ErrNilID)
+	assert.ErrorIs(read(repository.ReadChannelQuery{UserID: user.GetID()}), repository.ErrNilID)
 
 	invalid := query
 	invalid.Until = optional.From(uuid.Nil)
-	assert.ErrorIs(repo.ReadChannel(ctx, invalid), repository.ErrNilID)
+	assert.ErrorIs(read(invalid), repository.ErrNilID)
 	invalid.Until = optional.From(excluded.ID)
-	assert.ErrorIs(repo.ReadChannel(ctx, invalid), repository.ErrNotFound)
+	assert.ErrorIs(read(invalid), repository.ErrNotFound)
 	assert.Equal(2, count(t, getDB(repo).Model(model.Unread{}).Where(&model.Unread{UserID: user.GetID()})))
 
-	require.NoError(repo.ReadChannel(ctx, query))
+	require.NoError(read(query))
 	remaining, err := repo.GetUnreadMessagesByUserID(ctx, user.GetID())
 	require.NoError(err)
 	require.Len(remaining, 1)
 	assert.Equal(excluded.ID, remaining[0].ID)
 	assert.Equal(1, count(t, getDB(repo).Model(model.Unread{}).Where(&model.Unread{UserID: creator.GetID()})))
-}
-
-func TestRepositoryImpl_ReadChannelUntil(t *testing.T) {
-	t.Parallel()
-	repo, assert, require, user, channel := setupWithUserAndChannel(t, common3, false)
-	ctx := t.Context()
-	h := hub.New()
-	t.Cleanup(h.Close)
-	sub := h.Subscribe(4, event.ChannelRead)
-	r := &Repository{DBProvider: NewDBProvider(getDB(repo)), hub: h}
-
-	createdAt := time.Date(2026, 1, 1, 0, 0, 0, 123456000, time.UTC)
-	add := func(id byte, at time.Time, noticeable bool) uuid.UUID {
-		t.Helper()
-		messageID := channel.ID
-		messageID[15] = id
-		msg := model.Message{ID: messageID, UserID: user.GetID(), ChannelID: channel.ID, CreatedAt: at}
-		require.NoError(r.db.Create(&msg).Error)
-		require.NoError(repo.SetMessageUnreads(ctx, map[uuid.UUID]bool{user.GetID(): noticeable}, msg.ID))
-		return msg.ID
-	}
-
-	older := add(4, createdAt.Add(-time.Microsecond), false)
-	boundary := add(2, createdAt, true)
-	next := add(3, createdAt, false)
-	add(1, createdAt.Add(time.Microsecond), false)
-
-	query := repository.ReadChannelQuery{UserID: user.GetID(), ChannelID: channel.ID, Until: optional.From(boundary)}
-	require.NoError(r.ReadChannel(ctx, query))
-
-	select {
-	case ev := <-sub.Receiver:
-		p := event.MustPayload[event.ChannelReadPayload](ev.Fields)
-		assert.Equal(2, p.ReadMessagesNum)
-		require.True(p.Until.Valid)
-		assert.Equal(boundary, p.Until.V.ID)
-		assert.True(createdAt.Equal(p.Until.V.CreatedAt))
-	default:
-		t.Fatal("missing channel read event")
-	}
-
-	require.NoError(r.ReadChannel(ctx, query))
-	query.Until = optional.From(older)
-	require.NoError(r.ReadChannel(ctx, query))
-
-	select {
-	case ev := <-sub.Receiver:
-		t.Fatalf("unexpected event: %v", ev)
-	default:
-	}
-
-	remaining, err := repo.GetUserUnreadChannels(ctx, user.GetID())
-	require.NoError(err)
-	require.Len(remaining, 1)
-	assert.Equal(2, remaining[0].Count)
-	assert.Equal(next, remaining[0].OldestMessageID)
-	assert.False(remaining[0].Noticeable)
 }
 
 func TestRepositoryImpl_GetChannelLatestMessages(t *testing.T) {
@@ -702,7 +645,7 @@ func TestRepositoryImpl_AddStampToMessage(t *testing.T) {
 	t.Run("Nil id", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := repo.AddStampToMessage(context.TODO(), uuid.Nil, uuid.Nil, uuid.Nil, 1)
+		_, err := addStampInTx(repo, uuid.Nil, uuid.Nil, uuid.Nil, 1)
 		assert.EqualError(t, err, repository.ErrNilID.Error())
 	})
 
@@ -710,7 +653,7 @@ func TestRepositoryImpl_AddStampToMessage(t *testing.T) {
 		t.Parallel()
 		assert := assert.New(t)
 		{
-			ms, err := repo.AddStampToMessage(context.TODO(), message.ID, stamp.ID, user.GetID(), 1)
+			ms, err := addStampInTx(repo, message.ID, stamp.ID, user.GetID(), 1)
 			if assert.NoError(err) {
 				assert.Equal(message.ID, ms.MessageID)
 				assert.Equal(stamp.ID, ms.StampID)
@@ -721,7 +664,7 @@ func TestRepositoryImpl_AddStampToMessage(t *testing.T) {
 			}
 		}
 		{
-			ms, err := repo.AddStampToMessage(context.TODO(), message.ID, stamp.ID, user.GetID(), 1)
+			ms, err := addStampInTx(repo, message.ID, stamp.ID, user.GetID(), 1)
 			if assert.NoError(err) {
 				assert.Equal(message.ID, ms.MessageID)
 				assert.Equal(stamp.ID, ms.StampID)
@@ -732,7 +675,7 @@ func TestRepositoryImpl_AddStampToMessage(t *testing.T) {
 			}
 		}
 		{
-			ms, err := repo.AddStampToMessage(context.TODO(), message.ID, stamp.ID, user.GetID(), 3)
+			ms, err := addStampInTx(repo, message.ID, stamp.ID, user.GetID(), 3)
 			if assert.NoError(err) {
 				assert.Equal(message.ID, ms.MessageID)
 				assert.Equal(stamp.ID, ms.StampID)
@@ -757,10 +700,10 @@ func TestRepositoryImpl_RemoveStampsFromMessage(t *testing.T) {
 
 	t.Run("Nil id", func(t *testing.T) {
 		t.Parallel()
-		assert.EqualError(t, repo.RemoveStampsFromMessage(context.TODO(), message.ID, stamp.ID, nil), repository.ErrNilID.Error())
-		assert.EqualError(t, repo.RemoveStampsFromMessage(context.TODO(), message.ID, stamp.ID, []uuid.UUID{uuid.Nil}), repository.ErrNilID.Error())
-		assert.EqualError(t, repo.RemoveStampsFromMessage(context.TODO(), message.ID, uuid.Nil, []uuid.UUID{user.GetID()}), repository.ErrNilID.Error())
-		assert.EqualError(t, repo.RemoveStampsFromMessage(context.TODO(), uuid.Nil, stamp.ID, []uuid.UUID{user.GetID()}), repository.ErrNilID.Error())
+		assert.EqualError(t, removeStampsInTx(repo, message.ID, stamp.ID, nil), repository.ErrNilID.Error())
+		assert.EqualError(t, removeStampsInTx(repo, message.ID, stamp.ID, []uuid.UUID{uuid.Nil}), repository.ErrNilID.Error())
+		assert.EqualError(t, removeStampsInTx(repo, message.ID, uuid.Nil, []uuid.UUID{user.GetID()}), repository.ErrNilID.Error())
+		assert.EqualError(t, removeStampsInTx(repo, uuid.Nil, stamp.ID, []uuid.UUID{user.GetID()}), repository.ErrNilID.Error())
 	})
 
 	t.Run("Success", func(t *testing.T) {
@@ -770,7 +713,7 @@ func TestRepositoryImpl_RemoveStampsFromMessage(t *testing.T) {
 		mustAddMessageStamp(t, repo, message.ID, stamp.ID, user3.GetID())
 		mustAddMessageStamp(t, repo, message.ID, otherStamp.ID, user2.GetID())
 
-		if assert.NoError(t, repo.RemoveStampsFromMessage(context.TODO(), message.ID, stamp.ID, []uuid.UUID{user.GetID(), user2.GetID()})) {
+		if assert.NoError(t, removeStampsInTx(repo, message.ID, stamp.ID, []uuid.UUID{user.GetID(), user2.GetID()})) {
 			assert.Equal(t, 0, count(t, getDB(repo).Model(&model.MessageStamp{}).
 				Where("message_id = ? AND stamp_id = ? AND user_id IN (?)", message.ID, stamp.ID, []uuid.UUID{user.GetID(), user2.GetID()})))
 			assert.Equal(t, 1, count(t, getDB(repo).Model(&model.MessageStamp{}).
@@ -781,154 +724,76 @@ func TestRepositoryImpl_RemoveStampsFromMessage(t *testing.T) {
 	})
 }
 
-func TestRepositoryImpl_CreateMessage_ThreadParentNotification(t *testing.T) {
+func createMessageInTx(repo repository.Repository, userID, channelID uuid.UUID, content string) (*model.Message, error) {
+	var msg *model.Message
+	err := NewTransactionManager(getDB(repo)).WithinTransaction(context.Background(), func(ctx context.Context) error {
+		var err error
+		msg, _, err = repo.CreateMessage(ctx, userID, channelID, content)
+		return err
+	})
+	return msg, err
+}
+
+func updateMessageInTx(repo repository.Repository, id uuid.UUID, content string) error {
+	return NewTransactionManager(getDB(repo)).WithinTransaction(context.Background(), func(ctx context.Context) error {
+		_, _, err := repo.UpdateMessage(ctx, id, content)
+		return err
+	})
+}
+
+func deleteMessageInTx(repo repository.Repository, id uuid.UUID) error {
+	return NewTransactionManager(getDB(repo)).WithinTransaction(context.Background(), func(ctx context.Context) error {
+		_, _, err := repo.DeleteMessage(ctx, id)
+		return err
+	})
+}
+
+func TestMessageWritesRequireTx(t *testing.T) {
 	t.Parallel()
+	repo, _, require, user, channel := setupWithUserAndChannel(t, common3, false)
+	ctx := t.Context()
+	msg := mustMakeMessage(t, repo, user.GetID(), channel.ID)
+	_, _, err := repo.CreateMessage(ctx, user.GetID(), channel.ID, "outside")
+	require.ErrorIs(err, repository.ErrTransactionRequired)
+	_, _, err = repo.UpdateMessage(ctx, msg.ID, "outside")
+	require.ErrorIs(err, repository.ErrTransactionRequired)
+	_, _, err = repo.DeleteMessage(ctx, msg.ID)
+	require.ErrorIs(err, repository.ErrTransactionRequired)
+	_, err = repo.SetMessageUnreads(ctx, map[uuid.UUID]bool{user.GetID(): true}, msg.ID)
+	require.ErrorIs(err, repository.ErrTransactionRequired)
+	_, _, err = repo.ReadChannel(ctx, repository.ReadChannelQuery{UserID: user.GetID(), ChannelID: channel.ID})
+	require.ErrorIs(err, repository.ErrTransactionRequired)
+	stamp := mustMakeStamp(t, repo, rand, uuid.Nil)
+	_, err = repo.AddStampToMessage(ctx, msg.ID, stamp.ID, user.GetID(), 1)
+	require.ErrorIs(err, repository.ErrTransactionRequired)
+	_, err = repo.RemoveStampsFromMessage(ctx, msg.ID, stamp.ID, []uuid.UUID{user.GetID()})
+	require.ErrorIs(err, repository.ErrTransactionRequired)
+	messages, _, err := repo.GetMessages(ctx, repository.MessagesQuery{Channel: channel.ID})
+	require.NoError(err)
+	require.Len(messages, 1)
+	require.Equal(msg.Text, messages[0].Text)
+}
 
-	ctx := context.Background()
+func setMessageUnreadsInTx(repo repository.Repository, users map[uuid.UUID]bool, id uuid.UUID) error {
+	return NewTransactionManager(getDB(repo)).WithinTransaction(context.Background(), func(ctx context.Context) error {
+		_, err := repo.SetMessageUnreads(ctx, users, id)
+		return err
+	}, repository.WithIsolation(sql.LevelReadCommitted))
+}
 
-	setupThread := func(t *testing.T) (*Repository, model.UserInfo, *model.Thread, *model.Message) {
-		t.Helper()
-
-		// 並列テストで発行されるイベントと混ざらないようにHubを分離する。
-		repo := *repositories[common]
-		repo.hub = hub.New()
-		t.Cleanup(repo.hub.Close)
-
-		parent := mustMakeChannel(t, &repo, rand)
-		user := mustMakeUser(t, &repo, rand, false)
-		message := mustMakeMessage(t, &repo, user.GetID(), parent.ID)
-		thread, err := repo.CreateThread(ctx, model.Channel{
-			Name: "notification", ParentID: parent.ID, CreatorID: user.GetID(), UpdaterID: user.GetID(),
-		}, model.Thread{MessageID: message.ID})
-		require.NoError(t, err)
-
-		return &repo, user, thread, message
-	}
-
-	nextEvent := func(t *testing.T, receiver <-chan hub.Message) hub.Message {
-		t.Helper()
-
-		select {
-		case ev := <-receiver:
-			return ev
-		case <-time.After(3 * time.Second):
-			t.Fatal("message event was not published")
-			return hub.Message{}
-		}
-	}
-
-	t.Run("Only the first post includes the parent message", func(t *testing.T) {
-		t.Parallel()
-
-		repo, user, thread, parent := setupThread(t)
-		sub := repo.hub.Subscribe(2, event.MessageCreated)
-
-		_, err := repo.CreateMessage(ctx, user.GetID(), thread.ChannelID, "first")
-		require.NoError(t, err)
-
-		ev := nextEvent(t, sub.Receiver)
-		assert.Equal(t, parent.ID, ev.Fields["thread_parent_message_id"])
-		assert.Empty(t, ev.Fields["parse_result"].(*message.ParseResult).Citation)
-
-		_, err = repo.CreateMessage(ctx, user.GetID(), thread.ChannelID, "second")
-		require.NoError(t, err)
-
-		assert.Equal(t, uuid.Nil, nextEvent(t, sub.Receiver).Fields["thread_parent_message_id"])
+func addStampInTx(repo repository.Repository, id, stampID, userID uuid.UUID, count int) (*model.MessageStamp, error) {
+	var stamp *model.MessageStamp
+	err := NewTransactionManager(getDB(repo)).WithinTransaction(context.Background(), func(ctx context.Context) error {
+		var err error
+		stamp, err = repo.AddStampToMessage(ctx, id, stampID, userID, count)
+		return err
 	})
+	return stamp, err
+}
 
-	t.Run("Reposting after deleting all posts notifies the parent again", func(t *testing.T) {
-		t.Parallel()
-
-		repo, user, thread, parent := setupThread(t)
-
-		first, err := repo.CreateMessage(ctx, user.GetID(), thread.ChannelID, "first")
-		require.NoError(t, err)
-		require.NoError(t, repo.DeleteMessage(ctx, first.ID))
-
-		sub := repo.hub.Subscribe(1, event.MessageCreated)
-
-		_, err = repo.CreateMessage(ctx, user.GetID(), thread.ChannelID, "second")
-		require.NoError(t, err)
-
-		assert.Equal(t, parent.ID, nextEvent(t, sub.Receiver).Fields["thread_parent_message_id"])
-	})
-
-	t.Run("Deleting the first post while another remains does not notify again", func(t *testing.T) {
-		t.Parallel()
-
-		repo, user, thread, _ := setupThread(t)
-
-		first, err := repo.CreateMessage(ctx, user.GetID(), thread.ChannelID, "first")
-		require.NoError(t, err)
-		_, err = repo.CreateMessage(ctx, user.GetID(), thread.ChannelID, "second")
-		require.NoError(t, err)
-		require.NoError(t, repo.DeleteMessage(ctx, first.ID))
-
-		sub := repo.hub.Subscribe(1, event.MessageCreated)
-
-		_, err = repo.CreateMessage(ctx, user.GetID(), thread.ChannelID, "third")
-		require.NoError(t, err)
-
-		assert.Equal(t, uuid.Nil, nextEvent(t, sub.Receiver).Fields["thread_parent_message_id"])
-	})
-
-	t.Run("Concurrent posts notify the parent only once", func(t *testing.T) {
-		t.Parallel()
-
-		repo, user, thread, parent := setupThread(t)
-		sub := repo.hub.Subscribe(2, event.MessageCreated)
-
-		start := make(chan struct{})
-		results := make(chan error, 2)
-		for range 2 {
-			go func() {
-				<-start
-				_, err := repo.CreateMessage(ctx, user.GetID(), thread.ChannelID, "reply")
-				results <- err
-			}()
-		}
-
-		close(start)
-		for range 2 {
-			require.NoError(t, <-results)
-		}
-
-		ids := []uuid.UUID{
-			nextEvent(t, sub.Receiver).Fields["thread_parent_message_id"].(uuid.UUID),
-			nextEvent(t, sub.Receiver).Fields["thread_parent_message_id"].(uuid.UUID),
-		}
-		assert.ElementsMatch(t, []uuid.UUID{parent.ID, uuid.Nil}, ids)
-	})
-
-	checkPostWithoutThreadLock := func(t *testing.T, repo *Repository, userID, channelID uuid.UUID) {
-		t.Helper()
-
-		var queries bytes.Buffer
-		repo.db = repo.db.Session(&gorm.Session{Logger: logger.New(log.New(&queries, "", 0), logger.Config{LogLevel: logger.Info})})
-		sub := repo.hub.Subscribe(1, event.MessageCreated)
-
-		_, err := repo.CreateMessage(ctx, userID, channelID, "message")
-		require.NoError(t, err)
-
-		assert.Equal(t, uuid.Nil, nextEvent(t, sub.Receiver).Fields["thread_parent_message_id"])
-		assert.NotContains(t, queries.String(), "FOR UPDATE")
-		assert.NotContains(t, queries.String(), "FROM `threads`")
-	}
-
-	t.Run("Public channel posts do not lock threads", func(t *testing.T) {
-		t.Parallel()
-
-		repo, user, _, parent := setupThread(t)
-		checkPostWithoutThreadLock(t, repo, user.GetID(), parent.ChannelID)
-	})
-
-	t.Run("DM posts do not lock threads", func(t *testing.T) {
-		t.Parallel()
-
-		repo, user, _, _ := setupThread(t)
-		dm, err := repo.CreateChannel(ctx, model.Channel{}, set.UUID{user.GetID(): struct{}{}}, model.ChannelTypeDM)
-		require.NoError(t, err)
-
-		checkPostWithoutThreadLock(t, repo, user.GetID(), dm.ID)
+func removeStampsInTx(repo repository.Repository, id, stampID uuid.UUID, users []uuid.UUID) error {
+	return NewTransactionManager(getDB(repo)).WithinTransaction(context.Background(), func(ctx context.Context) error {
+		_, err := repo.RemoveStampsFromMessage(ctx, id, stampID, users)
+		return err
 	})
 }

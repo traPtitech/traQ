@@ -35,7 +35,20 @@ type TimelineQuery struct {
 	DisablePreload           bool
 }
 
+type ReadChannelQuery struct {
+	ChannelID uuid.UUID
+	UserID    uuid.UUID
+	Until     optional.Of[uuid.UUID]
+}
+
 type Manager interface {
+	// GetUserUnreadChannels ユーザーの未読チャンネルを返します。
+	GetUserUnreadChannels(ctx context.Context, userID uuid.UUID) ([]*model.UserUnreadChannel, error)
+	// SetMessageUnreads 各ユーザーの未読と自分宛かどうかを設定します。
+	SetMessageUnreads(ctx context.Context, userNoticeableMap map[uuid.UUID]bool, messageID uuid.UUID) error
+	// ReadChannel は Until を含む範囲を既読にします。省略時はチャンネル全体が対象です。
+	ReadChannel(ctx context.Context, query ReadChannelQuery) error
+
 	// InvalidateCache 指定したIDのメッセージのキャッシュを破棄します
 	InvalidateCache(id uuid.UUID)
 	// Get 指定したIDのメッセージを取得します

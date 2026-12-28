@@ -25,6 +25,7 @@ import (
 	"github.com/traPtitech/traQ/service/channel/mock_channel"
 	"github.com/traPtitech/traQ/service/fcm"
 	msvc "github.com/traPtitech/traQ/service/message"
+	"github.com/traPtitech/traQ/service/message/mock_message"
 	"github.com/traPtitech/traQ/service/qall"
 	"github.com/traPtitech/traQ/service/viewer"
 	"github.com/traPtitech/traQ/service/ws"
@@ -389,12 +390,13 @@ func TestMessageCreatedNotification(t *testing.T) {
 			userRepo.EXPECT().GetUser(gomock.Any(), author.ID, false).Return(author, nil)
 			userRepo.EXPECT().GetUserIDs(gomock.Any(), q.SubscriberAtNotifyLevelOf(chID)).Return([]uuid.UUID{notifyUserID}, nil)
 			userRepo.EXPECT().GetUserIDs(gomock.Any(), q.SubscriberAtMarkLevelOf(chID)).Return([]uuid.UUID{markUserID, author.ID}, nil)
-			msgRepo := mock_repository.NewMockMessageRepository(ctrl)
-			msgRepo.EXPECT().SetMessageUnreads(gomock.Any(), map[uuid.UUID]bool{markUserID: false}, m.ID).Return(nil)
+			mm := mock_message.NewMockManager(ctrl)
+			mm.EXPECT().SetMessageUnreads(gomock.Any(), map[uuid.UUID]bool{markUserID: false}, m.ID).Return(nil)
 
 			fcmClient := &recordingFCM{}
 			h, writer := startService(notificationDeps{
-				repo: testutils.EmptyTestRepository{UserRepository: userRepo, MessageRepository: msgRepo, ChannelRepository: channelRepo},
+				repo: testutils.EmptyTestRepository{UserRepository: userRepo, ChannelRepository: channelRepo},
+				mm:   mm,
 				cm:   cm,
 				fcm:  fcmClient,
 				vm:   vm,
@@ -451,12 +453,13 @@ func TestMessageCreatedNotification(t *testing.T) {
 			userRepo := mock_repository.NewMockUserRepository(ctrl)
 			userRepo.EXPECT().GetUser(gomock.Any(), author.ID, false).Return(author, nil)
 			userRepo.EXPECT().GetUserIDs(gomock.Any(), q.CMemberOf(chID)).Return([]uuid.UUID{author.ID, peerID}, nil)
-			msgRepo := mock_repository.NewMockMessageRepository(ctrl)
-			msgRepo.EXPECT().SetMessageUnreads(gomock.Any(), map[uuid.UUID]bool{peerID: false}, m.ID).Return(nil)
+			mm := mock_message.NewMockManager(ctrl)
+			mm.EXPECT().SetMessageUnreads(gomock.Any(), map[uuid.UUID]bool{peerID: false}, m.ID).Return(nil)
 
 			fcmClient := &recordingFCM{}
 			h, writer := startService(notificationDeps{
-				repo: testutils.EmptyTestRepository{UserRepository: userRepo, MessageRepository: msgRepo, ChannelRepository: channelRepo},
+				repo: testutils.EmptyTestRepository{UserRepository: userRepo, ChannelRepository: channelRepo},
+				mm:   mm,
 				cm:   cm,
 				fcm:  fcmClient,
 				vm:   vm,
@@ -1276,7 +1279,8 @@ func TestMessageCreatedThread(t *testing.T) {
 		if markExpected {
 			unreads[userID] = false
 		}
-		repo.MockMessageRepository.EXPECT().SetMessageUnreads(gomock.Any(), unreads, mid).Return(nil)
+		mm := mock_message.NewMockManager(ctrl)
+		mm.EXPECT().SetMessageUnreads(gomock.Any(), unreads, mid).Return(nil)
 
 		h := hub.New()
 		defer h.Close()
@@ -1285,7 +1289,7 @@ func TestMessageCreatedThread(t *testing.T) {
 			vm.SetViewer("viewing", "viewing", userID, thread, viewer.StateMonitoring)
 		}
 		push := &captureFCM{}
-		ns := &Service{repo: repo, cm: cm, logger: zap.NewNop(), fcm: push, vm: vm, messageWriter: &recordingWriter{}}
+		ns := &Service{repo: repo, cm: cm, mm: mm, logger: zap.NewNop(), fcm: push, vm: vm, messageWriter: &recordingWriter{}}
 
 		messageCreatedHandler(ns, messageCreatedEvent(m, &message.ParseResult{}))
 
@@ -1333,7 +1337,7 @@ func TestMessageCreatedThreadParentNotification(t *testing.T) {
 	parentAuthor := &model.User{ID: uuid.NewV3(uuid.Nil, "parentAuthor"), Status: model.UserAccountStatusActive}
 	parentMessageID := uuid.NewV3(uuid.Nil, "parentMessage")
 
-	setupNotification := func(t *testing.T, parentUser *model.User, enabled bool) (*Service, *notificationTestRepository, *captureFCM, hub.Message) {
+	setupNotification := func(t *testing.T, parentUser *model.User, enabled bool) (*Service, *mock_message.MockManager, *captureFCM, hub.Message) {
 		t.Helper()
 
 		ctrl := gomock.NewController(t)
@@ -1375,21 +1379,22 @@ func TestMessageCreatedThreadParentNotification(t *testing.T) {
 		t.Cleanup(h.Close)
 		vm := viewer.NewManager(h)
 		push := &captureFCM{}
-		ns := &Service{repo: repo, cm: cm, logger: zap.NewNop(), fcm: push, vm: vm, messageWriter: &recordingWriter{}}
+		mm := mock_message.NewMockManager(ctrl)
+		ns := &Service{repo: repo, cm: cm, mm: mm, logger: zap.NewNop(), fcm: push, vm: vm, messageWriter: &recordingWriter{}}
 		ev := messageCreatedEvent(m, &message.ParseResult{})
 		ev.Fields["thread_parent_message_id"] = parentMessageID
 
-		return ns, repo, push, ev
+		return ns, mm, push, ev
 	}
 
-	checkNotification := func(t *testing.T, ns *Service, repo *notificationTestRepository, push *captureFCM, ev hub.Message, notified, marked bool) {
+	checkNotification := func(t *testing.T, ns *Service, mm *mock_message.MockManager, push *captureFCM, ev hub.Message, notified, marked bool) {
 		t.Helper()
 
 		unreads := map[uuid.UUID]bool{}
 		if marked {
 			unreads[parentAuthor.ID] = true
 		}
-		repo.MockMessageRepository.EXPECT().SetMessageUnreads(gomock.Any(), unreads, ev.Fields["message"].(*model.Message).ID).Return(nil)
+		mm.EXPECT().SetMessageUnreads(gomock.Any(), unreads, ev.Fields["message"].(*model.Message).ID).Return(nil)
 
 		messageCreatedHandler(ns, ev)
 
@@ -1402,34 +1407,34 @@ func TestMessageCreatedThreadParentNotification(t *testing.T) {
 
 	t.Run("Notify parent author with citation notifications enabled", func(t *testing.T) {
 		t.Parallel()
-		ns, repo, push, ev := setupNotification(t, parentAuthor, true)
-		checkNotification(t, ns, repo, push, ev, true, true)
+		ns, mm, push, ev := setupNotification(t, parentAuthor, true)
+		checkNotification(t, ns, mm, push, ev, true, true)
 		assert.Empty(t, ev.Fields["parse_result"].(*message.ParseResult).Citation)
 	})
 
 	t.Run("Mark parent author when citation notifications are disabled", func(t *testing.T) {
 		t.Parallel()
-		ns, repo, push, ev := setupNotification(t, parentAuthor, false)
-		checkNotification(t, ns, repo, push, ev, false, true)
+		ns, mm, push, ev := setupNotification(t, parentAuthor, false)
+		checkNotification(t, ns, mm, push, ev, false, true)
 	})
 
 	t.Run("Exclude author", func(t *testing.T) {
 		t.Parallel()
-		ns, repo, push, ev := setupNotification(t, &model.User{ID: author, Status: model.UserAccountStatusActive}, true)
-		checkNotification(t, ns, repo, push, ev, false, false)
+		ns, mm, push, ev := setupNotification(t, &model.User{ID: author, Status: model.UserAccountStatusActive}, true)
+		checkNotification(t, ns, mm, push, ev, false, false)
 	})
 
 	t.Run("Exclude viewer", func(t *testing.T) {
 		t.Parallel()
-		ns, repo, push, ev := setupNotification(t, parentAuthor, true)
+		ns, mm, push, ev := setupNotification(t, parentAuthor, true)
 		ns.vm.SetViewer("parent", "parent", parentAuthor.ID, ev.Fields["message"].(*model.Message).ChannelID, viewer.StateMonitoring)
-		checkNotification(t, ns, repo, push, ev, false, false)
+		checkNotification(t, ns, mm, push, ev, false, false)
 	})
 
 	t.Run("Explicit parent citation is processed only once", func(t *testing.T) {
 		t.Parallel()
-		ns, repo, push, ev := setupNotification(t, parentAuthor, true)
+		ns, mm, push, ev := setupNotification(t, parentAuthor, true)
 		ev.Fields["parse_result"].(*message.ParseResult).Citation = []uuid.UUID{parentMessageID}
-		checkNotification(t, ns, repo, push, ev, true, true)
+		checkNotification(t, ns, mm, push, ev, true, true)
 	})
 }

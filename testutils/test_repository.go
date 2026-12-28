@@ -20,6 +20,7 @@ import (
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/service/rbac/role"
 	"github.com/traPtitech/traQ/utils"
+	"github.com/traPtitech/traQ/utils/optional"
 	"github.com/traPtitech/traQ/utils/set"
 	"github.com/traPtitech/traQ/utils/validator"
 )
@@ -922,9 +923,9 @@ func (repo *TestRepository) GetChannelSubscriptions(_ context.Context, query rep
 	return result, nil
 }
 
-func (repo *TestRepository) CreateMessage(_ context.Context, userID, channelID uuid.UUID, text string) (*model.Message, error) {
+func (repo *TestRepository) CreateMessage(_ context.Context, userID, channelID uuid.UUID, text string) (*model.Message, uuid.UUID, error) {
 	if userID == uuid.Nil || channelID == uuid.Nil {
-		return nil, repository.ErrNilID
+		return nil, uuid.Nil, repository.ErrNilID
 	}
 
 	m := &model.Message{
@@ -940,40 +941,54 @@ func (repo *TestRepository) CreateMessage(_ context.Context, userID, channelID u
 	repo.MessagesLock.Lock()
 	repo.Messages[m.ID] = *m
 	repo.MessagesLock.Unlock()
-	return m, nil
+	return m, uuid.Nil, nil
 }
 
-func (repo *TestRepository) UpdateMessage(_ context.Context, messageID uuid.UUID, text string) error {
+func (repo *TestRepository) UpdateMessage(_ context.Context, messageID uuid.UUID, text string) (*model.Message, *model.Message, error) {
 	if messageID == uuid.Nil {
-		return repository.ErrNilID
+		return nil, nil, repository.ErrNilID
 	}
 
 	repo.MessagesLock.Lock()
 	defer repo.MessagesLock.Unlock()
 	m, ok := repo.Messages[messageID]
 	if !ok {
-		return repository.ErrNotFound
+		return nil, nil, repository.ErrNotFound
 	}
+	before := m
 	m.Text = text
 	m.UpdatedAt = time.Now()
 	repo.Messages[messageID] = m
-	return nil
+	return &before, &m, nil
 }
 
-func (repo *TestRepository) DeleteMessage(_ context.Context, messageID uuid.UUID) error {
+func (repo *TestRepository) DeleteMessage(_ context.Context, messageID uuid.UUID) (*model.Message, []*model.Unread, error) {
 	if messageID == uuid.Nil {
-		return repository.ErrNilID
+		return nil, nil, repository.ErrNilID
 	}
 
+	repo.MessageUnreadsLock.Lock()
+	defer repo.MessageUnreadsLock.Unlock()
 	repo.MessagesLock.Lock()
 	defer repo.MessagesLock.Unlock()
-	if _, ok := repo.Messages[messageID]; !ok {
-		return repository.ErrNotFound
+	msg, ok := repo.Messages[messageID]
+	if !ok {
+		return nil, nil, repository.ErrNotFound
 	}
 
-	repo.deletedMessages[messageID] = repo.Messages[messageID]
+	var deleted []*model.Unread
+	for userID, unreads := range repo.MessageUnreads {
+		if noticeable, ok := unreads[messageID]; ok {
+			deleted = append(deleted, &model.Unread{
+				UserID: userID, ChannelID: msg.ChannelID, MessageID: messageID,
+				Noticeable: noticeable, MessageCreatedAt: msg.CreatedAt,
+			})
+			delete(unreads, messageID)
+		}
+	}
+	repo.deletedMessages[messageID] = msg
 	delete(repo.Messages, messageID)
-	return nil
+	return &msg, deleted, nil
 }
 
 func (repo *TestRepository) GetMessageByID(_ context.Context, messageID uuid.UUID) (*model.Message, error) {
@@ -1141,30 +1156,43 @@ func (repo *TestRepository) GetDeletedMessagesAfter(_ context.Context, after tim
 	return
 }
 
-func (repo *TestRepository) SetMessageUnreads(_ context.Context, userNoticeableMap map[uuid.UUID]bool, messageID uuid.UUID) error {
+func (repo *TestRepository) SetMessageUnreads(_ context.Context, userNoticeableMap map[uuid.UUID]bool, messageID uuid.UUID) ([]*model.Unread, error) {
 	if len(userNoticeableMap) == 0 {
-		return nil
+		return nil, nil
 	}
 	if messageID == uuid.Nil {
-		return repository.ErrNilID
+		return nil, repository.ErrNilID
 	}
 	for userID := range userNoticeableMap {
 		if userID == uuid.Nil {
-			return repository.ErrNilID
+			return nil, repository.ErrNilID
 		}
 	}
 
 	repo.MessageUnreadsLock.Lock()
-	for userID := range userNoticeableMap {
+	defer repo.MessageUnreadsLock.Unlock()
+	repo.MessagesLock.RLock()
+	defer repo.MessagesLock.RUnlock()
+	msg, ok := repo.Messages[messageID]
+	if !ok {
+		return nil, repository.ErrNotFound
+	}
+	var inserted []*model.Unread
+	for userID, noticeable := range userNoticeableMap {
 		mMap, ok := repo.MessageUnreads[userID]
 		if !ok {
 			mMap = make(map[uuid.UUID]bool)
 		}
-		mMap[messageID] = true
+		if _, exists := mMap[messageID]; !exists {
+			inserted = append(inserted, &model.Unread{
+				UserID: userID, ChannelID: msg.ChannelID, MessageID: messageID,
+				Noticeable: noticeable, MessageCreatedAt: msg.CreatedAt,
+			})
+		}
+		mMap[messageID] = noticeable
 		repo.MessageUnreads[userID] = mMap
 	}
-	repo.MessageUnreadsLock.Unlock()
-	return nil
+	return inserted, nil
 }
 
 func (repo *TestRepository) GetUnreadMessagesByUserID(_ context.Context, userID uuid.UUID) ([]*model.Message, error) {
@@ -1190,9 +1218,9 @@ func (repo *TestRepository) GetUnreadMessagesByUserID(_ context.Context, userID 
 	return result, nil
 }
 
-func (repo *TestRepository) ReadChannel(_ context.Context, query repository.ReadChannelQuery) error {
+func (repo *TestRepository) ReadChannel(_ context.Context, query repository.ReadChannelQuery) (count int, boundary optional.Of[repository.ReadBoundary], err error) {
 	if query.ChannelID == uuid.Nil || query.UserID == uuid.Nil || (query.Until.Valid && query.Until.V == uuid.Nil) {
-		return repository.ErrNilID
+		return 0, boundary, repository.ErrNilID
 	}
 
 	repo.MessageUnreadsLock.Lock()
@@ -1210,8 +1238,9 @@ func (repo *TestRepository) ReadChannel(_ context.Context, query repository.Read
 		}
 
 		if !ok || until.ChannelID != query.ChannelID {
-			return repository.ErrNotFound
+			return 0, boundary, repository.ErrNotFound
 		}
+		boundary = optional.From(repository.ReadBoundary{ID: until.ID, CreatedAt: until.CreatedAt})
 	}
 
 	unreads := repo.MessageUnreads[query.UserID]
@@ -1224,10 +1253,11 @@ func (repo *TestRepository) ReadChannel(_ context.Context, query repository.Read
 		if !query.Until.Valid || m.CreatedAt.Before(until.CreatedAt) ||
 			(m.CreatedAt.Equal(until.CreatedAt) && id.String() <= until.ID.String()) {
 			delete(unreads, id)
+			count++
 		}
 	}
 
-	return nil
+	return count, boundary, nil
 }
 
 func (repo *TestRepository) AddStar(_ context.Context, userID, channelID uuid.UUID) error {

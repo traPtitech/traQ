@@ -34,7 +34,7 @@ func (q DeleteStampsQuery) Validate() error {
 func (h *Handlers) GetMyUnreadChannels(c *echo.Context) error {
 	userID := getRequestUserID(c)
 
-	list, err := h.Repo.GetUserUnreadChannels(c.Request().Context(), userID)
+	list, err := h.MessageManager.GetUserUnreadChannels(c.Request().Context(), userID)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -93,13 +93,13 @@ func (h *Handlers) ReadChannel(c *echo.Context) error {
 		}
 	}
 
-	err = h.Repo.ReadChannel(ctx, repository.ReadChannelQuery{
+	err = h.MessageManager.ReadChannel(ctx, message.ReadChannelQuery{
 		UserID:    userID,
 		ChannelID: channelID,
 		Until:     until,
 	})
 	if err != nil {
-		if errors.Is(err, repository.ErrNotFound) {
+		if errors.Is(err, message.ErrNotFound) {
 			return herror.NotFound()
 		}
 

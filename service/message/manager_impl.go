@@ -12,9 +12,11 @@ import (
 	"github.com/samber/lo"
 	"go.uber.org/zap"
 
+	"github.com/traPtitech/traQ/event"
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/service/channel"
+	messageutil "github.com/traPtitech/traQ/utils/message"
 	"github.com/traPtitech/traQ/utils/optional"
 )
 
@@ -76,10 +78,6 @@ func (m *manager) InvalidateCache(id uuid.UUID) {
 }
 
 func (m *manager) Get(ctx context.Context, id uuid.UUID) (Message, error) {
-	return m.get(ctx, id)
-}
-
-func (m *manager) get(ctx context.Context, id uuid.UUID) (*message, error) {
 	if id == uuid.Nil {
 		return nil, ErrNotFound
 	}
@@ -172,108 +170,124 @@ func (m *manager) Create(ctx context.Context, channelID, userID uuid.UUID, conte
 }
 
 func (m *manager) create(ctx context.Context, channelID, userID uuid.UUID, content string) (Message, error) {
-	// 作成
-	msg, err := m.R.CreateMessage(ctx, userID, channelID, content)
+	var msg *model.Message
+	err := m.tx.WithinTransaction(ctx, func(ctx context.Context) error {
+		created, parentID, err := m.R.CreateMessage(ctx, userID, channelID, content)
+		if err != nil {
+			return fmt.Errorf("failed to CreateMessage: %w", err)
+		}
+		snapshot := *created
+		msg = &snapshot
+		parsed := messageutil.Parse(content)
+		payload := event.MessageCreatedPayload{
+			MessageID:             created.ID,
+			Message:               created,
+			ParseResult:           parsed,
+			ThreadParentMessageID: parentID,
+		}
+		m.tx.AfterCommit(ctx, func() {
+			event.Publish(m.hub, payload)
+			if len(parsed.Citation) > 0 {
+				event.Publish(m.hub, event.MessageCitedPayload{
+					MessageID: payload.MessageID, Message: created, CitedIDs: parsed.Citation,
+				})
+			}
+		})
+		return nil
+	})
 	if err != nil {
-		return nil, fmt.Errorf("failed to CreateMessage: %w", err)
+		return nil, err
 	}
 	return &message{Model: msg}, nil
 }
 
-func (m *manager) Edit(ctx context.Context, id uuid.UUID, content string) error {
-	// メッセージ取得
+func (m *manager) getEditableMessage(ctx context.Context, id uuid.UUID) (Message, error) {
 	msg, err := m.Get(ctx, id)
-	if err != nil {
-		return err
-	}
-
-	// チャンネルがアーカイブされているかどうか確認
-	if archived, err := m.CM.IsArchivedChannel(ctx, msg.GetChannelID()); err != nil {
-		return err
-	} else if archived {
-		return ErrChannelArchived
-	}
-
-	// 更新
-	if err := m.R.UpdateMessage(ctx, id, content); err != nil {
-		switch err {
-		case repository.ErrNotFound:
-			return ErrNotFound
-		default:
-			return fmt.Errorf("failed to UpdateMessage: %w", err)
-		}
-	}
-	m.cache.Forget(id)
-
-	return nil
-}
-
-func (m *manager) Delete(ctx context.Context, id uuid.UUID) error {
-	// メッセージ取得
-	msg, err := m.Get(ctx, id)
-	if err != nil {
-		return err
-	}
-
-	// チャンネルがアーカイブされているかどうか確認
-	if archived, err := m.CM.IsArchivedChannel(ctx, msg.GetChannelID()); err != nil {
-		return err
-	} else if archived {
-		return ErrChannelArchived
-	}
-
-	// 削除
-	if err := m.R.DeleteMessage(ctx, id); err != nil {
-		switch err {
-		case repository.ErrNotFound:
-			return ErrNotFound
-		default:
-			return fmt.Errorf("failed to DeleteMessage: %w", err)
-		}
-	}
-	m.cache.Forget(id)
-
-	return nil
-}
-
-func (m *manager) AddStamps(ctx context.Context, id, stampID, userID uuid.UUID, n int) (*model.MessageStamp, error) {
-	// メッセージ取得
-	msg, err := m.get(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-
-	// チャンネルがアーカイブされているかどうか確認
 	if archived, err := m.CM.IsArchivedChannel(ctx, msg.GetChannelID()); err != nil {
 		return nil, err
 	} else if archived {
 		return nil, ErrChannelArchived
 	}
+	return msg, nil
+}
 
-	// スタンプを押す
-	ms, err := m.R.AddStampToMessage(ctx, id, stampID, userID, n)
-	if err != nil {
-		return nil, fmt.Errorf("failed to AddStampToMessage: %w", err)
+func (m *manager) Edit(ctx context.Context, id uuid.UUID, content string) error {
+	if _, err := m.getEditableMessage(ctx, id); err != nil {
+		return err
 	}
+	return m.tx.WithinTransaction(ctx, func(ctx context.Context) error {
+		before, after, err := m.R.UpdateMessage(ctx, id, content)
+		if err == repository.ErrNotFound {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("failed to UpdateMessage: %w", err)
+		}
 
-	// キャッシュ削除
-	m.cache.Forget(id)
+		payload := event.MessageUpdatedPayload{MessageID: id, OldMessage: before, Message: after}
+		m.tx.AfterCommit(ctx, func() {
+			m.InvalidateCache(id)
+			event.Publish(m.hub, payload)
+		})
+		return nil
+	})
+}
 
+func (m *manager) Delete(ctx context.Context, id uuid.UUID) error {
+	if _, err := m.getEditableMessage(ctx, id); err != nil {
+		return err
+	}
+	return m.tx.WithinTransaction(ctx, func(ctx context.Context) error {
+		msg, unreads, err := m.R.DeleteMessage(ctx, id)
+		if err == repository.ErrNotFound {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("failed to DeleteMessage: %w", err)
+		}
+
+		payload := event.MessageDeletedPayload{MessageID: id, Message: msg, DeletedUnreads: unreads}
+		m.tx.AfterCommit(ctx, func() {
+			m.InvalidateCache(id)
+			event.Publish(m.hub, payload)
+		})
+		return nil
+	})
+}
+
+func (m *manager) AddStamps(ctx context.Context, id, stampID, userID uuid.UUID, n int) (*model.MessageStamp, error) {
+	if _, err := m.getEditableMessage(ctx, id); err != nil {
+		return nil, err
+	}
+	var ms *model.MessageStamp
+	err := m.tx.WithinTransaction(ctx, func(ctx context.Context) error {
+		var err error
+		ms, err = m.R.AddStampToMessage(ctx, id, stampID, userID, n)
+		if err != nil {
+			return fmt.Errorf("failed to AddStampToMessage: %w", err)
+		}
+		payload := event.MessageStampedPayload{
+			MessageID: id, StampID: stampID, UserID: userID, Count: ms.Count, CreatedAt: ms.CreatedAt,
+		}
+		m.tx.AfterCommit(ctx, func() {
+			m.InvalidateCache(id)
+			event.Publish(m.hub, payload)
+		})
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
 	return ms, nil
 }
 
 func (m *manager) RemoveStamps(ctx context.Context, id, stampID, requesterID uuid.UUID, userIDs []uuid.UUID) error {
-	// メッセージ取得
-	msg, err := m.get(ctx, id)
+	msg, err := m.getEditableMessage(ctx, id)
 	if err != nil {
 		return err
-	}
-
-	// チャンネルがアーカイブされているかどうか確認
-	if archived, err := m.CM.IsArchivedChannel(ctx, msg.GetChannelID()); err != nil {
-		return err
-	} else if archived {
-		return ErrChannelArchived
 	}
 
 	if len(userIDs) == 0 {
@@ -300,15 +314,20 @@ func (m *manager) RemoveStamps(ctx context.Context, id, stampID, requesterID uui
 		}
 	}
 
-	// スタンプを消す
-	if err := m.R.RemoveStampsFromMessage(ctx, id, stampID, userIDs); err != nil {
-		return fmt.Errorf("failed to RemoveStampsFromMessage: %w", err)
-	}
-
-	// キャッシュ削除
-	m.cache.Forget(id)
-
-	return nil
+	return m.tx.WithinTransaction(ctx, func(ctx context.Context) error {
+		removed, err := m.R.RemoveStampsFromMessage(ctx, id, stampID, userIDs)
+		if err != nil {
+			return fmt.Errorf("failed to RemoveStampsFromMessage: %w", err)
+		}
+		m.tx.AfterCommit(ctx, func() { m.InvalidateCache(id) })
+		for _, stamp := range removed {
+			payload := event.MessageUnstampedPayload{
+				MessageID: stamp.MessageID, StampID: stamp.StampID, UserID: stamp.UserID,
+			}
+			m.tx.AfterCommit(ctx, func() { event.Publish(m.hub, payload) })
+		}
+		return nil
+	})
 }
 
 func (m *manager) Wait(_ context.Context) error {

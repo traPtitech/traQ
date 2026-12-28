@@ -13,6 +13,7 @@ import (
 	gomock "github.com/golang/mock/gomock"
 	model "github.com/traPtitech/traQ/model"
 	repository "github.com/traPtitech/traQ/repository"
+	optional "github.com/traPtitech/traQ/utils/optional"
 )
 
 // MockMessageRepository is a mock of MessageRepository interface.
@@ -54,12 +55,13 @@ func (mr *MockMessageRepositoryMockRecorder) AddStampToMessage(ctx, messageID, s
 }
 
 // CreateMessage mocks base method.
-func (m *MockMessageRepository) CreateMessage(ctx context.Context, userID, channelID uuid.UUID, text string) (*model.Message, error) {
+func (m *MockMessageRepository) CreateMessage(ctx context.Context, userID, channelID uuid.UUID, text string) (*model.Message, uuid.UUID, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "CreateMessage", ctx, userID, channelID, text)
 	ret0, _ := ret[0].(*model.Message)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
+	ret1, _ := ret[1].(uuid.UUID)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
 }
 
 // CreateMessage indicates an expected call of CreateMessage.
@@ -69,11 +71,13 @@ func (mr *MockMessageRepositoryMockRecorder) CreateMessage(ctx, userID, channelI
 }
 
 // DeleteMessage mocks base method.
-func (m *MockMessageRepository) DeleteMessage(ctx context.Context, messageID uuid.UUID) error {
+func (m *MockMessageRepository) DeleteMessage(ctx context.Context, messageID uuid.UUID) (*model.Message, []*model.Unread, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "DeleteMessage", ctx, messageID)
-	ret0, _ := ret[0].(error)
-	return ret0
+	ret0, _ := ret[0].(*model.Message)
+	ret1, _ := ret[1].([]*model.Unread)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
 }
 
 // DeleteMessage indicates an expected call of DeleteMessage.
@@ -176,10 +180,10 @@ func (mr *MockMessageRepositoryMockRecorder) GetUpdatedMessagesAfter(ctx, after,
 }
 
 // GetUserUnreadChannels mocks base method.
-func (m *MockMessageRepository) GetUserUnreadChannels(ctx context.Context, userID uuid.UUID) ([]*repository.UserUnreadChannel, error) {
+func (m *MockMessageRepository) GetUserUnreadChannels(ctx context.Context, userID uuid.UUID) ([]*model.UserUnreadChannel, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "GetUserUnreadChannels", ctx, userID)
-	ret0, _ := ret[0].([]*repository.UserUnreadChannel)
+	ret0, _ := ret[0].([]*model.UserUnreadChannel)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
@@ -191,11 +195,13 @@ func (mr *MockMessageRepositoryMockRecorder) GetUserUnreadChannels(ctx, userID i
 }
 
 // ReadChannel mocks base method.
-func (m *MockMessageRepository) ReadChannel(ctx context.Context, query repository.ReadChannelQuery) error {
+func (m *MockMessageRepository) ReadChannel(ctx context.Context, query repository.ReadChannelQuery) (int, optional.Of[repository.ReadBoundary], error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "ReadChannel", ctx, query)
-	ret0, _ := ret[0].(error)
-	return ret0
+	ret0, _ := ret[0].(int)
+	ret1, _ := ret[1].(optional.Of[repository.ReadBoundary])
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
 }
 
 // ReadChannel indicates an expected call of ReadChannel.
@@ -205,11 +211,12 @@ func (mr *MockMessageRepositoryMockRecorder) ReadChannel(ctx, query interface{})
 }
 
 // RemoveStampsFromMessage mocks base method.
-func (m *MockMessageRepository) RemoveStampsFromMessage(ctx context.Context, messageID, stampID uuid.UUID, userIDs []uuid.UUID) error {
+func (m *MockMessageRepository) RemoveStampsFromMessage(ctx context.Context, messageID, stampID uuid.UUID, userIDs []uuid.UUID) ([]model.MessageStamp, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "RemoveStampsFromMessage", ctx, messageID, stampID, userIDs)
-	ret0, _ := ret[0].(error)
-	return ret0
+	ret0, _ := ret[0].([]model.MessageStamp)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
 }
 
 // RemoveStampsFromMessage indicates an expected call of RemoveStampsFromMessage.
@@ -219,11 +226,12 @@ func (mr *MockMessageRepositoryMockRecorder) RemoveStampsFromMessage(ctx, messag
 }
 
 // SetMessageUnreads mocks base method.
-func (m *MockMessageRepository) SetMessageUnreads(ctx context.Context, userNoticeableMap map[uuid.UUID]bool, messageID uuid.UUID) error {
+func (m *MockMessageRepository) SetMessageUnreads(ctx context.Context, userNoticeableMap map[uuid.UUID]bool, messageID uuid.UUID) ([]*model.Unread, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "SetMessageUnreads", ctx, userNoticeableMap, messageID)
-	ret0, _ := ret[0].(error)
-	return ret0
+	ret0, _ := ret[0].([]*model.Unread)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
 }
 
 // SetMessageUnreads indicates an expected call of SetMessageUnreads.
@@ -233,11 +241,13 @@ func (mr *MockMessageRepositoryMockRecorder) SetMessageUnreads(ctx, userNoticeab
 }
 
 // UpdateMessage mocks base method.
-func (m *MockMessageRepository) UpdateMessage(ctx context.Context, messageID uuid.UUID, text string) error {
+func (m *MockMessageRepository) UpdateMessage(ctx context.Context, messageID uuid.UUID, text string) (*model.Message, *model.Message, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "UpdateMessage", ctx, messageID, text)
-	ret0, _ := ret[0].(error)
-	return ret0
+	ret0, _ := ret[0].(*model.Message)
+	ret1, _ := ret[1].(*model.Message)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
 }
 
 // UpdateMessage indicates an expected call of UpdateMessage.

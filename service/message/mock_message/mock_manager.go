@@ -156,6 +156,21 @@ func (mr *MockManagerMockRecorder) GetTimeline(ctx, query interface{}) *gomock.C
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetTimeline", reflect.TypeOf((*MockManager)(nil).GetTimeline), ctx, query)
 }
 
+// GetUserUnreadChannels mocks base method.
+func (m *MockManager) GetUserUnreadChannels(ctx context.Context, userID uuid.UUID) ([]*model.UserUnreadChannel, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetUserUnreadChannels", ctx, userID)
+	ret0, _ := ret[0].([]*model.UserUnreadChannel)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetUserUnreadChannels indicates an expected call of GetUserUnreadChannels.
+func (mr *MockManagerMockRecorder) GetUserUnreadChannels(ctx, userID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetUserUnreadChannels", reflect.TypeOf((*MockManager)(nil).GetUserUnreadChannels), ctx, userID)
+}
+
 // InvalidateCache mocks base method.
 func (m *MockManager) InvalidateCache(id uuid.UUID) {
 	m.ctrl.T.Helper()
@@ -198,6 +213,20 @@ func (mr *MockManagerMockRecorder) Pin(ctx, id, userID interface{}) *gomock.Call
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Pin", reflect.TypeOf((*MockManager)(nil).Pin), ctx, id, userID)
 }
 
+// ReadChannel mocks base method.
+func (m *MockManager) ReadChannel(ctx context.Context, query message.ReadChannelQuery) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ReadChannel", ctx, query)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// ReadChannel indicates an expected call of ReadChannel.
+func (mr *MockManagerMockRecorder) ReadChannel(ctx, query interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReadChannel", reflect.TypeOf((*MockManager)(nil).ReadChannel), ctx, query)
+}
+
 // RemoveStamps mocks base method.
 func (m *MockManager) RemoveStamps(ctx context.Context, id, stampID, requesterID uuid.UUID, userIDs []uuid.UUID) error {
 	m.ctrl.T.Helper()
@@ -210,6 +239,20 @@ func (m *MockManager) RemoveStamps(ctx context.Context, id, stampID, requesterID
 func (mr *MockManagerMockRecorder) RemoveStamps(ctx, id, stampID, requesterID, userIDs interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RemoveStamps", reflect.TypeOf((*MockManager)(nil).RemoveStamps), ctx, id, stampID, requesterID, userIDs)
+}
+
+// SetMessageUnreads mocks base method.
+func (m *MockManager) SetMessageUnreads(ctx context.Context, userNoticeableMap map[uuid.UUID]bool, messageID uuid.UUID) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SetMessageUnreads", ctx, userNoticeableMap, messageID)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// SetMessageUnreads indicates an expected call of SetMessageUnreads.
+func (mr *MockManagerMockRecorder) SetMessageUnreads(ctx, userNoticeableMap, messageID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetMessageUnreads", reflect.TypeOf((*MockManager)(nil).SetMessageUnreads), ctx, userNoticeableMap, messageID)
 }
 
 // Unpin mocks base method.

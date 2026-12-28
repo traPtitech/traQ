@@ -72,3 +72,15 @@ type ArchivedMessage struct {
 func (am *ArchivedMessage) TableName() string {
 	return "archived_messages"
 }
+
+// UserUnreadChannel ユーザーの未読チャンネル構造体
+type UserUnreadChannel struct {
+	ChannelID       uuid.UUID `json:"channelId"`
+	ParentID        uuid.UUID `json:"parentId"`
+	Name            string    `json:"name"`
+	Count           int       `json:"count"`
+	Noticeable      bool      `json:"noticeable"`
+	Since           time.Time `json:"since"`
+	UpdatedAt       time.Time `json:"updatedAt"`
+	OldestMessageID uuid.UUID `json:"oldestMessageId"`
+}

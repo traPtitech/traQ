@@ -46,28 +46,34 @@ type ReadChannelQuery struct {
 	Until     optional.Of[uuid.UUID]
 }
 
+// ReadBoundary は既読範囲の終端メッセージを表す。
+type ReadBoundary struct {
+	ID        uuid.UUID
+	CreatedAt time.Time
+}
+
 // MessageRepository メッセージリポジトリ
 type MessageRepository interface {
 	// CreateMessage メッセージを作成します
 	//
-	// 成功した場合、メッセージとnilを返します。
+	// スレッドの最初の投稿に限り、親メッセージ ID も返します。
 	// 引数にuuid.Nilを指定するとErrNilIDを返します。
 	// DBによるエラーを返すことがあります。
-	CreateMessage(ctx context.Context, userID, channelID uuid.UUID, text string) (*model.Message, error)
+	CreateMessage(ctx context.Context, userID, channelID uuid.UUID, text string) (msg *model.Message, threadParentMessageID uuid.UUID, err error)
 	// UpdateMessage 指定したメッセージを更新します
 	//
-	// 成功した場合、nilを返します。
+	// 変更前と変更後のメッセージを返します。
 	// 存在しないメッセージを指定した場合、ErrNotFoundを返します。
 	// 引数にuuid.Nilを指定するとErrNilIDを返します。
 	// DBによるエラーを返すことがあります。
-	UpdateMessage(ctx context.Context, messageID uuid.UUID, text string) error
+	UpdateMessage(ctx context.Context, messageID uuid.UUID, text string) (before, after *model.Message, err error)
 	// DeleteMessage 指定したメッセージを削除します
 	//
-	// 成功した場合、nilを返します。
+	// 削除したメッセージと未読を返します。
 	// 存在しないメッセージを指定した場合、ErrNotFoundを返します。
 	// 引数にuuid.Nilを指定するとErrNilIDを返します。
 	// DBによるエラーを返すことがあります。
-	DeleteMessage(ctx context.Context, messageID uuid.UUID) error
+	DeleteMessage(ctx context.Context, messageID uuid.UUID) (msg *model.Message, unreads []*model.Unread, err error)
 	// GetMessageByID 指定したメッセージを取得します
 	//
 	// 成功した場合、メッセージとnilを返します。
@@ -94,11 +100,11 @@ type MessageRepository interface {
 	GetDeletedMessagesAfter(ctx context.Context, after time.Time, limit int) (messages []*model.Message, more bool, err error)
 	// SetMessageUnreads ユーザーの集合について、指定したメッセージを未読にします
 	//
-	// 成功した場合、nilを返します。
+	// 新規追加した未読のみを返します。
 	// userNoticeableMap には、未読を追加するユーザーと、指定した各ユーザーに対しそのメッセージが noticeable (自分宛のメッセージが含まれているか) かどうかのマッピングを指定します。
 	// 引数にuuid.Nilを指定するもしくは引数中の要素にuuid.Nilが含まれるものを指定すると ErrNilID を返します。
 	// DBによるエラーを返すことがあります。
-	SetMessageUnreads(ctx context.Context, userNoticeableMap map[uuid.UUID]bool, messageID uuid.UUID) error
+	SetMessageUnreads(ctx context.Context, userNoticeableMap map[uuid.UUID]bool, messageID uuid.UUID) ([]*model.Unread, error)
 	// GetUnreadMessagesByUserID 指定したユーザーの未読メッセージをすべて取得します
 	//
 	// 成功した場合、メッセージの配列とnilを返します。
@@ -107,13 +113,13 @@ type MessageRepository interface {
 	GetUnreadMessagesByUserID(ctx context.Context, userID uuid.UUID) ([]*model.Message, error)
 	// ReadChannel は指定した範囲の未読を削除します。Until の省略時はチャンネル全体が対象です。
 	// 指定した境界が対象チャンネルに存在しない場合は ErrNotFound を返します。
-	ReadChannel(ctx context.Context, query ReadChannelQuery) error
+	ReadChannel(ctx context.Context, query ReadChannelQuery) (count int, until optional.Of[ReadBoundary], err error)
 	// GetUserUnreadChannels 指定したユーザーの未読チャンネル一覧を取得します
 	//
 	// 成功した場合、UserUnreadChannelの配列とnilを返します。
 	// 存在しないユーザーを指定した場合、空配列とnilを返します。
 	// DBによるエラーを返すことがあります。
-	GetUserUnreadChannels(ctx context.Context, userID uuid.UUID) ([]*UserUnreadChannel, error)
+	GetUserUnreadChannels(ctx context.Context, userID uuid.UUID) ([]*model.UserUnreadChannel, error)
 	// GetChannelLatestMessages 全てのパブリックチャンネルの最新のメッセージの一覧を取得します
 	//
 	// 成功した場合、メッセージの配列とnilを返します。非正のlimitは無視されます。
@@ -127,20 +133,8 @@ type MessageRepository interface {
 	AddStampToMessage(ctx context.Context, messageID, stampID, userID uuid.UUID, count int) (ms *model.MessageStamp, err error)
 	// RemoveStampsFromMessage 指定したメッセージから指定したユーザー達の指定したスタンプを全て削除します
 	//
-	// 成功した、或いは既に削除されていた場合、nilを返します。
+	// 実際に削除されたスタンプのみを返します。
 	// 引数にuuid.Nil、または空のuserIDsを指定するとErrNilIDを返します。
 	// DBによるエラーを返すことがあります。
-	RemoveStampsFromMessage(ctx context.Context, messageID, stampID uuid.UUID, userIDs []uuid.UUID) (err error)
-}
-
-// UserUnreadChannel ユーザーの未読チャンネル構造体
-type UserUnreadChannel struct {
-	ChannelID       uuid.UUID `json:"channelId"`
-	ParentID        uuid.UUID `json:"parentId"`
-	Name            string    `json:"name"`
-	Count           int       `json:"count"`
-	Noticeable      bool      `json:"noticeable"`
-	Since           time.Time `json:"since"`
-	UpdatedAt       time.Time `json:"updatedAt"`
-	OldestMessageID uuid.UUID `json:"oldestMessageId"`
+	RemoveStampsFromMessage(ctx context.Context, messageID, stampID uuid.UUID, userIDs []uuid.UUID) ([]model.MessageStamp, error)
 }

@@ -499,7 +499,7 @@ func TestRepositoryImpl_GetPublicChannels(t *testing.T) {
 		createThread(parent.ID, "visible", true)
 		createThread(parent.ID, "archived", false)
 		thread := createThread(parent.ID, "deleted-origin", true)
-		require.NoError(repo.DeleteMessage(ctx, thread.MessageID))
+		require.NoError(deleteMessageInTx(repo, thread.MessageID))
 		createThread(otherParent.ID, "archived", false)
 
 		channels, err := repo.GetPublicChannels(ctx)
@@ -679,8 +679,8 @@ func TestGormRepository_GetChannelStats(t *testing.T) {
 		for i := range 14 {
 			u2Messages[i] = mustMakeMessage(t, repo, user2.GetID(), channel.ID)
 		}
-		require.NoError(t, repo.DeleteMessage(context.TODO(), u2Messages[12].ID))
-		require.NoError(t, repo.DeleteMessage(context.TODO(), u2Messages[13].ID))
+		require.NoError(t, deleteMessageInTx(repo, u2Messages[12].ID))
+		require.NoError(t, deleteMessageInTx(repo, u2Messages[13].ID))
 
 		for i := range 7 {
 			mustAddMessageStamp(t, repo, u1Messages[i].ID, stamp1.ID, user1.GetID())
@@ -735,8 +735,8 @@ func TestGormRepository_GetChannelStats(t *testing.T) {
 		for i := range 14 {
 			u2Messages[i] = mustMakeMessage(t, repo, user2.GetID(), channel.ID)
 		}
-		require.NoError(t, repo.DeleteMessage(context.TODO(), u2Messages[12].ID))
-		require.NoError(t, repo.DeleteMessage(context.TODO(), u2Messages[13].ID))
+		require.NoError(t, deleteMessageInTx(repo, u2Messages[12].ID))
+		require.NoError(t, deleteMessageInTx(repo, u2Messages[13].ID))
 
 		for i := range 7 {
 			mustAddMessageStamp(t, repo, u1Messages[i].ID, stamp1.ID, user1.GetID())
@@ -802,8 +802,8 @@ func TestGormRepository_GetChannelStats(t *testing.T) {
 			mustAddMessageStamp(t, repo, u2Messages[i].ID, stamp2.ID, user1.GetID())
 		}
 
-		require.NoError(t, repo.DeleteMessage(context.TODO(), u2Messages[12].ID))
-		require.NoError(t, repo.DeleteMessage(context.TODO(), u2Messages[13].ID))
+		require.NoError(t, deleteMessageInTx(repo, u2Messages[12].ID))
+		require.NoError(t, deleteMessageInTx(repo, u2Messages[13].ID))
 
 		stats, err := repo.GetChannelStats(context.TODO(), channel.ID, true)
 		if assert.NoError(t, err) {
@@ -859,8 +859,8 @@ func TestGormRepository_GetChannelStats(t *testing.T) {
 			mustAddMessageStamp(t, repo, u2Messages[i].ID, stamp2.ID, user1.GetID())
 		}
 
-		require.NoError(t, repo.DeleteMessage(context.TODO(), u2Messages[12].ID))
-		require.NoError(t, repo.DeleteMessage(context.TODO(), u2Messages[13].ID))
+		require.NoError(t, deleteMessageInTx(repo, u2Messages[12].ID))
+		require.NoError(t, deleteMessageInTx(repo, u2Messages[13].ID))
 
 		stats, err := repo.GetChannelStats(context.TODO(), channel.ID, true)
 		if assert.NoError(t, err) {
