@@ -432,13 +432,15 @@ func TestThreadNameValidation(t *testing.T) {
 	for _, name := range []string{
 		"", "改\r行", "改\n行", "末尾\n", "改\r\n行", "改\v行", "改\f行",
 		"改\u0085行", "改\u2028行", "改\u2029行", "a/b", "#先頭",
+		strings.Repeat("📝", 192),
 	} {
 		assert.Error(t, (PostThreadRequest{Name: name, ParentMessageID: uuid.Must(uuid.NewV7())}).Validate(), "create %q", name)
 		assert.Error(t, (PatchThreadRequest{Name: optional.From(name)}).Validate(), "rename to %q", name)
 	}
-	name := " ／＃ 絵文字📝\t`案` $¥ @user "
-	assert.NoError(t, (PostThreadRequest{Name: name, ParentMessageID: uuid.Must(uuid.NewV7())}).Validate())
-	assert.NoError(t, (PatchThreadRequest{Name: optional.From(name)}).Validate())
+	for _, name := range []string{" ／＃ 絵文字📝\t`案` $¥ @user ", strings.Repeat("📝", 191)} {
+		assert.NoError(t, (PostThreadRequest{Name: name, ParentMessageID: uuid.Must(uuid.NewV7())}).Validate())
+		assert.NoError(t, (PatchThreadRequest{Name: optional.From(name)}).Validate())
+	}
 	assert.NoError(t, (PatchThreadRequest{Archived: optional.From(true)}).Validate())
 }
 
