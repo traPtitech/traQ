@@ -55,12 +55,13 @@ const (
 	ThreadChannelSortCreatedAtAsc  ThreadChannelSort = "-createdAt"
 )
 
-type GetThreadChannelQuery struct {
-	Archived  bool
-	Limit     int
-	Offset    int
-	Sort      ThreadChannelSort
-	ChannelID uuid.UUID
+// ThreadChannelsQuery は親チャンネル直下のスレッドの取得条件。
+type ThreadChannelsQuery struct {
+	ParentID        uuid.UUID
+	IncludeArchived bool
+	Limit           int
+	Offset          int
+	Sort            ThreadChannelSort
 }
 
 // ChannelSubscriptionQuery GetChannelSubscriptions用クエリ
@@ -133,8 +134,8 @@ type ChannelRepository interface {
 	GetThread(ctx context.Context, channelID uuid.UUID) (*model.Thread, error)
 	// GetThreadNames 指定した親チャンネル直下のスレッド名とIDを取得します。
 	GetThreadNames(ctx context.Context, parentID uuid.UUID) (map[string]uuid.UUID, error)
-	// GetThreadChannels 指定したクエリのスレッド一覧を取得します。
-	GetThreadChannels(ctx context.Context, query GetThreadChannelQuery) ([]*model.Thread, error)
+	// GetThreadChannels 指定した親チャンネル直下のスレッドを作成日時順で取得します。
+	GetThreadChannels(ctx context.Context, query ThreadChannelsQuery) ([]*model.Thread, error)
 	// GetThreadIDs 指定した親チャンネル直下の全スレッドのIDをアーカイブ済みも含めて取得します。
 	GetThreadIDs(ctx context.Context, parentID uuid.UUID) ([]uuid.UUID, error)
 	// GetDirectMessageChannel 指定したユーザー間のDMチャンネル取得します

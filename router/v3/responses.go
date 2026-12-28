@@ -67,14 +67,6 @@ func formatThreadChannel(thread *model.Thread) *Thread {
 	}
 }
 
-func formatThreadChannels(thread []*model.Thread) []*Thread {
-	threads := make([]*Thread, len(thread))
-	for i, t := range thread {
-		threads[i] = formatThreadChannel(t)
-	}
-	return threads
-}
-
 type DMChannel struct {
 	ID     uuid.UUID `json:"id"`
 	UserID uuid.UUID `json:"userId"`

@@ -783,6 +783,17 @@ func TestHandlers_GetThreadChannels(t *testing.T) {
 		last.Length().IsEqual(1)
 		last.Value(0).Object().Value("id").String().IsEqual(ids[20])
 	})
+
+	for _, query := range []string{"limit=0", "limit=101", "offset=-1", "sort=", "sort=updatedAt", "archived=invalid"} {
+		t.Run("invalid?"+query, func(t *testing.T) {
+			get(t, parent.ID).WithQueryString(query).Expect().Status(http.StatusBadRequest)
+		})
+	}
+
+	dm := env.CreateDMChannel(t, user.GetID(), env.CreateUser(t, rand).GetID())
+	get(t, dm.ID).Expect().Status(http.StatusBadRequest)
+	get(t, newer.ChannelID).Expect().Status(http.StatusBadRequest)
+	get(t, uuid.Must(uuid.NewV7())).Expect().Status(http.StatusNotFound)
 }
 
 func TestHandlers_GetChannel(t *testing.T) {

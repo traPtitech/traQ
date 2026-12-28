@@ -1140,8 +1140,8 @@ func TestGormRepository_CreateThread(t *testing.T) {
 		require.NoError(t, getDB(repo).First(&storedThread, "channel_id = ?", ch.ID).Error)
 		assert.Equal(t, messageID, storedThread.MessageID)
 
-		threads, err := repo.GetThreadChannels(ctx, repository.GetThreadChannelQuery{
-			ChannelID: parent.ID, Limit: 20, Sort: repository.ThreadChannelSortCreatedAtDesc,
+		threads, err := repo.GetThreadChannels(ctx, repository.ThreadChannelsQuery{
+			ParentID: parent.ID, Limit: 20, Sort: repository.ThreadChannelSortCreatedAtDesc,
 		})
 		require.NoError(t, err)
 		require.Len(t, threads, 1)

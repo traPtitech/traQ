@@ -237,7 +237,7 @@ func (mr *MockChannelRepositoryMockRecorder) GetThread(ctx, channelID interface{
 }
 
 // GetThreadChannels mocks base method.
-func (m *MockChannelRepository) GetThreadChannels(ctx context.Context, query repository.GetThreadChannelQuery) ([]*model.Thread, error) {
+func (m *MockChannelRepository) GetThreadChannels(ctx context.Context, query repository.ThreadChannelsQuery) ([]*model.Thread, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "GetThreadChannels", ctx, query)
 	ret0, _ := ret[0].([]*model.Thread)
