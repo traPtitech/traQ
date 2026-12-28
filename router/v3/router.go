@@ -15,6 +15,7 @@ import (
 	botWS "github.com/traPtitech/traQ/service/bot/ws"
 	"github.com/traPtitech/traQ/service/channel"
 	"github.com/traPtitech/traQ/service/counter"
+	"github.com/traPtitech/traQ/service/fcm"
 	"github.com/traPtitech/traQ/service/file"
 	"github.com/traPtitech/traQ/service/imaging"
 	"github.com/traPtitech/traQ/service/message"
@@ -51,6 +52,7 @@ type Handlers struct {
 	SearchEngine   search.Engine
 	ChannelManager channel.Manager
 	MessageManager message.Manager
+	FCMDevices     *fcm.DeviceManager
 	FileManager    file.Manager
 	Replacer       *mutil.Replacer
 	NonceManager   *mutil.NonceManager

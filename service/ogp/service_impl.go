@@ -26,7 +26,8 @@ type fetchResult struct {
 
 type ServiceImpl struct {
 	parser *ogpparser.Parser
-	repo   repository.Repository
+	repo   repository.OgpCacheRepository
+	tx     repository.TransactionManager
 	logger *zap.Logger
 
 	cachePurger *jitterbug.Ticker
@@ -35,10 +36,11 @@ type ServiceImpl struct {
 	inMemCache  *sc.Cache[string, fetchResult]
 }
 
-func NewServiceImpl(repo repository.Repository, logger *zap.Logger, config Config) (Service, error) {
+func NewServiceImpl(repo repository.OgpCacheRepository, tx repository.TransactionManager, logger *zap.Logger, config Config) (Service, error) {
 	s := &ServiceImpl{
 		parser: ogpparser.NewParser(config, logger),
 		repo:   repo,
+		tx:     tx,
 		logger: logger,
 
 		cachePurger: jitterbug.New(time.Hour*24, &jitterbug.Uniform{
@@ -159,12 +161,15 @@ func cacheDuration(meta *ogpparser.DefaultPageMeta, err error) time.Duration {
 }
 
 func (s *ServiceImpl) DeleteCache(ctx context.Context, url *url.URL) error {
-	err := s.repo.DeleteOgpCache(ctx, url.String())
+	key := url.String()
+	err := s.repo.DeleteOgpCache(ctx, key)
 	// キャッシュが見つからなかった場合でも、削除されてはいるので正常とみなす
 	if err != nil && err != repository.ErrNotFound {
 		return err
 	}
 
-	s.inMemCache.Forget(url.String())
+	s.tx.AfterCommit(ctx, func() {
+		s.inMemCache.Forget(key)
+	})
 	return nil
 }

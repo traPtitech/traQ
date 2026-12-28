@@ -54,6 +54,7 @@ func newRouter(hub2 *hub.Hub, sessions *session.Service, repo repository.Reposit
 	webrtcv3Manager := ss.WebRTCv3
 	processor := ss.Imaging
 	engine := ss.Search
+	deviceManager := ss.FCMDevices
 	nonceManager := message.NewNonceManager()
 	soundboard := ss.QallSoundBoard
 	roomStateManager := ss.QallRoomStateManager
@@ -77,6 +78,7 @@ func newRouter(hub2 *hub.Hub, sessions *session.Service, repo repository.Reposit
 		SearchEngine:   engine,
 		ChannelManager: manager,
 		MessageManager: messageManager,
+		FCMDevices:     deviceManager,
 		FileManager:    fileManager,
 		Replacer:       replacer,
 		NonceManager:   nonceManager,

@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"gorm.io/gorm"
-
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
 )
@@ -18,7 +16,7 @@ func getURLHash(url string) (string, error) {
 	return fmt.Sprintf("%x", hash.Sum(nil)), nil
 }
 
-// CreateOgpCache implements OgpRepository interface.
+// CreateOgpCache implements OgpCacheRepository interface.
 func (repo *Repository) CreateOgpCache(ctx context.Context, url string, content *model.Ogp, cacheFor time.Duration) (*model.OgpCache, error) {
 	urlHash, err := getURLHash(url)
 	if err != nil {
@@ -37,16 +35,13 @@ func (repo *Repository) CreateOgpCache(ctx context.Context, url string, content 
 		ogpCache.Content = *content
 	}
 
-	err = repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		return tx.Create(ogpCache).Error
-	})
-	if err != nil {
+	if err := repo.DB(ctx).Create(ogpCache).Error; err != nil {
 		return nil, err
 	}
 	return ogpCache, nil
 }
 
-// GetOgpCache implements OgpRepository interface.
+// GetOgpCache implements OgpCacheRepository interface.
 func (repo *Repository) GetOgpCache(ctx context.Context, url string) (c *model.OgpCache, err error) {
 	urlHash, err := getURLHash(url)
 	if err != nil {
@@ -54,19 +49,20 @@ func (repo *Repository) GetOgpCache(ctx context.Context, url string) (c *model.O
 	}
 
 	c = &model.OgpCache{}
-	if err = repo.db.WithContext(ctx).Take(c, &model.OgpCache{URL: url, URLHash: urlHash}).Error; err != nil {
+	if err = repo.DB(ctx).Take(c, &model.OgpCache{URL: url, URLHash: urlHash}).Error; err != nil {
 		return nil, convertError(err)
 	}
 	return c, nil
 }
 
-// DeleteOgpCache implements OgpRepository interface.
+// DeleteOgpCache implements OgpCacheRepository interface.
 func (repo *Repository) DeleteOgpCache(ctx context.Context, url string) error {
-	c, err := repo.GetOgpCache(ctx, url)
+	urlHash, err := getURLHash(url)
 	if err != nil {
 		return err
 	}
-	result := repo.db.WithContext(ctx).Delete(c)
+	// URL は一意制約がないため、従来の Take と同じく 1 件だけ削除する。
+	result := repo.DB(ctx).Where(&model.OgpCache{URL: url, URLHash: urlHash}).Limit(1).Delete(&model.OgpCache{})
 	if result.Error != nil {
 		return convertError(result.Error)
 	}
@@ -76,9 +72,9 @@ func (repo *Repository) DeleteOgpCache(ctx context.Context, url string) error {
 	return nil
 }
 
-// DeleteStaleOgpCache implements OgpRepository interface.
+// DeleteStaleOgpCache implements OgpCacheRepository interface.
 func (repo *Repository) DeleteStaleOgpCache(ctx context.Context) error {
-	return repo.db.WithContext(ctx).
+	return repo.DB(ctx).
 		Where("expires_at < ?", time.Now()).
 		Delete(&model.OgpCache{}).
 		Error

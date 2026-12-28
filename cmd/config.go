@@ -478,9 +478,9 @@ func initStackdriverProfiler(c *Config) error {
 	}, option.WithAuthCredentialsFile(option.ServiceAccount, c.GCP.ServiceAccount.File))
 }
 
-func newFCMClientIfAvailable(repo repository.Repository, logger *zap.Logger, unreadCounter counter.UnreadMessageCounter, file variable.FirebaseCredentialsFilePathString) (fcm.Client, error) {
+func newFCMClientIfAvailable(devices *fcm.DeviceManager, logger *zap.Logger, unreadCounter counter.UnreadMessageCounter, file variable.FirebaseCredentialsFilePathString) (fcm.Client, error) {
 	if len(file) > 0 {
-		return fcm.NewClientWithCredentialsFile(repo, logger, unreadCounter, file)
+		return fcm.NewClientWithCredentialsFile(devices, logger, unreadCounter, file)
 	}
 	return fcm.NewNullClient(), nil
 }

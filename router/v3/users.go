@@ -21,6 +21,7 @@ import (
 	"github.com/traPtitech/traQ/router/extension/herror"
 	"github.com/traPtitech/traQ/router/utils"
 	"github.com/traPtitech/traQ/service/channel"
+	"github.com/traPtitech/traQ/service/fcm"
 	"github.com/traPtitech/traQ/service/file"
 	"github.com/traPtitech/traQ/service/oidc"
 	"github.com/traPtitech/traQ/service/rbac/role"
@@ -339,13 +340,11 @@ func (h *Handlers) PostMyFCMDevice(c *echo.Context) error {
 	}
 
 	userID := getRequestUserID(c)
-	if err := h.Repo.RegisterDevice(c.Request().Context(), userID, req.Token); err != nil {
-		switch {
-		case repository.IsArgError(err):
+	if err := h.FCMDevices.RegisterDevice(c.Request().Context(), userID, req.Token); err != nil {
+		if _, ok := errors.AsType[*fcm.InvalidTokenError](err); ok {
 			return herror.BadRequest(err)
-		default:
-			return herror.InternalServerError(err)
 		}
+		return herror.InternalServerError(err)
 	}
 
 	return c.NoContent(http.StatusNoContent)

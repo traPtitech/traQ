@@ -38,6 +38,7 @@ type Services struct {
 	ThreadCounter        counter.ThreadCounter
 	StampThrottler       *exevent.StampThrottler
 	FCM                  fcm.Client
+	FCMDevices           *fcm.DeviceManager
 	FileManager          file.Manager
 	Imaging              imaging.Processor
 	MessageManager       message.Manager

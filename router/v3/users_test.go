@@ -730,7 +730,20 @@ func TestHandlers_PostMyFCMDevice(t *testing.T) {
 			Expect().
 			Status(http.StatusNoContent)
 
-		tokens, err := env.Repository.GetDeviceTokens(context.TODO(), set.UUID{user.GetID(): {}})
+		// 同じユーザーの再登録は成功し、別ユーザーによる同じトークンの登録は拒否される。
+		e.POST(path).
+			WithCookie(session.CookieName, s).
+			WithJSON(&PostMyFCMDeviceRequest{Token: "dummy:token"}).
+			Expect().
+			Status(http.StatusNoContent)
+		other := env.CreateUser(t, rand)
+		e.POST(path).
+			WithCookie(session.CookieName, env.S(t, other.GetID())).
+			WithJSON(&PostMyFCMDeviceRequest{Token: "dummy:token"}).
+			Expect().
+			Status(http.StatusBadRequest)
+
+		tokens, err := env.FCMDevices.GetDeviceTokens(t.Context(), set.UUID{user.GetID(): {}})
 		require.NoError(t, err)
 		if assert.Len(t, tokens, 1) {
 			assert.ElementsMatch(t, tokens[user.GetID()], []string{"dummy:token"})

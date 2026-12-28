@@ -17,6 +17,7 @@ import (
 	"github.com/traPtitech/traQ/service/channel"
 	"github.com/traPtitech/traQ/service/counter"
 	"github.com/traPtitech/traQ/service/exevent"
+	"github.com/traPtitech/traQ/service/fcm"
 	"github.com/traPtitech/traQ/service/file"
 	"github.com/traPtitech/traQ/service/imaging"
 	"github.com/traPtitech/traQ/service/message"
@@ -39,6 +40,7 @@ func newServer(hub *hub.Hub, db *gorm.DB, repo repository.Repository, fs storage
 		userservice.NewService,
 		bot.NewService,
 		channel.InitChannelManager,
+		fcm.NewDeviceManager,
 		file.InitFileManager,
 		message.NewCache,
 		wire.Bind(new(channel.MessageCache), new(*message.Cache)),
@@ -79,7 +81,9 @@ func newServer(hub *hub.Hub, db *gorm.DB, repo repository.Repository, fs storage
 		provideQallSoundboard,
 		wire.Struct(new(service.Services), "*"),
 		wire.Struct(new(Server), "L", "SS", "Router", "Hub", "Repo"),
+		wire.Bind(new(repository.DeviceRepository), new(repository.Repository)),
 		wire.Bind(new(repository.FileRepository), new(repository.Repository)),
+		wire.Bind(new(repository.OgpCacheRepository), new(repository.Repository)),
 	)
 	return nil, nil
 }

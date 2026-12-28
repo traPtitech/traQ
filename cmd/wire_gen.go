@@ -17,6 +17,7 @@ import (
 	"github.com/traPtitech/traQ/service/channel"
 	"github.com/traPtitech/traQ/service/counter"
 	"github.com/traPtitech/traQ/service/exevent"
+	"github.com/traPtitech/traQ/service/fcm"
 	"github.com/traPtitech/traQ/service/file"
 	"github.com/traPtitech/traQ/service/imaging"
 	"github.com/traPtitech/traQ/service/message"
@@ -78,8 +79,9 @@ func newServer(hub2 *hub.Hub, db *gorm.DB, repo repository.Repository, fs storag
 		return nil, err
 	}
 	stampThrottler := exevent.NewStampThrottler(hub2, messageManager)
+	deviceManager := fcm.NewDeviceManager(repo, transactionManager)
 	firebaseCredentialsFilePathString := provideFirebaseCredentialsFilePathString(c2)
-	client, err := newFCMClientIfAvailable(repo, logger, unreadMessageCounter, firebaseCredentialsFilePathString)
+	client, err := newFCMClientIfAvailable(deviceManager, logger, unreadMessageCounter, firebaseCredentialsFilePathString)
 	if err != nil {
 		return nil, err
 	}
@@ -94,7 +96,7 @@ func newServer(hub2 *hub.Hub, db *gorm.DB, repo repository.Repository, fs storag
 	serverOriginString := provideServerOriginString(c2)
 	notificationService := notification.NewService(repo, manager, messageManager, fileManager, hub2, logger, client, wsStreamer, viewerManager, serverOriginString)
 	v := provideOGPConfig(c2)
-	ogpService, err := ogp.NewServiceImpl(repo, logger, v)
+	ogpService, err := ogp.NewServiceImpl(repo, transactionManager, logger, v)
 	if err != nil {
 		return nil, err
 	}
@@ -127,6 +129,7 @@ func newServer(hub2 *hub.Hub, db *gorm.DB, repo repository.Repository, fs storag
 		ThreadCounter:        threadCounter,
 		StampThrottler:       stampThrottler,
 		FCM:                  client,
+		FCMDevices:           deviceManager,
 		FileManager:          fileManager,
 		Imaging:              processor,
 		MessageManager:       messageManager,

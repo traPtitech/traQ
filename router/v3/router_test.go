@@ -29,6 +29,7 @@ import (
 	"github.com/traPtitech/traQ/router/extension"
 	"github.com/traPtitech/traQ/router/session"
 	"github.com/traPtitech/traQ/service/channel"
+	"github.com/traPtitech/traQ/service/fcm"
 	"github.com/traPtitech/traQ/service/file"
 	"github.com/traPtitech/traQ/service/imaging"
 	"github.com/traPtitech/traQ/service/message"
@@ -131,6 +132,7 @@ func TestMain(m *testing.M) {
 			ThumbnailMaxSize: image.Pt(360, 480),
 		})
 		env.FM, _ = file.InitFileManager(repo, tx, storage.NewInMemoryFileStorage(), env.IP, l.Named("FM"))
+		env.FCMDevices = fcm.NewDeviceManager(repo, tx)
 
 		// テスト用サーバー作成
 		e := echo.New()
@@ -157,6 +159,7 @@ func TestMain(m *testing.M) {
 			ChannelManager: env.CM,
 			MessageManager: env.MM,
 			Replacer:       mutil.NewReplacer(message.NewReplaceMapper(repo, env.CM)),
+			FCMDevices:     env.FCMDevices,
 			FileManager:    env.FM,
 			Logger:         l,
 			Imaging:        env.IP,
@@ -202,6 +205,7 @@ type Env struct {
 	Hub         *hub.Hub
 	SessStore   session.Store
 	StarService *star.Service
+	FCMDevices  *fcm.DeviceManager
 }
 
 // Setup テストセットアップ
