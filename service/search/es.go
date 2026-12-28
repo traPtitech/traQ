@@ -107,6 +107,9 @@ var esMapping = m{
 		"text": m{
 			"type":     "text",
 			"analyzer": "sudachi_analyzer",
+			"fields": m{
+				"literal": m{"type": "text", "analyzer": "literal_analyzer"},
+			},
 		},
 		"createdAt": m{
 			"type":   "date",
@@ -145,6 +148,7 @@ var esSetting = m{
 	"index": m{
 		"analysis": m{
 			"tokenizer": m{
+				"literal_tokenizer": m{"type": "ngram", "min_gram": 1, "max_gram": 1},
 				"sudachi_tokenizer": m{
 					"type": "sudachi_tokenizer",
 				},
@@ -156,6 +160,7 @@ var esSetting = m{
 				},
 			},
 			"analyzer": m{
+				"literal_analyzer": m{"type": "custom", "tokenizer": "literal_tokenizer"},
 				"sudachi_analyzer": m{
 					"tokenizer": "sudachi_tokenizer",
 					"type":      "custom",
@@ -273,10 +278,15 @@ func newSearchBody(andQueries []searchQuery) searchBody {
 	}
 }
 
+// ~N によるあいまい検索 (FUZZY) と近接検索 (NEAR/SLOP) は無効にする。
+const simpleQueryFlags = "AND|NOT|OR|PREFIX|PHRASE|PRECEDENCE|ESCAPE|WHITESPACE"
+
 type simpleQueryString struct {
-	Query           string   `json:"query"`
-	Fields          []string `json:"fields"`
-	DefaultOperator string   `json:"default_operator"`
+	Query            string   `json:"query"`
+	Fields           []string `json:"fields"`
+	DefaultOperator  string   `json:"default_operator"`
+	QuoteFieldSuffix string   `json:"quote_field_suffix"`
+	Flags            string   `json:"flags"`
 }
 
 type boolQuery struct {
@@ -304,11 +314,12 @@ func (e *esEngine) Do(ctx context.Context, q *Query) (Result, error) {
 
 	if q.Word.Valid {
 		body := simpleQueryString{
-			Query:           q.Word.V,
-			Fields:          []string{"text"},
-			DefaultOperator: "AND",
+			Query:            escapeQuotedParentheses(q.Word.V),
+			Fields:           []string{"text"},
+			DefaultOperator:  "AND",
+			QuoteFieldSuffix: ".literal",
+			Flags:            simpleQueryFlags,
 		}
-
 		musts = append(musts, searchQuery{"simple_query_string": body})
 	}
 

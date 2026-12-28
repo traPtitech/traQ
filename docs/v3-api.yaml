@@ -103,12 +103,20 @@ paths:
       parameters:
         - schema:
             type: string
+            maxLength: 1000
           in: query
           name: word
           description: |
-            検索ワード
-            Simple-Query-String-Syntaxをパースして検索します
-          example: '"phrase match" +(foo | bar) -baz'
+            検索文字列。
+            `"` で囲んだ文字列は、空白や記号も含めてそのまま検索します。
+            引用符内で `"` や `\` 自体を検索するには、それぞれ `\"`、`\\` と書きます。
+            例えば、`"a\"b"` で `a"b` を検索できます。
+
+            - NOT検索: 語句の前に `-` を付けて除外できます。
+            - AND検索: 語句の間を半角スペースまたは `+` で区切ることで、全ての語句を含む投稿を検索できます。
+            - OR検索: `|` で繋いだ語句のうち、少なくとも一つを含む投稿を検索できます。
+            - グループ: `()` を使って条件をまとめることができます。
+          example: '"release v1.2" +(foo | bar) -baz'
         - schema:
             type: string
             format: date-time

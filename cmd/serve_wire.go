@@ -44,6 +44,7 @@ func newServer(ctx context.Context, hub *hub.Hub, db *gorm.DB, repo repository.R
 		exevent.NewStampThrottler,
 		imaging.NewProcessor,
 		notification.NewService,
+		provideOGPConfig,
 		ogp.NewServiceImpl,
 		rbac2.New,
 		viewer.NewManager,
