@@ -40,6 +40,7 @@ import (
 	"github.com/traPtitech/traQ/service/rbac/role"
 	"github.com/traPtitech/traQ/service/search"
 	"github.com/traPtitech/traQ/service/stamp"
+	"github.com/traPtitech/traQ/service/stamppalette"
 	"github.com/traPtitech/traQ/service/star"
 	userservice "github.com/traPtitech/traQ/service/user"
 	"github.com/traPtitech/traQ/utils/gormzap"
@@ -128,6 +129,7 @@ func TestMain(m *testing.M) {
 		cache := message.NewCache(repo)
 		env.CM, _ = channel.InitChannelManager(repo, l.Named("CM"), tx, env.Hub, cache)
 		env.MM, _ = message.NewMessageManager(repo, env.CM, l.Named("MM"), tx, env.Hub, cache)
+		env.StampPaletteService = stamppalette.NewService(repo, tx, env.Hub)
 		env.StampService = stamp.NewService(repo, tx, env.Hub)
 		env.ClipService = clip.NewService(repo, tx, env.Hub)
 		env.StarService = star.NewService(repo, tx, env.Hub)
@@ -155,22 +157,23 @@ func TestMain(m *testing.M) {
 			panic(err)
 		}
 		handlers := &Handlers{
-			Soundboard:     soundboard,
-			Users:          env.Users,
-			StampService:   env.StampService,
-			ClipService:    env.ClipService,
-			StarService:    env.StarService,
-			RBAC:           r,
-			Repo:           env.Repository,
-			BotManager:     env.BotManager,
-			SessStore:      env.SessStore,
-			ChannelManager: env.CM,
-			MessageManager: env.MM,
-			Replacer:       mutil.NewReplacer(message.NewReplaceMapper(repo, env.CM)),
-			FCMDevices:     env.FCMDevices,
-			FileManager:    env.FM,
-			Logger:         l,
-			Imaging:        env.IP,
+			Soundboard:          soundboard,
+			Users:               env.Users,
+			StampService:        env.StampService,
+			ClipService:         env.ClipService,
+			StarService:         env.StarService,
+			StampPaletteService: env.StampPaletteService,
+			RBAC:                r,
+			Repo:                env.Repository,
+			BotManager:          env.BotManager,
+			SessStore:           env.SessStore,
+			ChannelManager:      env.CM,
+			MessageManager:      env.MM,
+			Replacer:            mutil.NewReplacer(message.NewReplaceMapper(repo, env.CM)),
+			FCMDevices:          env.FCMDevices,
+			FileManager:         env.FM,
+			Logger:              l,
+			Imaging:             env.IP,
 			Config: Config{
 				Version:         "version",
 				Revision:        "revision",
@@ -201,22 +204,23 @@ func TestMain(m *testing.M) {
 }
 
 type Env struct {
-	Users        *userservice.Service
-	ClipService  *clip.Service
-	Server       *httptest.Server
-	DB           *gorm.DB
-	Repository   repository.Repository
-	CM           channel.Manager
-	MM           message.Manager
-	FM           file.Manager
-	IP           imaging.Processor
-	SE           search.Engine
-	Hub          *hub.Hub
-	SessStore    session.Store
-	StarService  *star.Service
-	FCMDevices   *fcm.DeviceManager
-	StampService *stamp.Service
-	BotManager   *bot.Manager
+	Users               *userservice.Service
+	ClipService         *clip.Service
+	Server              *httptest.Server
+	DB                  *gorm.DB
+	Repository          repository.Repository
+	CM                  channel.Manager
+	MM                  message.Manager
+	FM                  file.Manager
+	IP                  imaging.Processor
+	SE                  search.Engine
+	Hub                 *hub.Hub
+	SessStore           session.Store
+	StarService         *star.Service
+	FCMDevices          *fcm.DeviceManager
+	StampService        *stamp.Service
+	BotManager          *bot.Manager
+	StampPaletteService *stamppalette.Service
 }
 
 // Setup テストセットアップ
@@ -408,7 +412,7 @@ func (env *Env) CreateStampPalette(t *testing.T, creator uuid.UUID, name string,
 	if name == rand {
 		name = random.AlphaNumeric(20)
 	}
-	sp, err := env.Repository.CreateStampPalette(context.TODO(), name, "desc", stamps, creator)
+	sp, err := env.StampPaletteService.Create(context.TODO(), name, "desc", stamps, creator)
 	require.NoError(t, err)
 	return sp
 }

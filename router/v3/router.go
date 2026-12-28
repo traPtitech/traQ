@@ -27,6 +27,7 @@ import (
 	"github.com/traPtitech/traQ/service/rbac/permission"
 	"github.com/traPtitech/traQ/service/search"
 	"github.com/traPtitech/traQ/service/stamp"
+	"github.com/traPtitech/traQ/service/stamppalette"
 	"github.com/traPtitech/traQ/service/star"
 	userservice "github.com/traPtitech/traQ/service/user"
 	"github.com/traPtitech/traQ/service/viewer"
@@ -36,32 +37,33 @@ import (
 )
 
 type Handlers struct {
-	Users          *userservice.Service
-	StampService   *stamp.Service
-	ClipService    *clip.Service
-	StarService    *star.Service
-	RBAC           rbac.RBAC
-	Repo           repository.Repository
-	WS             *ws.Streamer
-	BotWS          *botWS.Streamer
-	BotManager     *bot.Manager
-	Logger         *zap.Logger
-	OC             *counter.OnlineCounter
-	OGP            ogp.Service
-	OIDC           *oidc.Service
-	VM             *viewer.Manager
-	WebRTC         *webrtcv3.Manager
-	Imaging        imaging.Processor
-	SessStore      session.Store
-	SearchEngine   search.Engine
-	ChannelManager channel.Manager
-	MessageManager message.Manager
-	FCMDevices     *fcm.DeviceManager
-	FileManager    file.Manager
-	Replacer       *mutil.Replacer
-	NonceManager   *mutil.NonceManager
-	Soundboard     qall.Soundboard
-	QallRepo       qall.RoomStateManager
+	Users               *userservice.Service
+	StampService        *stamp.Service
+	ClipService         *clip.Service
+	StarService         *star.Service
+	StampPaletteService *stamppalette.Service
+	RBAC                rbac.RBAC
+	Repo                repository.Repository
+	WS                  *ws.Streamer
+	BotWS               *botWS.Streamer
+	BotManager          *bot.Manager
+	Logger              *zap.Logger
+	OC                  *counter.OnlineCounter
+	OGP                 ogp.Service
+	OIDC                *oidc.Service
+	VM                  *viewer.Manager
+	WebRTC              *webrtcv3.Manager
+	Imaging             imaging.Processor
+	SessStore           session.Store
+	SearchEngine        search.Engine
+	ChannelManager      channel.Manager
+	MessageManager      message.Manager
+	FCMDevices          *fcm.DeviceManager
+	FileManager         file.Manager
+	Replacer            *mutil.Replacer
+	NonceManager        *mutil.NonceManager
+	Soundboard          qall.Soundboard
+	QallRepo            qall.RoomStateManager
 	Config
 }
 
@@ -305,7 +307,7 @@ func (h *Handlers) Setup(e *echo.Group) {
 		{
 			apiStampPalettes.GET("", h.GetStampPalettes, requires(permission.GetStampPalette))
 			apiStampPalettes.POST("", h.CreateStampPalette, requires(permission.CreateStampPalette))
-			apiStampPalettesPID := apiStampPalettes.Group("/:paletteID", retrieve.StampPalettesID())
+			apiStampPalettesPID := apiStampPalettes.Group("/:paletteID", retrieve.StampPalettesID(h.StampPaletteService))
 			{
 				apiStampPalettesPID.GET("", h.GetStampPalette, requires(permission.GetStampPalette))
 				apiStampPalettesPID.PATCH("", h.EditStampPalette, requires(permission.EditStampPalette))

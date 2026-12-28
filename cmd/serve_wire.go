@@ -27,6 +27,7 @@ import (
 	rbac2 "github.com/traPtitech/traQ/service/rbac"
 	"github.com/traPtitech/traQ/service/session"
 	"github.com/traPtitech/traQ/service/stamp"
+	"github.com/traPtitech/traQ/service/stamppalette"
 	"github.com/traPtitech/traQ/service/star"
 	userservice "github.com/traPtitech/traQ/service/user"
 	"github.com/traPtitech/traQ/service/viewer"
@@ -50,6 +51,8 @@ func newServer(hub *hub.Hub, db *gorm.DB, repo repository.Repository, fs storage
 		message.NewMessageManager,
 		message.NewReplaceMapper,
 		mutil.NewReplacer,
+		stamppalette.NewService,
+		wire.Bind(new(repository.StampPaletteRepository), new(repository.Repository)),
 		stamp.NewService,
 		wire.Bind(new(repository.StampRepository), new(repository.Repository)),
 		clip.NewService,

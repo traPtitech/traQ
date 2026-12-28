@@ -13,6 +13,7 @@ import (
 	"github.com/traPtitech/traQ/service/file"
 	"github.com/traPtitech/traQ/service/message"
 	"github.com/traPtitech/traQ/service/stamp"
+	"github.com/traPtitech/traQ/service/stamppalette"
 )
 
 // ParamRetriever リクエストパスパラメータで指定された各種エンティティをrepositoryから取得するミドルウェア
@@ -87,7 +88,7 @@ func (pr *ParamRetriever) error(err error) error {
 			return herror.NotFound()
 		case file.ErrNotFound:
 			return herror.NotFound()
-		case bot.ErrNotFound, message.ErrNotFound, clip.ErrNotFound, stamp.ErrNotFound:
+		case bot.ErrNotFound, message.ErrNotFound, clip.ErrNotFound, stamp.ErrNotFound, stamppalette.ErrNotFound:
 			return herror.NotFound()
 		}
 		return herror.InternalServerError(err)
@@ -156,9 +157,9 @@ func (pr *ParamRetriever) StampID(stamps *stamp.Service, checkOnly bool) echo.Mi
 }
 
 // StampPalettesID リクエストURLの`paletteID`パラメータからStampPaletteを取り出す
-func (pr *ParamRetriever) StampPalettesID() echo.MiddlewareFunc {
+func (pr *ParamRetriever) StampPalettesID(palettes *stamppalette.Service) echo.MiddlewareFunc {
 	return pr.byUUID(consts.ParamStampPaletteID, consts.KeyParamStampPalette, func(c *echo.Context, v uuid.UUID) (interface{}, error) {
-		return pr.repo.GetStampPalette(c.Request().Context(), v)
+		return palettes.Get(c.Request().Context(), v)
 	})
 }
 

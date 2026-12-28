@@ -18,6 +18,7 @@ import (
 	"github.com/traPtitech/traQ/service/rbac"
 	"github.com/traPtitech/traQ/service/search"
 	"github.com/traPtitech/traQ/service/stamp"
+	"github.com/traPtitech/traQ/service/stamppalette"
 	"github.com/traPtitech/traQ/service/star"
 	userservice "github.com/traPtitech/traQ/service/user"
 	"github.com/traPtitech/traQ/service/viewer"
@@ -29,6 +30,7 @@ import (
 type Services struct {
 	Replacer             *mutil.Replacer
 	Users                *userservice.Service
+	StampPaletteService  *stamppalette.Service
 	StampService         *stamp.Service
 	ClipService          *clip.Service
 	StarService          *star.Service
