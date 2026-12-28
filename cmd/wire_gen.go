@@ -24,6 +24,7 @@ import (
 	"github.com/traPtitech/traQ/service/ogp"
 	"github.com/traPtitech/traQ/service/rbac"
 	"github.com/traPtitech/traQ/service/session"
+	"github.com/traPtitech/traQ/service/star"
 	"github.com/traPtitech/traQ/service/user"
 	"github.com/traPtitech/traQ/service/viewer"
 	"github.com/traPtitech/traQ/service/webrtcv3"
@@ -42,6 +43,7 @@ import (
 
 func newServer(hub2 *hub.Hub, db *gorm.DB, repo repository.Repository, fs storage.FileStorage, logger *zap.Logger, c2 *Config) (*Server, error) {
 	transactionManager := gorm2.NewTransactionManager(db)
+	starService := star.NewService(repo, transactionManager, hub2)
 	userService := user.NewService(repo, transactionManager, hub2)
 	cache := message.NewCache(repo)
 	manager, err := channel.InitChannelManager(repo, logger, transactionManager, hub2, cache)
@@ -114,6 +116,7 @@ func newServer(hub2 *hub.Hub, db *gorm.DB, repo repository.Repository, fs storag
 	services := &service.Services{
 		Replacer:             replacer,
 		Users:                userService,
+		StarService:          starService,
 		BOT:                  botService,
 		ChannelManager:       manager,
 		OnlineCounter:        onlineCounter,

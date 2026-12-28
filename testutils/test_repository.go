@@ -1245,18 +1245,16 @@ func (repo *TestRepository) AddStar(_ context.Context, userID, channelID uuid.UU
 	return nil
 }
 
-func (repo *TestRepository) RemoveStar(_ context.Context, userID, channelID uuid.UUID) error {
+func (repo *TestRepository) RemoveStar(_ context.Context, userID, channelID uuid.UUID) (bool, error) {
 	if userID == uuid.Nil || channelID == uuid.Nil {
-		return repository.ErrNilID
+		return false, repository.ErrNilID
 	}
 	repo.StarsLock.Lock()
-	chMap, ok := repo.Stars[userID]
-	if ok {
-		delete(chMap, channelID)
-		repo.Stars[userID] = chMap
-	}
-	repo.StarsLock.Unlock()
-	return nil
+	defer repo.StarsLock.Unlock()
+	chMap := repo.Stars[userID]
+	_, removed := chMap[channelID]
+	delete(chMap, channelID)
+	return removed, nil
 }
 
 func (repo *TestRepository) GetStaredChannels(_ context.Context, userID uuid.UUID) ([]uuid.UUID, error) {

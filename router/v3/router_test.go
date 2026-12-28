@@ -36,6 +36,7 @@ import (
 	"github.com/traPtitech/traQ/service/rbac"
 	"github.com/traPtitech/traQ/service/rbac/role"
 	"github.com/traPtitech/traQ/service/search"
+	"github.com/traPtitech/traQ/service/star"
 	userservice "github.com/traPtitech/traQ/service/user"
 	"github.com/traPtitech/traQ/utils/gormzap"
 	mutil "github.com/traPtitech/traQ/utils/message"
@@ -123,6 +124,7 @@ func TestMain(m *testing.M) {
 		cache := message.NewCache(repo)
 		env.CM, _ = channel.InitChannelManager(repo, l.Named("CM"), tx, env.Hub, cache)
 		env.MM, _ = message.NewMessageManager(repo, env.CM, l.Named("MM"), tx, env.Hub, cache)
+		env.StarService = star.NewService(repo, tx, env.Hub)
 		env.IP = imaging.NewProcessor(imaging.Config{
 			MaxPixels:        1000 * 1000,
 			Concurrency:      1,
@@ -147,6 +149,7 @@ func TestMain(m *testing.M) {
 		handlers := &Handlers{
 			Soundboard:     soundboard,
 			Users:          env.Users,
+			StarService:    env.StarService,
 			RBAC:           r,
 			Repo:           env.Repository,
 			Hub:            env.Hub,
@@ -187,17 +190,18 @@ func TestMain(m *testing.M) {
 }
 
 type Env struct {
-	Users      *userservice.Service
-	Server     *httptest.Server
-	DB         *gorm.DB
-	Repository repository.Repository
-	CM         channel.Manager
-	MM         message.Manager
-	FM         file.Manager
-	IP         imaging.Processor
-	SE         search.Engine
-	Hub        *hub.Hub
-	SessStore  session.Store
+	Users       *userservice.Service
+	Server      *httptest.Server
+	DB          *gorm.DB
+	Repository  repository.Repository
+	CM          channel.Manager
+	MM          message.Manager
+	FM          file.Manager
+	IP          imaging.Processor
+	SE          search.Engine
+	Hub         *hub.Hub
+	SessStore   session.Store
+	StarService *star.Service
 }
 
 // Setup テストセットアップ
@@ -333,7 +337,7 @@ func (env *Env) CreateThread(t *testing.T, userID, channelID uuid.UUID) *model.T
 // AddStar 指定したチャンネルをスターします
 func (env *Env) AddStar(t *testing.T, userID, channelID uuid.UUID) {
 	t.Helper()
-	require.NoError(t, env.Repository.AddStar(context.TODO(), userID, channelID))
+	require.NoError(t, env.StarService.Add(context.TODO(), userID, channelID))
 }
 
 // CreateDMChannel DMチャンネルを必ず作成します

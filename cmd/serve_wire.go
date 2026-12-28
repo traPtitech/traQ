@@ -24,6 +24,7 @@ import (
 	"github.com/traPtitech/traQ/service/ogp"
 	rbac2 "github.com/traPtitech/traQ/service/rbac"
 	"github.com/traPtitech/traQ/service/session"
+	"github.com/traPtitech/traQ/service/star"
 	userservice "github.com/traPtitech/traQ/service/user"
 	"github.com/traPtitech/traQ/service/viewer"
 	"github.com/traPtitech/traQ/service/webrtcv3"
@@ -44,6 +45,8 @@ func newServer(hub *hub.Hub, db *gorm.DB, repo repository.Repository, fs storage
 		message.NewMessageManager,
 		message.NewReplaceMapper,
 		mutil.NewReplacer,
+		star.NewService,
+		wire.Bind(new(repository.StarRepository), new(repository.Repository)),
 		counter.NewOnlineCounter,
 		counter.NewUnreadMessageCounter,
 		counter.NewMessageCounter,

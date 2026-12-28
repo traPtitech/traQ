@@ -44,6 +44,7 @@ func newRouter(hub2 *hub.Hub, sessions *session.Service, repo repository.Reposit
 		Replacer:       replacer,
 		EmojiCache:     emojiCache,
 	}
+	starService := ss.StarService
 	streamer := ss.WS
 	wsStreamer := ss.BotWS
 	onlineCounter := ss.OnlineCounter
@@ -59,6 +60,7 @@ func newRouter(hub2 *hub.Hub, sessions *session.Service, repo repository.Reposit
 	v3Config := provideV3Config(config)
 	v3Handlers := &v3.Handlers{
 		Users:          userService,
+		StarService:    starService,
 		RBAC:           rbac,
 		Repo:           repo,
 		WS:             streamer,
