@@ -15,7 +15,6 @@ import (
 	"github.com/skip2/go-qrcode"
 
 	"github.com/traPtitech/traQ/model"
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/consts"
 	"github.com/traPtitech/traQ/router/extension"
 	"github.com/traPtitech/traQ/router/extension/herror"
@@ -25,6 +24,7 @@ import (
 	"github.com/traPtitech/traQ/service/file"
 	"github.com/traPtitech/traQ/service/oidc"
 	"github.com/traPtitech/traQ/service/rbac/role"
+	userservice "github.com/traPtitech/traQ/service/user"
 	jwt2 "github.com/traPtitech/traQ/utils/jwt"
 	"github.com/traPtitech/traQ/utils/optional"
 	"github.com/traPtitech/traQ/utils/validator"
@@ -70,10 +70,10 @@ func (h *Handlers) CreateUser(c *echo.Context) error {
 		return herror.InternalServerError(err)
 	}
 
-	user, err := h.Repo.CreateUser(c.Request().Context(), repository.CreateUserArgs{Name: req.Name, Password: req.Password.ValueOrZero(), Role: role.User, IconFileID: iconFileID})
+	user, err := h.Users.Create(c.Request().Context(), userservice.CreateArgs{Name: req.Name, Password: req.Password.ValueOrZero(), Role: role.User, IconFileID: iconFileID})
 	if err != nil {
 		switch err {
-		case repository.ErrAlreadyExists:
+		case userservice.ErrAlreadyExists:
 			return herror.Conflict("name conflicts")
 		default:
 			return herror.InternalServerError(err)
@@ -167,13 +167,13 @@ func (h *Handlers) EditMe(c *echo.Context) error {
 		}
 	}
 
-	args := repository.UpdateUserArgs{
+	args := userservice.UpdateArgs{
 		DisplayName: req.DisplayName,
 		TwitterID:   req.TwitterID,
 		Bio:         req.Bio,
 		HomeChannel: req.HomeChannel,
 	}
-	if err := h.Repo.UpdateUser(c.Request().Context(), userID, args); err != nil {
+	if err := h.Users.Update(c.Request().Context(), userID, args); err != nil {
 		return herror.InternalServerError(err)
 	}
 
@@ -207,7 +207,7 @@ func (h *Handlers) PutMyPassword(c *echo.Context) error {
 		return herror.Unauthorized("password is wrong")
 	}
 
-	return utils.ChangeUserPassword(c, h.Repo, h.SessStore, user.GetID(), req.NewPassword)
+	return utils.ChangeUserPassword(c, h.Users, h.SessStore, user.GetID(), req.NewPassword)
 }
 
 // GetMyQRCode GET /users/me/qr-code
@@ -248,7 +248,7 @@ func (h *Handlers) GetUserIcon(c *echo.Context) error {
 
 // ChangeUserIcon PUT /users/:userID/icon
 func (h *Handlers) ChangeUserIcon(c *echo.Context) error {
-	return utils.ChangeUserIcon(h.Imaging, c, h.Repo, h.FileManager, getParamAsUUID(c, consts.ParamUserID))
+	return utils.ChangeUserIcon(h.Imaging, c, h.Users, h.FileManager, getParamAsUUID(c, consts.ParamUserID))
 }
 
 // GetMyIcon GET /users/me/icon
@@ -258,7 +258,7 @@ func (h *Handlers) GetMyIcon(c *echo.Context) error {
 
 // ChangeMyIcon PUT /users/me/icon
 func (h *Handlers) ChangeMyIcon(c *echo.Context) error {
-	return utils.ChangeUserIcon(h.Imaging, c, h.Repo, h.FileManager, getRequestUserID(c))
+	return utils.ChangeUserIcon(h.Imaging, c, h.Users, h.FileManager, getRequestUserID(c))
 }
 
 // GetMyStampHistoryRequest GET /users/me/stamp-history リクエストクエリ
@@ -367,7 +367,7 @@ func (h *Handlers) ChangeUserPassword(c *echo.Context) error {
 	if err := bindAndValidate(c, &req); err != nil {
 		return err
 	}
-	return utils.ChangeUserPassword(c, h.Repo, h.SessStore, getParamAsUUID(c, consts.ParamUserID), req.NewPassword)
+	return utils.ChangeUserPassword(c, h.Users, h.SessStore, getParamAsUUID(c, consts.ParamUserID), req.NewPassword)
 }
 
 // GetUser GET /users/:userID
@@ -413,7 +413,7 @@ func (h *Handlers) EditUser(c *echo.Context) error {
 		return err
 	}
 
-	args := repository.UpdateUserArgs{
+	args := userservice.UpdateArgs{
 		DisplayName: req.DisplayName,
 		TwitterID:   req.TwitterID,
 		Role:        req.Role,
@@ -424,7 +424,7 @@ func (h *Handlers) EditUser(c *echo.Context) error {
 		deactivate = req.State.V == model.UserAccountStatusDeactivated.Int()
 	}
 
-	if err := h.Repo.UpdateUser(c.Request().Context(), userID, args); err != nil {
+	if err := h.Users.Update(c.Request().Context(), userID, args); err != nil {
 		return herror.InternalServerError(err)
 	}
 	// 凍結の際

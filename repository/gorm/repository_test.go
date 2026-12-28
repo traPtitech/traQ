@@ -206,7 +206,12 @@ func mustMakeUser(t *testing.T, repo repository.Repository, userName string, use
 	}
 	// パスワード無し・アイコンファイルは実際には存在しないことに注意
 	iconUUID := mustGenerateUUID(useUUIDv4)
-	u, err := repo.CreateUser(context.TODO(), repository.CreateUserArgs{Name: userName, Role: role.User, IconFileID: iconUUID})
+	var u *model.User
+	err := NewTransactionManager(getDB(repo)).WithinTransaction(t.Context(), func(ctx context.Context) error {
+		var err error
+		u, err = repo.CreateUser(ctx, repository.CreateUserArgs{Name: userName, Role: role.User, IconFileID: iconUUID})
+		return err
+	})
 	require.NoError(t, err)
 	return u
 }

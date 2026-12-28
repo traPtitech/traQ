@@ -12,12 +12,12 @@ import (
 	"github.com/labstack/echo/v5"
 
 	"github.com/traPtitech/traQ/model"
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/consts"
 	"github.com/traPtitech/traQ/router/extension/herror"
 	"github.com/traPtitech/traQ/router/session"
 	"github.com/traPtitech/traQ/service/file"
 	imaging2 "github.com/traPtitech/traQ/service/imaging"
+	userservice "github.com/traPtitech/traQ/service/user"
 	"github.com/traPtitech/traQ/utils/optional"
 )
 
@@ -26,14 +26,14 @@ func attachmentContentDisposition(filename string) string {
 }
 
 // ChangeUserIcon userIDのユーザーのアイコン画像を変更する
-func ChangeUserIcon(p imaging2.Processor, c *echo.Context, repo repository.Repository, m file.Manager, userID uuid.UUID) error {
+func ChangeUserIcon(p imaging2.Processor, c *echo.Context, users *userservice.Service, m file.Manager, userID uuid.UUID) error {
 	iconID, err := SaveUploadIconImage(p, c, m, "file")
 	if err != nil {
 		return err
 	}
 
 	// アイコン変更
-	if err := repo.UpdateUser(c.Request().Context(), userID, repository.UpdateUserArgs{IconFileID: optional.From(iconID)}); err != nil {
+	if err := users.Update(c.Request().Context(), userID, userservice.UpdateArgs{IconFileID: optional.From(iconID)}); err != nil {
 		return herror.InternalServerError(err)
 	}
 
@@ -65,8 +65,8 @@ func ServeUserIcon(c *echo.Context, fm file.Manager, user model.UserInfo) error 
 }
 
 // ChangeUserPassword userIDのユーザーのパスワードを変更する
-func ChangeUserPassword(c *echo.Context, repo repository.Repository, seStore session.Store, userID uuid.UUID, newPassword string) error {
-	if err := repo.UpdateUser(c.Request().Context(), userID, repository.UpdateUserArgs{Password: optional.From(newPassword)}); err != nil {
+func ChangeUserPassword(c *echo.Context, users *userservice.Service, seStore session.Store, userID uuid.UUID, newPassword string) error {
+	if err := users.Update(c.Request().Context(), userID, userservice.UpdateArgs{Password: optional.From(newPassword)}); err != nil {
 		return herror.InternalServerError(err)
 	}
 

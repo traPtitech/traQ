@@ -10,9 +10,9 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/session"
 	"github.com/traPtitech/traQ/service/file"
+	userservice "github.com/traPtitech/traQ/service/user"
 	"github.com/traPtitech/traQ/utils/jsonutil"
 )
 
@@ -24,7 +24,7 @@ const (
 
 type SlackProvider struct {
 	config    SlackProviderConfig
-	repo      repository.Repository
+	users     *userservice.Service
 	fm        file.Manager
 	logger    *zap.Logger
 	sessStore session.Store
@@ -97,10 +97,10 @@ func (u *slackUserInfo) IsLoginAllowedUser() bool {
 	return u.teamID == u.p.config.AllowedTeamID
 }
 
-func NewSlackProvider(repo repository.Repository, fm file.Manager, logger *zap.Logger, sessStore session.Store, config SlackProviderConfig) *SlackProvider {
+func NewSlackProvider(users *userservice.Service, fm file.Manager, logger *zap.Logger, sessStore session.Store, config SlackProviderConfig) *SlackProvider {
 	return &SlackProvider{
 		config:    config,
-		repo:      repo,
+		users:     users,
 		fm:        fm,
 		logger:    logger,
 		sessStore: sessStore,
@@ -119,7 +119,7 @@ func (p *SlackProvider) LoginHandler(c *echo.Context) error {
 }
 
 func (p *SlackProvider) CallbackHandler(c *echo.Context) error {
-	return defaultCallbackHandler(p, &p.oa2, p.repo, p.fm, p.sessStore, p.config.RegisterUserIfNotFound)(c)
+	return defaultCallbackHandler(p, &p.oa2, p.users, p.fm, p.sessStore, p.config.RegisterUserIfNotFound)(c)
 }
 
 func (p *SlackProvider) FetchUserInfo(t *oauth2.Token) (UserInfo, error) {

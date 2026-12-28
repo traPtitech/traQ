@@ -56,6 +56,7 @@ func TestMain(m *testing.M) {
 		env := &Env{}
 		env.Repository = testutils.NewTestRepository()
 		env.Hub = hub.New()
+
 		env.SessStore = session.NewMemorySessionStore()
 		env.RBAC = testutils.NewTestRBAC()
 		tx := &testutils.TransactionManager{}
@@ -69,15 +70,15 @@ func TestMain(m *testing.M) {
 		})
 		env.FileManager, _ = file.InitFileManager(env.Repository, tx, storage.NewInMemoryFileStorage(), env.ImageProcessor, zap.NewNop())
 
-		users := userservice.NewService(env.Repository, tx, env.Hub)
+		env.Users = userservice.NewService(env.Repository, tx, env.Hub)
 		e := echo.New()
 		e.JSONSerializer = extension.JSONSerializer{}
 		e.HTTPErrorHandler = extension.ErrorHandler(zap.NewNop())
-		e.Use(extension.Wrap(users, env.ChannelManager))
+		e.Use(extension.Wrap(env.Users, env.ChannelManager))
 
-		stamps := stamp.NewService(env.Repository, &testutils.TransactionManager{}, env.Hub)
+		stamps := stamp.NewService(env.Repository, tx, env.Hub)
 		handlers := &Handlers{
-			Users:          users,
+			Users:          env.Users,
 			StampService:   stamps,
 			EmojiCache:     NewEmojiCache(stamps),
 			RBAC:           env.RBAC,
@@ -104,6 +105,7 @@ func TestMain(m *testing.M) {
 }
 
 type Env struct {
+	Users          *userservice.Service
 	Server         *httptest.Server
 	Repository     repository.Repository
 	Hub            *hub.Hub
@@ -165,7 +167,7 @@ func (env *Env) mustMakeUser(t *testing.T, userName string) model.UserInfo {
 		userName = random.AlphaNumeric(32)
 	}
 	// パスワード無し・アイコンファイルは実際には存在しないことに注意
-	u, err := env.Repository.CreateUser(context.TODO(), repository.CreateUserArgs{Name: userName, Role: role.User, IconFileID: uuid.Must(uuid.NewV4())})
+	u, err := env.Users.Create(context.TODO(), userservice.CreateArgs{Name: userName, Role: role.User, IconFileID: uuid.Must(uuid.NewV4())})
 	require.NoError(t, err)
 	return u
 }

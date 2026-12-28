@@ -63,22 +63,22 @@ Preferred-Languages: ja,en`)
 	// 外部authハンドラ
 	extAuth := api.Group("/auth")
 	if config.ExternalAuth.GitHub.Valid() {
-		p := auth.NewGithubProvider(repo, ss.FileManager, logger.Named("ext_auth"), r.sessStore, config.ExternalAuth.GitHub)
+		p := auth.NewGithubProvider(ss.Users, ss.FileManager, logger.Named("ext_auth"), r.sessStore, config.ExternalAuth.GitHub)
 		extAuth.GET("/github", p.LoginHandler)
 		extAuth.GET("/github/callback", p.CallbackHandler)
 	}
 	if config.ExternalAuth.Google.Valid() {
-		p := auth.NewGoogleProvider(repo, ss.FileManager, logger.Named("ext_auth"), r.sessStore, config.ExternalAuth.Google)
+		p := auth.NewGoogleProvider(ss.Users, ss.FileManager, logger.Named("ext_auth"), r.sessStore, config.ExternalAuth.Google)
 		extAuth.GET("/google", p.LoginHandler)
 		extAuth.GET("/google/callback", p.CallbackHandler)
 	}
 	if config.ExternalAuth.TraQ.Valid() {
-		p := auth.NewTraQProvider(repo, ss.FileManager, logger.Named("ext_auth"), r.sessStore, config.ExternalAuth.TraQ)
+		p := auth.NewTraQProvider(ss.Users, ss.FileManager, logger.Named("ext_auth"), r.sessStore, config.ExternalAuth.TraQ)
 		extAuth.GET("/traq", p.LoginHandler)
 		extAuth.GET("/traq/callback", p.CallbackHandler)
 	}
 	if config.ExternalAuth.OIDC.Valid() {
-		p, err := auth.NewOIDCProvider(repo, ss.FileManager, logger.Named("ext_auth"), r.sessStore, config.ExternalAuth.OIDC)
+		p, err := auth.NewOIDCProvider(ss.Users, ss.FileManager, logger.Named("ext_auth"), r.sessStore, config.ExternalAuth.OIDC)
 		if err != nil {
 			panic(err)
 		}
@@ -86,7 +86,7 @@ Preferred-Languages: ja,en`)
 		extAuth.GET("/oidc/callback", p.CallbackHandler)
 	}
 	if config.ExternalAuth.Slack.Valid() {
-		p := auth.NewSlackProvider(repo, ss.FileManager, logger.Named("ext_auth"), r.sessStore, config.ExternalAuth.Slack)
+		p := auth.NewSlackProvider(ss.Users, ss.FileManager, logger.Named("ext_auth"), r.sessStore, config.ExternalAuth.Slack)
 		extAuth.GET("/slack", p.LoginHandler)
 		extAuth.GET("/slack/callback", p.CallbackHandler)
 	}

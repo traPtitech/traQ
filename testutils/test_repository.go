@@ -99,7 +99,7 @@ func NewTestRepository() *TestRepository {
 	return r
 }
 
-func (repo *TestRepository) CreateUser(_ context.Context, args repository.CreateUserArgs) (model.UserInfo, error) {
+func (repo *TestRepository) CreateUser(_ context.Context, args repository.CreateUserArgs) (*model.User, error) {
 	repo.UsersLock.Lock()
 	defer repo.UsersLock.Unlock()
 
@@ -264,21 +264,21 @@ func (repo *TestRepository) UserExists(_ context.Context, id uuid.UUID) (bool, e
 	return ok, nil
 }
 
-func (repo *TestRepository) UpdateUser(_ context.Context, id uuid.UUID, args repository.UpdateUserArgs) error {
+func (repo *TestRepository) UpdateUser(_ context.Context, id uuid.UUID, args repository.UpdateUserArgs) (*model.User, error) {
 	if id == uuid.Nil {
-		return repository.ErrNilID
+		return nil, repository.ErrNilID
 	}
 	repo.UsersLock.Lock()
 	defer repo.UsersLock.Unlock()
 
 	u, ok := repo.Users[id]
 	if !ok {
-		return repository.ErrNotFound
+		return nil, repository.ErrNotFound
 	}
 
 	if args.DisplayName.Valid {
 		if utf8.RuneCountInString(args.DisplayName.V) > 64 {
-			return repository.ArgError("args.DisplayName", "DisplayName must be shorter than 64 characters")
+			return nil, repository.ArgError("args.DisplayName", "DisplayName must be shorter than 64 characters")
 		}
 		u.DisplayName = args.DisplayName.V
 		u.UpdatedAt = time.Now()
@@ -292,7 +292,7 @@ func (repo *TestRepository) UpdateUser(_ context.Context, id uuid.UUID, args rep
 	}
 	if args.TwitterID.Valid {
 		if len(args.TwitterID.V) > 0 && !validator.TwitterIDRegex.MatchString(args.TwitterID.V) {
-			return repository.ArgError("args.TwitterID", "invalid TwitterID")
+			return nil, repository.ArgError("args.TwitterID", "invalid TwitterID")
 		}
 		u.Profile.TwitterID = args.TwitterID.V
 		u.Profile.UpdatedAt = time.Now()
@@ -311,8 +311,10 @@ func (repo *TestRepository) UpdateUser(_ context.Context, id uuid.UUID, args rep
 	}
 
 	repo.Users[id] = u
-	return nil
+	return &u, nil
 }
+
+func (repo *TestRepository) InvalidateUserCache(uuid.UUID) {}
 
 func (repo *TestRepository) CreateUserGroup(_ context.Context, name, description, gType string, adminID, iconFileID uuid.UUID) (*model.UserGroup, error) {
 	g := model.UserGroup{

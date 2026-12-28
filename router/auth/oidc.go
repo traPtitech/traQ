@@ -15,9 +15,9 @@ import (
 	"golang.org/x/exp/utf8string"
 	"golang.org/x/oauth2"
 
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/session"
 	"github.com/traPtitech/traQ/service/file"
+	userservice "github.com/traPtitech/traQ/service/user"
 	"github.com/traPtitech/traQ/utils/optional"
 )
 
@@ -28,7 +28,7 @@ const (
 
 type OIDCProvider struct {
 	config    OIDCProviderConfig
-	repo      repository.Repository
+	users     *userservice.Service
 	fm        file.Manager
 	logger    *zap.Logger
 	oa2       oauth2.Config
@@ -111,14 +111,14 @@ func (u *oidcUserInfo) IsLoginAllowedUser() bool {
 	return true // TODO
 }
 
-func NewOIDCProvider(repo repository.Repository, fm file.Manager, logger *zap.Logger, sessStore session.Store, config OIDCProviderConfig) (*OIDCProvider, error) {
+func NewOIDCProvider(users *userservice.Service, fm file.Manager, logger *zap.Logger, sessStore session.Store, config OIDCProviderConfig) (*OIDCProvider, error) {
 	p, err := oidc.NewProvider(context.Background(), config.Issuer)
 	if err != nil {
 		return nil, err
 	}
 
 	return &OIDCProvider{
-		repo:      repo,
+		users:     users,
 		fm:        fm,
 		config:    config,
 		logger:    logger,
@@ -139,7 +139,7 @@ func (p *OIDCProvider) LoginHandler(c *echo.Context) error {
 }
 
 func (p *OIDCProvider) CallbackHandler(c *echo.Context) error {
-	return defaultCallbackHandler(p, &p.oa2, p.repo, p.fm, p.sessStore, p.config.RegisterUserIfNotFound)(c)
+	return defaultCallbackHandler(p, &p.oa2, p.users, p.fm, p.sessStore, p.config.RegisterUserIfNotFound)(c)
 }
 
 func (p *OIDCProvider) FetchUserInfo(t *oauth2.Token) (UserInfo, error) {

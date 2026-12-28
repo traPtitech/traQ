@@ -266,9 +266,9 @@ func (h *Handlers) UnlinkExternalAccount(c *echo.Context) error {
 		return err
 	}
 
-	if err := h.Repo.UnlinkExternalUserAccount(c.Request().Context(), getRequestUserID(c), req.ProviderName); err != nil {
+	if err := h.Users.UnlinkAccount(c.Request().Context(), getRequestUserID(c), req.ProviderName); err != nil {
 		switch err {
-		case repository.ErrNotFound:
+		case userservice.ErrNotFound:
 			return herror.BadRequest("invalid provider name")
 		default:
 			return herror.InternalServerError(err)

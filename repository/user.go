@@ -128,12 +128,12 @@ type UserStats struct {
 
 // UserRepository ユーザーリポジトリ
 type UserRepository interface {
-	// CreateUser ユーザーを作成します
+	// CreateUser トランザクション内でユーザーを作成します
 	//
 	// 成功した場合、ユーザーとnilを返します。
 	// Nameが既に使われている場合、ErrAlreadyExistsを返します。
 	// DBによるエラーを返すことがあります。
-	CreateUser(ctx context.Context, args CreateUserArgs) (model.UserInfo, error)
+	CreateUser(ctx context.Context, args CreateUserArgs) (*model.User, error)
 	// GetUser 指定したIDのユーザーを取得します
 	//
 	// 成功した場合、ユーザーとnilを返します。
@@ -167,15 +167,17 @@ type UserRepository interface {
 	// 存在する場合、trueとnilを返します。
 	// DBによるエラーを返すことがあります。
 	UserExists(ctx context.Context, id uuid.UUID) (bool, error)
-	// UpdateUser 指定したユーザーの情報を更新します
+	// UpdateUser トランザクション内で指定したユーザーの情報を更新します
 	//
-	// 成功した場合、nilを返します。
+	// 成功した場合、更新後のユーザーとnilを返します。
 	// 存在しないユーザーの場合、ErrNotFoundを返します。
 	// 引数に問題がある場合、ArgumentErrorを返します。
 	// 引数にuuid.Nilを指定した場合、ErrNilIDを返します。
 	// DBによるエラーを返すことがあります。
-	UpdateUser(ctx context.Context, id uuid.UUID, args UpdateUserArgs) error
-	// LinkExternalUserAccount 指定したユーザーに外部ログインアカウントを関連付けします
+	UpdateUser(ctx context.Context, id uuid.UUID, args UpdateUserArgs) (*model.User, error)
+	// InvalidateUserCache コミット後にプロフィールの有無にかかわらずキャッシュを破棄します。
+	InvalidateUserCache(id uuid.UUID)
+	// LinkExternalUserAccount トランザクション内で指定したユーザーに外部ログインアカウントを関連付けします
 	//
 	// 成功した場合、nilを返します。
 	// 存在しないユーザーの場合、ErrNotFoundを返します。
@@ -189,7 +191,7 @@ type UserRepository interface {
 	// 成功した場合、外部ログインアカウントの配列とnilを返します。
 	// DBによるエラーを返すことがあります。
 	GetLinkedExternalUserAccounts(ctx context.Context, userID uuid.UUID) ([]*model.ExternalProviderUser, error)
-	// UnlinkExternalUserAccount 指定したユーザーに関連づけられている指定した外部ログインアカウントの関連付けを解除します
+	// UnlinkExternalUserAccount トランザクション内で指定したユーザーに関連づけられている指定した外部ログインアカウントの関連付けを解除します
 	//
 	// 成功した場合、nilを返します。
 	// 既に関連付けが無い場合、ErrNotFoundを返します。

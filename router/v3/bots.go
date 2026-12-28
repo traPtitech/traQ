@@ -202,18 +202,7 @@ func (h *Handlers) GetBotIcon(c *echo.Context) error {
 
 // ChangeBotIcon PUT /bots/:botID/icon
 func (h *Handlers) ChangeBotIcon(c *echo.Context) error {
-	return h.changeBotUserIcon(c, getParamBot(c).BotUserID)
-}
-
-func (h *Handlers) changeBotUserIcon(c *echo.Context, userID uuid.UUID) error {
-	iconID, err := utils.SaveUploadIconImage(h.Imaging, c, h.FileManager, "file")
-	if err != nil {
-		return err
-	}
-	if err := h.BotManager.ChangeIcon(c.Request().Context(), userID, iconID); err != nil {
-		return herror.InternalServerError(err)
-	}
-	return c.NoContent(http.StatusNoContent)
+	return utils.ChangeUserIcon(h.Imaging, c, h.Users, h.FileManager, getParamBot(c).BotUserID)
 }
 
 // GetBotLogsRequest GET /bots/:botID/logs リクエストクエリ

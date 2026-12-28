@@ -18,6 +18,7 @@ import (
 	"github.com/traPtitech/traQ/service"
 	"github.com/traPtitech/traQ/service/file"
 	"github.com/traPtitech/traQ/service/rbac/role"
+	userservice "github.com/traPtitech/traQ/service/user"
 	"github.com/traPtitech/traQ/utils/jwt"
 	"github.com/traPtitech/traQ/utils/random"
 	"github.com/traPtitech/traQ/utils/telemetry"
@@ -129,7 +130,7 @@ func serveCommand() *cobra.Command {
 				if err != nil {
 					logger.Fatal("failed to generate icon file", zap.Error(err))
 				}
-				u, err := repo.CreateUser(context.Background(), repository.CreateUserArgs{
+				u, err := server.SS.Users.Create(context.Background(), userservice.CreateArgs{
 					Name:       "traq",
 					Password:   "traq",
 					Role:       role.Admin,

@@ -27,6 +27,7 @@ import (
 	msvc "github.com/traPtitech/traQ/service/message"
 	"github.com/traPtitech/traQ/service/message/mock_message"
 	"github.com/traPtitech/traQ/service/qall"
+	userservice "github.com/traPtitech/traQ/service/user"
 	"github.com/traPtitech/traQ/service/viewer"
 	"github.com/traPtitech/traQ/service/ws"
 	"github.com/traPtitech/traQ/testutils"
@@ -337,7 +338,7 @@ func startService(deps notificationDeps) (*hub.Hub, *recordingWriter) {
 	if deps.cm != nil {
 		cm = deps.cm
 	}
-	newService(deps.repo, cm, deps.mm, nil, h, zap.NewNop(), fcmClient, writer, deps.vm, testOrigin)
+	newService(deps.repo, userservice.NewService(deps.repo, &testutils.TransactionManager{}, h), cm, deps.mm, nil, h, zap.NewNop(), fcmClient, writer, deps.vm, testOrigin)
 	return h, writer
 }
 

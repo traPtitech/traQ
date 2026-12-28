@@ -14,7 +14,6 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/traPtitech/traQ/model"
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/repository/gorm"
 	"github.com/traPtitech/traQ/service/channel"
 	"github.com/traPtitech/traQ/service/file"
@@ -22,6 +21,7 @@ import (
 	"github.com/traPtitech/traQ/service/message"
 	"github.com/traPtitech/traQ/service/rbac/role"
 	"github.com/traPtitech/traQ/service/stamp"
+	userservice "github.com/traPtitech/traQ/service/user"
 	utilsimaging "github.com/traPtitech/traQ/utils/imaging"
 	"github.com/traPtitech/traQ/utils/optional"
 )
@@ -184,6 +184,7 @@ func seedCommand() *cobra.Command {
 
 			fm, err := file.InitFileManager(repo, gorm.NewTransactionManager(db), fs, imaging.NewProcessor(provideImageProcessorConfig(&c)), logger)
 			stamps := stamp.NewService(repo, gorm.NewTransactionManager(db), h)
+			users := userservice.NewService(repo, gorm.NewTransactionManager(db), h)
 			if err != nil {
 				return fmt.Errorf("failed to initialize file manager: %w", err)
 			}
@@ -198,7 +199,7 @@ func seedCommand() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("failed to generate admin icon: %w", err)
 			}
-			if u, err := repo.CreateUser(ctx, repository.CreateUserArgs{
+			if u, err := users.Create(ctx, userservice.CreateArgs{
 				Name:       "traq",
 				Password:   "traq",
 				Role:       role.Admin,
@@ -231,7 +232,7 @@ func seedCommand() *cobra.Command {
 				if err != nil {
 					return fmt.Errorf("failed to generate icon for %s: %w", name, err)
 				}
-				u, err := repo.CreateUser(ctx, repository.CreateUserArgs{
+				u, err := users.Create(ctx, userservice.CreateArgs{
 					Name:       name,
 					Password:   "P@ssw0rd",
 					Role:       role.User,
@@ -248,7 +249,7 @@ func seedCommand() *cobra.Command {
 
 			perm := rand.Perm(seedUserCount)
 			for _, idx := range perm[:seedDeactivateCount] {
-				if err := repo.UpdateUser(ctx, allUserIDs[idx], repository.UpdateUserArgs{
+				if err := users.Update(ctx, allUserIDs[idx], userservice.UpdateArgs{
 					UserState: optional.From(model.UserAccountStatusDeactivated),
 				}); err != nil {
 					return fmt.Errorf("failed to deactivate user (index %d): %w", idx, err)

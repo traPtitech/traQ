@@ -12,9 +12,9 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/session"
 	"github.com/traPtitech/traQ/service/file"
+	userservice "github.com/traPtitech/traQ/service/user"
 	"github.com/traPtitech/traQ/utils/jsonutil"
 )
 
@@ -28,7 +28,7 @@ const (
 
 type GithubProvider struct {
 	config               GithubProviderConfig
-	repo                 repository.Repository
+	users                *userservice.Service
 	fm                   file.Manager
 	logger               *zap.Logger
 	sessStore            session.Store
@@ -171,13 +171,13 @@ func (u *githubUserInfo) fetchOrganizations() error {
 	return nil
 }
 
-func NewGithubProvider(repo repository.Repository, fm file.Manager, logger *zap.Logger, sessStore session.Store, config GithubProviderConfig) *GithubProvider {
+func NewGithubProvider(users *userservice.Service, fm file.Manager, logger *zap.Logger, sessStore session.Store, config GithubProviderConfig) *GithubProvider {
 	scopes := make([]string, 0)
 	if len(config.AllowedOrganizations) > 0 {
 		scopes = append(scopes, githubScopeReadOrg)
 	}
 	return &GithubProvider{
-		repo:      repo,
+		users:     users,
 		fm:        fm,
 		config:    config,
 		logger:    logger,
@@ -197,7 +197,7 @@ func (p *GithubProvider) LoginHandler(c *echo.Context) error {
 }
 
 func (p *GithubProvider) CallbackHandler(c *echo.Context) error {
-	return defaultCallbackHandler(p, &p.oa2, p.repo, p.fm, p.sessStore, p.config.RegisterUserIfNotFound)(c)
+	return defaultCallbackHandler(p, &p.oa2, p.users, p.fm, p.sessStore, p.config.RegisterUserIfNotFound)(c)
 }
 
 func (p *GithubProvider) FetchUserInfo(t *oauth2.Token) (UserInfo, error) {

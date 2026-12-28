@@ -16,12 +16,12 @@ import (
 	"golang.org/x/oauth2"
 
 	"github.com/traPtitech/traQ/model"
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/consts"
 	"github.com/traPtitech/traQ/router/extension/herror"
 	"github.com/traPtitech/traQ/router/session"
 	"github.com/traPtitech/traQ/service/file"
 	"github.com/traPtitech/traQ/service/rbac/role"
+	userservice "github.com/traPtitech/traQ/service/user"
 	"github.com/traPtitech/traQ/utils/random"
 	"github.com/traPtitech/traQ/utils/validator"
 )
@@ -89,7 +89,7 @@ func defaultLoginHandler(sessStore session.Store, oac *oauth2.Config) echo.Handl
 	}
 }
 
-func defaultCallbackHandler(p Provider, oac *oauth2.Config, repo repository.Repository, fm file.Manager, sessStore session.Store, allowSignUp bool) echo.HandlerFunc {
+func defaultCallbackHandler(p Provider, oac *oauth2.Config, users *userservice.Service, fm file.Manager, sessStore session.Store, allowSignUp bool) echo.HandlerFunc {
 	return func(c *echo.Context) error {
 		ctx := c.Request().Context()
 
@@ -142,7 +142,7 @@ func defaultCallbackHandler(p Provider, oac *oauth2.Config, repo repository.Repo
 				}
 
 				// ユーザーアカウント状態を確認
-				user, err := repo.GetUser(ctx, sess.UserID(), false)
+				user, err := users.Get(ctx, sess.UserID())
 				if err != nil {
 					return herror.InternalServerError(err)
 				}
@@ -151,13 +151,13 @@ func defaultCallbackHandler(p Provider, oac *oauth2.Config, repo repository.Repo
 				}
 
 				// アカウントにリンク
-				if err := repo.LinkExternalUserAccount(ctx, user.GetID(), repository.LinkExternalUserAccountArgs{
+				if err := users.LinkAccount(ctx, user.GetID(), userservice.LinkAccountArgs{
 					ProviderName: tu.GetProviderName(),
 					ExternalID:   tu.GetID(),
 					Extra:        model.JSON{"externalName": tu.GetRawName()},
 				}); err != nil {
 					switch err {
-					case repository.ErrAlreadyExists:
+					case userservice.ErrAlreadyExists:
 						return herror.BadRequest("this account has already been linked")
 					default:
 						return herror.InternalServerError(err)
@@ -181,9 +181,9 @@ func defaultCallbackHandler(p Provider, oac *oauth2.Config, repo repository.Repo
 			return herror.BadRequest("You have already logged in. Please logout once.")
 		}
 
-		user, err := repo.GetUserByExternalID(ctx, tu.GetProviderName(), tu.GetID(), false)
+		user, err := users.GetByExternalID(ctx, tu.GetProviderName(), tu.GetID())
 		if err != nil {
-			if err != repository.ErrNotFound {
+			if err != userservice.ErrNotFound {
 				return herror.InternalServerError(err)
 			}
 
@@ -191,7 +191,7 @@ func defaultCallbackHandler(p Provider, oac *oauth2.Config, repo repository.Repo
 				return herror.Unauthorized("You are not a member of traQ")
 			}
 
-			args := repository.CreateUserArgs{
+			args := userservice.CreateArgs{
 				Name:        tu.GetName(),
 				DisplayName: tu.GetDisplayName(),
 				Role:        role.User,
@@ -219,9 +219,9 @@ func defaultCallbackHandler(p Provider, oac *oauth2.Config, repo repository.Repo
 				args.IconFileID = fid
 			}
 
-			user, err = repo.CreateUser(ctx, args)
+			user, err = users.Create(ctx, args)
 			if err != nil {
-				if err == repository.ErrAlreadyExists {
+				if err == userservice.ErrAlreadyExists {
 					return herror.Conflict("name conflicts") // TODO 名前被りをどうするか
 				}
 				return herror.InternalServerError(err)

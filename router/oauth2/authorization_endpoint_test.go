@@ -12,8 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/traPtitech/traQ/model"
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/session"
+	userservice "github.com/traPtitech/traQ/service/user"
 	"github.com/traPtitech/traQ/utils/optional"
 	"github.com/traPtitech/traQ/utils/random"
 )
@@ -742,7 +742,7 @@ func runAuthorizationEndpointTests(t *testing.T, useUUIDV4 bool) {
 		t.Parallel()
 		assert := assert.New(t)
 		user := env.CreateUser(t, rand, useUUIDV4)
-		err := env.Repository.UpdateUser(context.TODO(), user.GetID(), repository.UpdateUserArgs{UserState: optional.From(model.UserAccountStatusDeactivated)})
+		err := env.Users.Update(context.TODO(), user.GetID(), userservice.UpdateArgs{UserState: optional.From(model.UserAccountStatusDeactivated)})
 		require.NoError(t, err)
 
 		env.IssueToken(t, client, user.GetID(), false)

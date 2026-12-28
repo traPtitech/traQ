@@ -92,10 +92,6 @@ func (m *Manager) IconUser(ctx context.Context, userID uuid.UUID) (model.UserInf
 	return m.repo.GetUser(ctx, userID, false)
 }
 
-func (m *Manager) ChangeIcon(ctx context.Context, userID, iconID uuid.UUID) error {
-	return m.repo.UpdateUser(ctx, userID, repository.UpdateUserArgs{IconFileID: optional.From(iconID)})
-}
-
 func (m *Manager) publish(ctx context.Context, payload event.Payload) {
 	m.tx.AfterCommit(ctx, func() { event.Publish(m.hub, payload) })
 }

@@ -101,12 +101,13 @@ func TestMain(m *testing.M) {
 			panic(err)
 		}
 		env.Repository = repo
+		env.Users = userservice.NewService(repo, gorm2.NewTransactionManager(engine), env.Hub)
 
 		// テスト用サーバー作成
 		e := echo.New()
 		e.JSONSerializer = extension.JSONSerializer{}
 		e.HTTPErrorHandler = extension.ErrorHandler(zap.NewNop())
-		e.Use(extension.Wrap(userservice.NewService(repo, gorm2.NewTransactionManager(engine), env.Hub), nil))
+		e.Use(extension.Wrap(env.Users, nil))
 
 		config := &Handler{
 			RBAC:      testutils.NewTestRBAC(),
@@ -138,6 +139,7 @@ func TestMain(m *testing.M) {
 }
 
 type Env struct {
+	Users      *userservice.Service
 	Server     *httptest.Server
 	DB         *gorm.DB
 	Repository repository.Repository
@@ -197,7 +199,7 @@ func (env *Env) CreateUser(t *testing.T, userName string, useUUIDV4 bool) model.
 		iconFileID = uuid.Must(uuid.NewV7())
 	}
 
-	u, err := env.Repository.CreateUser(context.TODO(), repository.CreateUserArgs{Name: userName, Password: "!test_test@test-", Role: role.User, IconFileID: iconFileID})
+	u, err := env.Users.Create(context.TODO(), userservice.CreateArgs{Name: userName, Password: "!test_test@test-", Role: role.User, IconFileID: iconFileID})
 	require.NoError(t, err)
 	return u
 }

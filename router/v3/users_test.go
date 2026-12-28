@@ -16,6 +16,7 @@ import (
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/session"
 	"github.com/traPtitech/traQ/service/channel"
+	userservice "github.com/traPtitech/traQ/service/user"
 	"github.com/traPtitech/traQ/utils/jwt"
 	"github.com/traPtitech/traQ/utils/optional"
 	random2 "github.com/traPtitech/traQ/utils/random"
@@ -43,11 +44,11 @@ func TestHandlers_GetUsers(t *testing.T) {
 	user2 := env.CreateUser(t, "sappi_red")
 	deactivated := env.CreateUser(t, "deactivated")
 	suspended := env.CreateUser(t, "suspended")
-	err := env.Repository.UpdateUser(context.TODO(), deactivated.GetID(), repository.UpdateUserArgs{
+	err := env.Users.Update(context.TODO(), deactivated.GetID(), userservice.UpdateArgs{
 		UserState: optional.From(model.UserAccountStatusDeactivated),
 	})
 	require.NoError(t, err)
-	err = env.Repository.UpdateUser(context.TODO(), suspended.GetID(), repository.UpdateUserArgs{
+	err = env.Users.Update(context.TODO(), suspended.GetID(), userservice.UpdateArgs{
 		UserState: optional.From(model.UserAccountStatusSuspended),
 	})
 	require.NoError(t, err)
@@ -906,7 +907,7 @@ func TestHandlers_GetUser(t *testing.T) {
 			Expect().Status(http.StatusOK).JSON().Object().Value("lastOnline").IsNull()
 
 		lastOnline := time.Date(2026, 9, 24, 10, 15, 0, 123456000, time.UTC)
-		require.NoError(t, env.Repository.UpdateUser(t.Context(), user.GetID(), repository.UpdateUserArgs{
+		require.NoError(t, env.Users.Update(t.Context(), user.GetID(), userservice.UpdateArgs{
 			LastOnline: optional.From(lastOnline),
 		}))
 

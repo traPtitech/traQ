@@ -63,7 +63,7 @@ func (h *Handlers) GetWebhookIcon(c *echo.Context) error {
 
 // ChangeWebhookIcon PUT /webhooks/:webhookID/icon
 func (h *Handlers) ChangeWebhookIcon(c *echo.Context) error {
-	return utils.ChangeUserIcon(h.Imaging, c, h.Repo, h.FileManager, getParamWebhook(c).GetBotUserID())
+	return utils.ChangeUserIcon(h.Imaging, c, h.Users, h.FileManager, getParamWebhook(c).GetBotUserID())
 }
 
 // PostWebhooksRequest POST /webhooks リクエストボディ

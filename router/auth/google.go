@@ -15,9 +15,9 @@ import (
 	google "google.golang.org/api/oauth2/v2"
 	"google.golang.org/api/option"
 
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/session"
 	"github.com/traPtitech/traQ/service/file"
+	userservice "github.com/traPtitech/traQ/service/user"
 )
 
 const (
@@ -27,7 +27,7 @@ const (
 
 type GoogleProvider struct {
 	config    GoogleProviderConfig
-	repo      repository.Repository
+	users     *userservice.Service
 	fm        file.Manager
 	logger    *zap.Logger
 	sessStore session.Store
@@ -102,9 +102,9 @@ func (u *googleUserInfo) IsLoginAllowedUser() bool {
 	return true // TODO
 }
 
-func NewGoogleProvider(repo repository.Repository, fm file.Manager, logger *zap.Logger, sessStore session.Store, config GoogleProviderConfig) *GoogleProvider {
+func NewGoogleProvider(users *userservice.Service, fm file.Manager, logger *zap.Logger, sessStore session.Store, config GoogleProviderConfig) *GoogleProvider {
 	return &GoogleProvider{
-		repo:      repo,
+		users:     users,
 		fm:        fm,
 		config:    config,
 		logger:    logger,
@@ -124,7 +124,7 @@ func (p *GoogleProvider) LoginHandler(c *echo.Context) error {
 }
 
 func (p *GoogleProvider) CallbackHandler(c *echo.Context) error {
-	return defaultCallbackHandler(p, &p.oa2, p.repo, p.fm, p.sessStore, p.config.RegisterUserIfNotFound)(c)
+	return defaultCallbackHandler(p, &p.oa2, p.users, p.fm, p.sessStore, p.config.RegisterUserIfNotFound)(c)
 }
 
 func (p *GoogleProvider) FetchUserInfo(t *oauth2.Token) (UserInfo, error) {

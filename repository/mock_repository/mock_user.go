@@ -38,10 +38,10 @@ func (m *MockUserRepository) EXPECT() *MockUserRepositoryMockRecorder {
 }
 
 // CreateUser mocks base method.
-func (m *MockUserRepository) CreateUser(ctx context.Context, args repository.CreateUserArgs) (model.UserInfo, error) {
+func (m *MockUserRepository) CreateUser(ctx context.Context, args repository.CreateUserArgs) (*model.User, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "CreateUser", ctx, args)
-	ret0, _ := ret[0].(model.UserInfo)
+	ret0, _ := ret[0].(*model.User)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
@@ -157,6 +157,18 @@ func (mr *MockUserRepositoryMockRecorder) GetUsers(ctx, query interface{}) *gomo
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetUsers", reflect.TypeOf((*MockUserRepository)(nil).GetUsers), ctx, query)
 }
 
+// InvalidateUserCache mocks base method.
+func (m *MockUserRepository) InvalidateUserCache(id uuid.UUID) {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "InvalidateUserCache", id)
+}
+
+// InvalidateUserCache indicates an expected call of InvalidateUserCache.
+func (mr *MockUserRepositoryMockRecorder) InvalidateUserCache(id interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "InvalidateUserCache", reflect.TypeOf((*MockUserRepository)(nil).InvalidateUserCache), id)
+}
+
 // LinkExternalUserAccount mocks base method.
 func (m *MockUserRepository) LinkExternalUserAccount(ctx context.Context, userID uuid.UUID, args repository.LinkExternalUserAccountArgs) error {
 	m.ctrl.T.Helper()
@@ -186,11 +198,12 @@ func (mr *MockUserRepositoryMockRecorder) UnlinkExternalUserAccount(ctx, userID,
 }
 
 // UpdateUser mocks base method.
-func (m *MockUserRepository) UpdateUser(ctx context.Context, id uuid.UUID, args repository.UpdateUserArgs) error {
+func (m *MockUserRepository) UpdateUser(ctx context.Context, id uuid.UUID, args repository.UpdateUserArgs) (*model.User, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "UpdateUser", ctx, id, args)
-	ret0, _ := ret[0].(error)
-	return ret0
+	ret0, _ := ret[0].(*model.User)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
 }
 
 // UpdateUser indicates an expected call of UpdateUser.

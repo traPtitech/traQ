@@ -9,9 +9,9 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/session"
 	"github.com/traPtitech/traQ/service/file"
+	userservice "github.com/traPtitech/traQ/service/user"
 	"github.com/traPtitech/traQ/utils/jsonutil"
 )
 
@@ -22,7 +22,7 @@ const (
 
 type TraQProvider struct {
 	config    TraQProviderConfig
-	repo      repository.Repository
+	users     *userservice.Service
 	fm        file.Manager
 	logger    *zap.Logger
 	sessStore session.Store
@@ -90,9 +90,9 @@ func (u *traqUserInfo) IsLoginAllowedUser() bool {
 	return true // TODO
 }
 
-func NewTraQProvider(repo repository.Repository, fm file.Manager, logger *zap.Logger, sessStore session.Store, config TraQProviderConfig) *TraQProvider {
+func NewTraQProvider(users *userservice.Service, fm file.Manager, logger *zap.Logger, sessStore session.Store, config TraQProviderConfig) *TraQProvider {
 	return &TraQProvider{
-		repo:      repo,
+		users:     users,
 		fm:        fm,
 		config:    config,
 		logger:    logger,
@@ -115,7 +115,7 @@ func (p *TraQProvider) LoginHandler(c *echo.Context) error {
 }
 
 func (p *TraQProvider) CallbackHandler(c *echo.Context) error {
-	return defaultCallbackHandler(p, &p.oa2, p.repo, p.fm, p.sessStore, p.config.RegisterUserIfNotFound)(c)
+	return defaultCallbackHandler(p, &p.oa2, p.users, p.fm, p.sessStore, p.config.RegisterUserIfNotFound)(c)
 }
 
 func (p *TraQProvider) FetchUserInfo(t *oauth2.Token) (UserInfo, error) {
