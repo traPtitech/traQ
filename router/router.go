@@ -9,7 +9,6 @@ import (
 	"github.com/labstack/echo/v5/middleware"
 	"github.com/leandro-lugaresi/hub"
 	"go.uber.org/zap"
-	"gorm.io/gorm"
 
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/auth"
@@ -22,6 +21,7 @@ import (
 	v3 "github.com/traPtitech/traQ/router/v3"
 	"github.com/traPtitech/traQ/service"
 	"github.com/traPtitech/traQ/service/channel"
+	sessionservice "github.com/traPtitech/traQ/service/session"
 )
 
 type Router struct {
@@ -32,8 +32,8 @@ type Router struct {
 	oauth2    *oauth2.Handler
 }
 
-func Setup(hub *hub.Hub, db *gorm.DB, repo repository.Repository, ss *service.Services, logger *zap.Logger, config *Config) *echo.Echo {
-	r := newRouter(hub, db, repo, ss, logger.Named("router"), config)
+func Setup(hub *hub.Hub, sessions *sessionservice.Service, repo repository.Repository, ss *service.Services, logger *zap.Logger, config *Config) *echo.Echo {
+	r := newRouter(hub, sessions, repo, ss, logger.Named("router"), config)
 
 	wellKnown := r.e.Group("/.well-known")
 	{

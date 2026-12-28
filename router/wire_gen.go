@@ -10,22 +10,22 @@ import (
 	"github.com/leandro-lugaresi/hub"
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/oauth2"
-	"github.com/traPtitech/traQ/router/session"
+	session2 "github.com/traPtitech/traQ/router/session"
 	"github.com/traPtitech/traQ/router/utils"
 	"github.com/traPtitech/traQ/router/v1"
 	"github.com/traPtitech/traQ/router/v3"
 	"github.com/traPtitech/traQ/service"
+	"github.com/traPtitech/traQ/service/session"
 	"github.com/traPtitech/traQ/utils/message"
 	"go.uber.org/zap"
-	"gorm.io/gorm"
 )
 
 // Injectors from router_wire.go:
 
-func newRouter(hub2 *hub.Hub, db *gorm.DB, repo repository.Repository, ss *service.Services, logger *zap.Logger, config *Config) *Router {
+func newRouter(hub2 *hub.Hub, sessions *session.Service, repo repository.Repository, ss *service.Services, logger *zap.Logger, config *Config) *Router {
 	manager := ss.ChannelManager
 	echo := newEcho(logger, config, repo, manager)
-	store := session.NewGormStore(db)
+	store := session2.NewStore(sessions)
 	rbac := ss.RBAC
 	messageManager := ss.MessageManager
 	fileManager := ss.FileManager

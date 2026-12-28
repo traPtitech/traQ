@@ -6,7 +6,6 @@ import (
 	"github.com/google/wire"
 	"github.com/leandro-lugaresi/hub"
 	"go.uber.org/zap"
-	"gorm.io/gorm"
 
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/oauth2"
@@ -15,10 +14,11 @@ import (
 	v1 "github.com/traPtitech/traQ/router/v1"
 	v3 "github.com/traPtitech/traQ/router/v3"
 	"github.com/traPtitech/traQ/service"
+	sessionservice "github.com/traPtitech/traQ/service/session"
 	"github.com/traPtitech/traQ/utils/message"
 )
 
-func newRouter(hub *hub.Hub, db *gorm.DB, repo repository.Repository, ss *service.Services, logger *zap.Logger, config *Config) *Router {
+func newRouter(hub *hub.Hub, sessions *sessionservice.Service, repo repository.Repository, ss *service.Services, logger *zap.Logger, config *Config) *Router {
 	wire.Build(
 		service.ProviderSet,
 		newEcho,
@@ -28,7 +28,7 @@ func newRouter(hub *hub.Hub, db *gorm.DB, repo repository.Repository, ss *servic
 		v1.NewEmojiCache,
 		provideOAuth2Config,
 		provideV3Config,
-		session.NewGormStore,
+		session.NewStore,
 		wire.Struct(new(v1.Handlers), "*"),
 		wire.Struct(new(v3.Handlers), "*"),
 		wire.Struct(new(oauth2.Handler), "*"),

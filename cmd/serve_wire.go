@@ -9,6 +9,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/traPtitech/traQ/repository"
+	gormrepo "github.com/traPtitech/traQ/repository/gorm"
 	"github.com/traPtitech/traQ/router"
 	"github.com/traPtitech/traQ/service"
 	"github.com/traPtitech/traQ/service/bot"
@@ -22,6 +23,7 @@ import (
 	"github.com/traPtitech/traQ/service/notification"
 	"github.com/traPtitech/traQ/service/ogp"
 	rbac2 "github.com/traPtitech/traQ/service/rbac"
+	"github.com/traPtitech/traQ/service/session"
 	"github.com/traPtitech/traQ/service/viewer"
 	"github.com/traPtitech/traQ/service/webrtcv3"
 	"github.com/traPtitech/traQ/service/ws"
@@ -50,6 +52,10 @@ func newServer(hub *hub.Hub, db *gorm.DB, repo repository.Repository, fs storage
 		webrtcv3.NewManager,
 		ws.NewStreamer,
 		botWS.NewStreamer,
+		gormrepo.NewTransactionManager,
+		gormrepo.NewSessionRepository,
+		wire.Bind(new(session.Repository), new(*gormrepo.SessionRepository)),
+		session.NewService,
 		router.Setup,
 		newFCMClientIfAvailable,
 		initSearchServiceIfAvailable,
@@ -63,7 +69,6 @@ func newServer(hub *hub.Hub, db *gorm.DB, repo repository.Repository, fs storage
 		provideQallSoundboard,
 		wire.Struct(new(service.Services), "*"),
 		wire.Struct(new(Server), "L", "SS", "Router", "Hub", "Repo"),
-		wire.Bind(new(repository.ChannelRepository), new(repository.Repository)),
 		wire.Bind(new(repository.FileRepository), new(repository.Repository)),
 	)
 	return nil, nil

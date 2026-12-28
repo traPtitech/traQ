@@ -9,6 +9,7 @@ package cmd
 import (
 	"github.com/leandro-lugaresi/hub"
 	"github.com/traPtitech/traQ/repository"
+	gorm2 "github.com/traPtitech/traQ/repository/gorm"
 	"github.com/traPtitech/traQ/router"
 	"github.com/traPtitech/traQ/service"
 	"github.com/traPtitech/traQ/service/bot"
@@ -22,6 +23,7 @@ import (
 	"github.com/traPtitech/traQ/service/notification"
 	"github.com/traPtitech/traQ/service/ogp"
 	"github.com/traPtitech/traQ/service/rbac"
+	"github.com/traPtitech/traQ/service/session"
 	"github.com/traPtitech/traQ/service/viewer"
 	"github.com/traPtitech/traQ/service/webrtcv3"
 	ws2 "github.com/traPtitech/traQ/service/ws"
@@ -82,8 +84,8 @@ func newServer(hub2 *hub.Hub, db *gorm.DB, repo repository.Repository, fs storag
 	wsStreamer := ws2.NewStreamer(hub2, viewerManager, webrtcv3Manager, logger)
 	serverOriginString := provideServerOriginString(c2)
 	notificationService := notification.NewService(repo, manager, messageManager, fileManager, hub2, logger, client, wsStreamer, viewerManager, serverOriginString)
-	ogpConfig := provideOGPConfig(c2)
-	ogpService, err := ogp.NewServiceImpl(repo, logger, ogpConfig)
+	v := provideOGPConfig(c2)
+	ogpService, err := ogp.NewServiceImpl(repo, logger, v)
 	if err != nil {
 		return nil, err
 	}
@@ -128,8 +130,11 @@ func newServer(hub2 *hub.Hub, db *gorm.DB, repo repository.Repository, fs storag
 		QallRoomStateManager: roomStateManager,
 		QallSoundBoard:       soundboard,
 	}
+	transactionManager := gorm2.NewTransactionManager(db)
+	sessionRepository := gorm2.NewSessionRepository(db)
+	sessionService := session.NewService(sessionRepository, transactionManager)
 	routerConfig := provideRouterConfig(c2)
-	echo := router.Setup(hub2, db, repo, services, logger, routerConfig)
+	echo := router.Setup(hub2, sessionService, repo, services, logger, routerConfig)
 	server := &Server{
 		L:      logger,
 		SS:     services,
