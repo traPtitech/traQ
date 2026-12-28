@@ -784,7 +784,7 @@ func TestHandlers_GetThreadChannels(t *testing.T) {
 		last.Value(0).Object().Value("id").String().IsEqual(ids[20])
 	})
 
-	for _, query := range []string{"limit=0", "limit=101", "offset=-1", "sort=", "sort=updatedAt", "archived=invalid"} {
+	for _, query := range []string{"limit=0", "limit=101", "offset=-1", "sort=", "sort=1", "sort=updatedAt", "archived=invalid"} {
 		t.Run("invalid?"+query, func(t *testing.T) {
 			get(t, parent.ID).WithQueryString(query).Expect().Status(http.StatusBadRequest)
 		})

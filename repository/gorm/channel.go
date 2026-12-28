@@ -405,13 +405,13 @@ func (repo *Repository) GetThreadChannels(ctx context.Context, query repository.
 		tx = tx.Where("Channel.is_visible = ?", true)
 	}
 
-	switch query.Sort {
-	case repository.ThreadChannelSortCreatedAtDesc:
+	switch query.CreatedAtOrder {
+	case repository.SortOrderDesc:
 		tx = tx.Order("Channel.created_at DESC, Channel.id DESC")
-	case repository.ThreadChannelSortCreatedAtAsc:
+	case repository.SortOrderAsc:
 		tx = tx.Order("Channel.created_at ASC, Channel.id ASC")
 	default:
-		return nil, repository.ArgError("sort", "invalid thread sort order")
+		return nil, repository.ArgError("createdAtOrder", "invalid thread sort order")
 	}
 
 	var threads []*model.Thread

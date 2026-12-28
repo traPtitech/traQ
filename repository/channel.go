@@ -47,12 +47,12 @@ type ChannelEventsQuery struct {
 	Asc       bool
 }
 
-// ThreadChannelSort スレッドのソート順
-type ThreadChannelSort string
+// SortOrder は取得結果の並び順を指定する。
+type SortOrder uint8
 
 const (
-	ThreadChannelSortCreatedAtDesc ThreadChannelSort = "createdAt"
-	ThreadChannelSortCreatedAtAsc  ThreadChannelSort = "-createdAt"
+	SortOrderAsc SortOrder = iota + 1
+	SortOrderDesc
 )
 
 // ThreadChannelsQuery は親チャンネル直下のスレッドの取得条件。
@@ -61,7 +61,7 @@ type ThreadChannelsQuery struct {
 	IncludeArchived bool
 	Limit           int
 	Offset          int
-	Sort            ThreadChannelSort
+	CreatedAtOrder  SortOrder
 }
 
 // ChannelSubscriptionQuery GetChannelSubscriptions用クエリ

@@ -1241,14 +1241,30 @@ func TestManagerImpl_GetThreadChannels(t *testing.T) {
 
 	repo := mock_repository.NewMockChannelRepository(gomock.NewController(t))
 	cm := initCM(t, repo)
-	query := repository.ThreadChannelsQuery{ParentID: mustGenerateUUID(), Limit: 20, Sort: repository.ThreadChannelSortCreatedAtDesc}
+	query := ThreadChannelsQuery{
+		ParentID:        mustGenerateUUID(),
+		IncludeArchived: true,
+		Limit:           10,
+		Offset:          5,
+		Sort:            ThreadChannelSortCreatedAtAsc,
+	}
 	_, err := cm.GetThreadChannels(t.Context(), query)
 	require.ErrorIs(t, err, ErrInvalidParentChannel)
 
 	query.ParentID = cEK
-	repo.EXPECT().GetThreadChannels(gomock.Any(), query).Return(nil, context.Canceled)
+	repo.EXPECT().GetThreadChannels(gomock.Any(), repository.ThreadChannelsQuery{
+		ParentID:        cEK,
+		IncludeArchived: true,
+		Limit:           10,
+		Offset:          5,
+		CreatedAtOrder:  repository.SortOrderAsc,
+	}).Return(nil, context.Canceled)
 	_, err = cm.GetThreadChannels(t.Context(), query)
 	require.ErrorIs(t, err, context.Canceled)
+
+	query.Sort = 0
+	_, err = cm.GetThreadChannels(t.Context(), query)
+	require.ErrorIs(t, err, ErrInvalidThreadSort)
 }
 
 func TestManagerImpl_UpdateChannel(t *testing.T) {

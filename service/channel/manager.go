@@ -24,7 +24,25 @@ var (
 	ErrInvalidChannel        = errors.New("invalid channel")
 	ErrChannelThreadParent   = errors.New("parent channel is a thread channel")
 	ErrParentMessageNotFound = errors.New("parent message not found")
+	ErrInvalidThreadSort     = errors.New("invalid thread sort order")
 	ErrThreadConflicts       = errors.New("thread conflict")
+)
+
+// ThreadChannelsQuery は親チャンネル直下のスレッドの取得条件。
+type ThreadChannelsQuery struct {
+	ParentID        uuid.UUID
+	IncludeArchived bool
+	Limit           int
+	Offset          int
+	Sort            ThreadChannelSort
+}
+
+// ThreadChannelSort スレッドのソート順
+type ThreadChannelSort uint8
+
+const (
+	ThreadChannelSortCreatedAtDesc ThreadChannelSort = iota + 1
+	ThreadChannelSortCreatedAtAsc
 )
 
 type Manager interface {
@@ -48,7 +66,7 @@ type Manager interface {
 	GetDMChannelMapping(ctx context.Context, userID uuid.UUID) (map[uuid.UUID]uuid.UUID, error)
 
 	CreateThreadChannel(ctx context.Context, name string, parent, creatorID uuid.UUID) (*model.Thread, error)
-	GetThreadChannels(ctx context.Context, query repository.ThreadChannelsQuery) ([]*model.Thread, error)
+	GetThreadChannels(ctx context.Context, query ThreadChannelsQuery) ([]*model.Thread, error)
 	UpdateThread(ctx context.Context, id uuid.UUID, args repository.UpdateThreadArgs) error
 
 	IsChannelAccessibleToUser(ctx context.Context, userID, channelID uuid.UUID) (bool, error)

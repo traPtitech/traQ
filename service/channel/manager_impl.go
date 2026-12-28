@@ -656,11 +656,28 @@ func (m *managerImpl) CreateThreadChannel(ctx context.Context, name string, pare
 	return th, nil
 }
 
-func (m *managerImpl) GetThreadChannels(ctx context.Context, query repository.ThreadChannelsQuery) ([]*model.Thread, error) {
+func (m *managerImpl) GetThreadChannels(ctx context.Context, query ThreadChannelsQuery) ([]*model.Thread, error) {
 	if !m.IsPublicChannel(ctx, query.ParentID) {
 		return nil, ErrInvalidParentChannel
 	}
-	return m.R.GetThreadChannels(ctx, query)
+
+	var order repository.SortOrder
+	switch query.Sort {
+	case ThreadChannelSortCreatedAtDesc:
+		order = repository.SortOrderDesc
+	case ThreadChannelSortCreatedAtAsc:
+		order = repository.SortOrderAsc
+	default:
+		return nil, ErrInvalidThreadSort
+	}
+
+	return m.R.GetThreadChannels(ctx, repository.ThreadChannelsQuery{
+		ParentID:        query.ParentID,
+		IncludeArchived: query.IncludeArchived,
+		Limit:           query.Limit,
+		Offset:          query.Offset,
+		CreatedAtOrder:  order,
+	})
 }
 
 func (m *managerImpl) IsChannelAccessibleToUser(ctx context.Context, userID, channelID uuid.UUID) (bool, error) {

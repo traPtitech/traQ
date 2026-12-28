@@ -201,7 +201,7 @@ func (mr *MockManagerMockRecorder) GetDMChannelMembers(ctx, id interface{}) *gom
 }
 
 // GetThreadChannels mocks base method.
-func (m *MockManager) GetThreadChannels(ctx context.Context, query repository.ThreadChannelsQuery) ([]*model.Thread, error) {
+func (m *MockManager) GetThreadChannels(ctx context.Context, query channel.ThreadChannelsQuery) ([]*model.Thread, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "GetThreadChannels", ctx, query)
 	ret0, _ := ret[0].([]*model.Thread)
