@@ -33,6 +33,7 @@ type Services struct {
 	ClipService          *clip.Service
 	StarService          *star.Service
 	BOT                  bot.Service
+	BotManager           *bot.Manager
 	ChannelManager       channel.Manager
 	OnlineCounter        *counter.OnlineCounter
 	UnreadMessageCounter counter.UnreadMessageCounter

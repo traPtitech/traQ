@@ -28,6 +28,7 @@ import (
 	gorm2 "github.com/traPtitech/traQ/repository/gorm"
 	"github.com/traPtitech/traQ/router/extension"
 	"github.com/traPtitech/traQ/router/session"
+	"github.com/traPtitech/traQ/service/bot"
 	"github.com/traPtitech/traQ/service/channel"
 	"github.com/traPtitech/traQ/service/clip"
 	"github.com/traPtitech/traQ/service/fcm"
@@ -130,6 +131,7 @@ func TestMain(m *testing.M) {
 		env.StampService = stamp.NewService(repo, tx, env.Hub)
 		env.ClipService = clip.NewService(repo, tx, env.Hub)
 		env.StarService = star.NewService(repo, tx, env.Hub)
+		env.BotManager = bot.NewManager(repo, tx, env.Hub)
 		env.IP = imaging.NewProcessor(imaging.Config{
 			MaxPixels:        1000 * 1000,
 			Concurrency:      1,
@@ -160,7 +162,7 @@ func TestMain(m *testing.M) {
 			StarService:    env.StarService,
 			RBAC:           r,
 			Repo:           env.Repository,
-			Hub:            env.Hub,
+			BotManager:     env.BotManager,
 			SessStore:      env.SessStore,
 			ChannelManager: env.CM,
 			MessageManager: env.MM,
@@ -214,6 +216,7 @@ type Env struct {
 	StarService  *star.Service
 	FCMDevices   *fcm.DeviceManager
 	StampService *stamp.Service
+	BotManager   *bot.Manager
 }
 
 // Setup テストセットアップ
@@ -462,7 +465,7 @@ func (env *Env) CreateBot(t *testing.T, name string, creatorID uuid.UUID) *model
 		name = random.AlphaNumeric(20)
 	}
 	f := env.CreateFile(t, creatorID, uuid.Nil)
-	b, err := env.Repository.CreateBot(context.TODO(), name, "po", "totally a desc", f.GetID(), creatorID, model.BotModeHTTP, model.BotInactive, "https://example.com")
+	b, _, err := env.BotManager.Create(t.Context(), bot.CreateArgs{Name: name, DisplayName: "po", Description: "totally a desc", IconFileID: f.GetID(), CreatorID: creatorID, Mode: model.BotModeHTTP, WebhookURL: "https://example.com"})
 	require.NoError(t, err)
 	return b
 }

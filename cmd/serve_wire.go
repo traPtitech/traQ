@@ -40,6 +40,7 @@ func newServer(hub *hub.Hub, db *gorm.DB, repo repository.Repository, fs storage
 	wire.Build(
 		gormrepo.NewTransactionManager,
 		userservice.NewService,
+		bot.NewManager,
 		bot.NewService,
 		channel.InitChannelManager,
 		fcm.NewDeviceManager,

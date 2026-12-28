@@ -3,8 +3,9 @@ package handler
 import (
 	"context"
 	"fmt"
-	"github.com/leandro-lugaresi/hub"
 	"time"
+
+	"github.com/leandro-lugaresi/hub"
 
 	"github.com/traPtitech/traQ/event"
 	"github.com/traPtitech/traQ/model"
@@ -21,16 +22,12 @@ func BotPingRequest(ctx Context, datetime time.Time, _ string, fields hub.Fields
 		return err
 	}
 
+	state := model.BotPaused
 	if ctx.D().Send(bot, botevent.Ping, buf) {
-		// OK
-		if err := ctx.R().ChangeBotState(context.Background(), bot.ID, model.BotActive); err != nil {
-			return fmt.Errorf("failed to ChangeBotState: %w", err)
-		}
-	} else {
-		// NG
-		if err := ctx.R().ChangeBotState(context.Background(), bot.ID, model.BotPaused); err != nil {
-			return fmt.Errorf("failed to ChangeBotState: %w", err)
-		}
+		state = model.BotActive
+	}
+	if err := ctx.ChangeState(context.Background(), bot.ID, state); err != nil {
+		return fmt.Errorf("failed to ChangeBotState: %w", err)
 	}
 	return nil
 }

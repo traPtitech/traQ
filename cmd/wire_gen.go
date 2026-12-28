@@ -57,9 +57,10 @@ func newServer(hub2 *hub.Hub, db *gorm.DB, repo repository.Repository, fs storag
 	stampService := stamp.NewService(repo, transactionManager, hub2)
 	clipService := clip.NewService(repo, transactionManager, hub2)
 	starService := star.NewService(repo, transactionManager, hub2)
+	botManager := bot.NewManager(repo, transactionManager, hub2)
 	webrtcv3Manager := webrtcv3.NewManager(hub2)
 	streamer := ws.NewStreamer(hub2, webrtcv3Manager, logger)
-	botService := bot.NewService(repo, manager, hub2, streamer, logger)
+	botService := bot.NewService(botManager, manager, streamer, logger)
 	onlineCounter := counter.NewOnlineCounter(hub2)
 	unreadMessageCounter, err := counter.NewUnreadMessageCounter(db, hub2)
 	if err != nil {
@@ -126,6 +127,7 @@ func newServer(hub2 *hub.Hub, db *gorm.DB, repo repository.Repository, fs storag
 		ClipService:          clipService,
 		StarService:          starService,
 		BOT:                  botService,
+		BotManager:           botManager,
 		ChannelManager:       manager,
 		OnlineCounter:        onlineCounter,
 		UnreadMessageCounter: unreadMessageCounter,

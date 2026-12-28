@@ -2,6 +2,8 @@
 package handler
 
 import (
+	"context"
+
 	"github.com/gofrs/uuid"
 	"go.uber.org/zap"
 
@@ -19,6 +21,8 @@ type Context interface {
 
 	Unicast(ev model.BotEventType, payload interface{}, target *model.Bot) error
 	Multicast(ev model.BotEventType, payload interface{}, targets []*model.Bot) error
+
+	ChangeState(ctx context.Context, id uuid.UUID, state model.BotState) error
 
 	GetBot(id uuid.UUID) (*model.Bot, error)
 	GetBotByBotUserID(uid uuid.UUID) (*model.Bot, error)

@@ -7,6 +7,7 @@ import (
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/consts"
 	"github.com/traPtitech/traQ/router/extension/herror"
+	"github.com/traPtitech/traQ/service/bot"
 	"github.com/traPtitech/traQ/service/channel"
 	"github.com/traPtitech/traQ/service/clip"
 	"github.com/traPtitech/traQ/service/file"
@@ -86,7 +87,7 @@ func (pr *ParamRetriever) error(err error) error {
 			return herror.NotFound()
 		case file.ErrNotFound:
 			return herror.NotFound()
-		case message.ErrNotFound, clip.ErrNotFound, stamp.ErrNotFound:
+		case bot.ErrNotFound, message.ErrNotFound, clip.ErrNotFound, stamp.ErrNotFound:
 			return herror.NotFound()
 		}
 		return herror.InternalServerError(err)
@@ -115,9 +116,9 @@ func (pr *ParamRetriever) ClientID() echo.MiddlewareFunc {
 }
 
 // BotID リクエストURLの`botID`パラメータからBotを取り出す
-func (pr *ParamRetriever) BotID() echo.MiddlewareFunc {
+func (pr *ParamRetriever) BotID(bots *bot.Manager) echo.MiddlewareFunc {
 	return pr.byUUID(consts.ParamBotID, consts.KeyParamBot, func(c *echo.Context, v uuid.UUID) (interface{}, error) {
-		return pr.repo.GetBotByID(c.Request().Context(), v)
+		return bots.Get(c.Request().Context(), v)
 	})
 }
 

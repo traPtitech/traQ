@@ -9,12 +9,11 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/labstack/echo/v5"
 
-	"github.com/traPtitech/traQ/event"
 	"github.com/traPtitech/traQ/model"
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/consts"
 	"github.com/traPtitech/traQ/router/extension/herror"
 	"github.com/traPtitech/traQ/router/utils"
+	"github.com/traPtitech/traQ/service/bot"
 	"github.com/traPtitech/traQ/service/file"
 	"github.com/traPtitech/traQ/service/rbac/permission"
 	"github.com/traPtitech/traQ/service/rbac/role"
@@ -24,12 +23,12 @@ import (
 
 // GetBots GET /bots
 func (h *Handlers) GetBots(c *echo.Context) error {
-	var q repository.BotsQuery
+	var creator optional.Of[uuid.UUID]
 	if !isTrue(c.QueryParam("all")) {
-		q = q.CreatedBy(getRequestUserID(c))
+		creator = optional.From(getRequestUserID(c))
 	}
 
-	list, err := h.Repo.GetBots(c.Request().Context(), q)
+	list, err := h.BotManager.List(c.Request().Context(), creator)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -74,26 +73,18 @@ func (h *Handlers) CreateBot(c *echo.Context) error {
 		return herror.InternalServerError(err)
 	}
 
-	if _, err := h.Repo.GetUserByName(c.Request().Context(), "BOT_"+req.Name, false); err == nil {
+	b, t, err := h.BotManager.Create(c.Request().Context(), bot.CreateArgs{
+		Name:        req.Name,
+		DisplayName: req.DisplayName,
+		Description: req.Description,
+		IconFileID:  iconFileID,
+		CreatorID:   getRequestUserID(c),
+		Mode:        model.BotMode(req.Mode),
+		WebhookURL:  req.Endpoint,
+	})
+	if err == bot.ErrNameInUse {
 		return herror.Conflict("this name is already used")
-	} else if err != repository.ErrNotFound {
-		return herror.InternalServerError(err)
 	}
-
-	var initialState model.BotState
-	switch model.BotMode(req.Mode) {
-	case model.BotModeHTTP:
-		initialState = model.BotInactive
-	case model.BotModeWebSocket:
-		initialState = model.BotActive
-	}
-
-	b, err := h.Repo.CreateBot(c.Request().Context(), req.Name, req.DisplayName, req.Description, iconFileID, getRequestUserID(c), model.BotMode(req.Mode), initialState, req.Endpoint)
-	if err != nil {
-		return herror.InternalServerError(err)
-	}
-
-	t, err := h.Repo.GetTokenByID(c.Request().Context(), b.AccessTokenID)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -113,12 +104,7 @@ func (h *Handlers) GetBot(c *echo.Context) error {
 			return herror.Forbidden()
 		}
 
-		t, err := h.Repo.GetTokenByIDWithDeleted(c.Request().Context(), b.AccessTokenID)
-		if err != nil {
-			return herror.InternalServerError(err)
-		}
-
-		ids, err := h.Repo.GetParticipatingChannelIDsByBot(c.Request().Context(), b.ID)
+		t, ids, err := h.BotManager.Detail(c.Request().Context(), b)
 		if err != nil {
 			return herror.InternalServerError(err)
 		}
@@ -172,7 +158,7 @@ func (h *Handlers) EditBot(c *echo.Context) error {
 		return herror.BadRequest("endpoint is required for HTTP mode bots")
 	}
 
-	args := repository.UpdateBotArgs{
+	args := bot.UpdateArgs{
 		DisplayName:     req.DisplayName,
 		Description:     req.Description,
 		Mode:            req.Mode,
@@ -183,7 +169,7 @@ func (h *Handlers) EditBot(c *echo.Context) error {
 		Bio:             req.Bio,
 	}
 
-	if err := h.Repo.UpdateBot(c.Request().Context(), b.ID, args); err != nil {
+	if err := h.BotManager.Update(c.Request().Context(), b.ID, args); err != nil {
 		return herror.InternalServerError(err)
 	}
 
@@ -194,7 +180,7 @@ func (h *Handlers) EditBot(c *echo.Context) error {
 func (h *Handlers) DeleteBot(c *echo.Context) error {
 	b := getParamBot(c)
 
-	if err := h.Repo.DeleteBot(c.Request().Context(), b.ID); err != nil {
+	if err := h.BotManager.Delete(c.Request().Context(), b.ID); err != nil {
 		return herror.InternalServerError(err)
 	}
 
@@ -203,10 +189,10 @@ func (h *Handlers) DeleteBot(c *echo.Context) error {
 
 // GetBotIcon GET /bots/:botID/icon
 func (h *Handlers) GetBotIcon(c *echo.Context) error {
-	w := getParamBot(c)
+	b := getParamBot(c)
 
 	// ユーザー取得
-	user, err := h.Repo.GetUser(c.Request().Context(), w.BotUserID, false)
+	user, err := h.BotManager.IconUser(c.Request().Context(), b.BotUserID)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -216,7 +202,18 @@ func (h *Handlers) GetBotIcon(c *echo.Context) error {
 
 // ChangeBotIcon PUT /bots/:botID/icon
 func (h *Handlers) ChangeBotIcon(c *echo.Context) error {
-	return utils.ChangeUserIcon(h.Imaging, c, h.Repo, h.FileManager, getParamBot(c).BotUserID)
+	return h.changeBotUserIcon(c, getParamBot(c).BotUserID)
+}
+
+func (h *Handlers) changeBotUserIcon(c *echo.Context, userID uuid.UUID) error {
+	iconID, err := utils.SaveUploadIconImage(h.Imaging, c, h.FileManager, "file")
+	if err != nil {
+		return err
+	}
+	if err := h.BotManager.ChangeIcon(c.Request().Context(), userID, iconID); err != nil {
+		return herror.InternalServerError(err)
+	}
+	return c.NoContent(http.StatusNoContent)
 }
 
 // GetBotLogsRequest GET /bots/:botID/logs リクエストクエリ
@@ -244,7 +241,7 @@ func (h *Handlers) GetBotLogs(c *echo.Context) error {
 		return err
 	}
 
-	logs, err := h.Repo.GetBotEventLogs(c.Request().Context(), b.ID, req.Limit, req.Offset)
+	logs, err := h.BotManager.EventLogs(c.Request().Context(), b.ID, req.Limit, req.Offset)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -256,7 +253,7 @@ func (h *Handlers) GetBotLogs(c *echo.Context) error {
 func (h *Handlers) GetChannelBots(c *echo.Context) error {
 	channelID := getParamAsUUID(c, consts.ParamChannelID)
 
-	bots, err := h.Repo.GetBots(c.Request().Context(), repository.BotsQuery{}.CMemberOf(channelID))
+	bots, err := h.BotManager.ListByChannel(c.Request().Context(), channelID)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -275,10 +272,7 @@ func (h *Handlers) GetChannelBots(c *echo.Context) error {
 func (h *Handlers) ActivateBot(c *echo.Context) error {
 	b := getParamBot(c)
 
-	event.Publish(h.Hub, event.BotPingRequestPayload{
-		BotID: b.ID,
-		Bot:   b,
-	})
+	h.BotManager.RequestActivation(c.Request().Context(), b)
 	return c.NoContent(http.StatusAccepted)
 }
 
@@ -286,7 +280,7 @@ func (h *Handlers) ActivateBot(c *echo.Context) error {
 func (h *Handlers) InactivateBot(c *echo.Context) error {
 	b := getParamBot(c)
 
-	if err := h.Repo.ChangeBotState(c.Request().Context(), b.ID, model.BotInactive); err != nil {
+	if err := h.BotManager.ChangeState(c.Request().Context(), b.ID, model.BotInactive); err != nil {
 		return herror.InternalServerError(err)
 	}
 	return c.NoContent(http.StatusNoContent)
@@ -296,12 +290,7 @@ func (h *Handlers) InactivateBot(c *echo.Context) error {
 func (h *Handlers) ReissueBot(c *echo.Context) error {
 	b := getParamBot(c)
 
-	b, err := h.Repo.ReissueBotTokens(c.Request().Context(), b.ID)
-	if err != nil {
-		return herror.InternalServerError(err)
-	}
-
-	t, err := h.Repo.GetTokenByID(c.Request().Context(), b.AccessTokenID)
+	b, t, err := h.BotManager.ReissueTokens(c.Request().Context(), b.ID)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -333,7 +322,7 @@ func (h *Handlers) LetBotJoinChannel(c *echo.Context) error {
 	b := getParamBot(c)
 
 	// 参加
-	if err := h.Repo.AddBotToChannel(c.Request().Context(), b.ID, req.ChannelID); err != nil {
+	if err := h.BotManager.JoinChannel(c.Request().Context(), b.ID, req.ChannelID); err != nil {
 		return herror.InternalServerError(err)
 	}
 
@@ -361,7 +350,7 @@ func (h *Handlers) LetBotLeaveChannel(c *echo.Context) error {
 	b := getParamBot(c)
 
 	// 退出
-	if err := h.Repo.RemoveBotFromChannel(c.Request().Context(), b.ID, req.ChannelID); err != nil {
+	if err := h.BotManager.LeaveChannel(c.Request().Context(), b.ID, req.ChannelID); err != nil {
 		return herror.InternalServerError(err)
 	}
 

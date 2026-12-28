@@ -9,6 +9,7 @@ import (
 var ProviderSet = wire.NewSet(wire.FieldsOf(new(*Services),
 	"Users",
 	"BOT",
+	"BotManager",
 	"ChannelManager",
 	"OnlineCounter",
 	"UnreadMessageCounter",

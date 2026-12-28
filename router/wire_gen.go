@@ -50,6 +50,7 @@ func newRouter(hub2 *hub.Hub, sessions *session.Service, repo repository.Reposit
 	starService := ss.StarService
 	streamer := ss.WS
 	wsStreamer := ss.BotWS
+	botManager := ss.BotManager
 	onlineCounter := ss.OnlineCounter
 	ogpService := ss.OGP
 	oidcService := ss.OIDC
@@ -71,7 +72,7 @@ func newRouter(hub2 *hub.Hub, sessions *session.Service, repo repository.Reposit
 		Repo:           repo,
 		WS:             streamer,
 		BotWS:          wsStreamer,
-		Hub:            hub2,
+		BotManager:     botManager,
 		Logger:         logger,
 		OC:             onlineCounter,
 		OGP:            ogpService,

@@ -22,11 +22,10 @@ const (
 )
 
 type serviceImpl struct {
-	repo       repository.Repository
+	*Manager
 	cm         channel.Manager
 	logger     *zap.Logger
 	dispatcher botevent.Dispatcher
-	hub        *hub.Hub
 
 	sub         hub.Subscription
 	logPurger   *jitterbug.Ticker
@@ -36,13 +35,12 @@ type serviceImpl struct {
 }
 
 // NewService ボットサービスを生成します
-func NewService(repo repository.Repository, cm channel.Manager, hub *hub.Hub, s *botWS.Streamer, logger *zap.Logger) Service {
+func NewService(manager *Manager, cm channel.Manager, s *botWS.Streamer, logger *zap.Logger) Service {
 	p := &serviceImpl{
-		repo:       repo,
+		Manager:    manager,
 		cm:         cm,
 		logger:     logger.Named("bot"),
-		hub:        hub,
-		dispatcher: botevent.NewDispatcher(logger, repo, s),
+		dispatcher: botevent.NewDispatcher(logger, manager.WriteEventLog, s),
 
 		serviceDone: make(chan struct{}),
 		hubDone:     make(chan struct{}),
@@ -91,7 +89,7 @@ func (p *serviceImpl) start() {
 				if !ok {
 					return
 				}
-				if err := p.repo.PurgeBotEventLogs(context.Background(), time.Now().Add(-botEventLogPurgeBefore)); err != nil {
+				if err := p.PurgeEventLogs(context.Background(), time.Now().Add(-botEventLogPurgeBefore)); err != nil {
 					p.logger.Error("an error occurred while purging old bot event logs", zap.Error(err))
 				}
 			case <-p.serviceDone:

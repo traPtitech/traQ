@@ -246,17 +246,11 @@ func (h *Handlers) DeleteMessage(c *echo.Context) error {
 			return herror.Forbidden("you are not allowed to delete this message")
 		case model.UserTypeBot:
 			// BOTのメッセージの削除権限の確認
-			wh, err := h.Repo.GetBotByBotUserID(ctx, mUser.GetID())
+			allowed, err := h.BotManager.IsCreator(ctx, muid, userID)
 			if err != nil {
-				switch err {
-				case repository.ErrNotFound: // deleted bot
-					return herror.Forbidden("you are not allowed to delete this message")
-				default:
-					return herror.InternalServerError(err)
-				}
+				return herror.InternalServerError(err)
 			}
-
-			if wh.CreatorID != userID {
+			if !allowed {
 				return herror.Forbidden("you are not allowed to delete this message")
 			}
 		case model.UserTypeWebhook:

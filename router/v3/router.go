@@ -4,7 +4,6 @@ import (
 	"time"
 
 	"github.com/labstack/echo/v5"
-	"github.com/leandro-lugaresi/hub"
 	"go.uber.org/zap"
 	"golang.org/x/time/rate"
 
@@ -12,6 +11,7 @@ import (
 	"github.com/traPtitech/traQ/router/extension"
 	"github.com/traPtitech/traQ/router/middlewares"
 	"github.com/traPtitech/traQ/router/session"
+	"github.com/traPtitech/traQ/service/bot"
 	botWS "github.com/traPtitech/traQ/service/bot/ws"
 	"github.com/traPtitech/traQ/service/channel"
 	"github.com/traPtitech/traQ/service/clip"
@@ -44,7 +44,7 @@ type Handlers struct {
 	Repo           repository.Repository
 	WS             *ws.Streamer
 	BotWS          *botWS.Streamer
-	Hub            *hub.Hub
+	BotManager     *bot.Manager
 	Logger         *zap.Logger
 	OC             *counter.OnlineCounter
 	OGP            ogp.Service
@@ -384,7 +384,7 @@ func (h *Handlers) Setup(e *echo.Group) {
 			apiBots.GET("", h.GetBots, requires(permission.GetBot))
 			apiBots.POST("", h.CreateBot, requires(permission.CreateBot))
 			apiBots.GET("/ws", echo.WrapHandler(h.BotWS), blockNonBot)
-			apiBotsBID := apiBots.Group("/:botID", retrieve.BotID())
+			apiBotsBID := apiBots.Group("/:botID", retrieve.BotID(h.BotManager))
 			{
 				apiBotsBID.GET("", h.GetBot, requires(permission.GetBot))
 				apiBotsBID.PATCH("", h.EditBot, requiresBotAccessPerm, requires(permission.EditBot))
