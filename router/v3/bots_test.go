@@ -363,8 +363,9 @@ func TestHandlers_GetBot(t *testing.T) {
 	t.Run("success (detail=true, revoked=true)", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
-		err := env.Repository.DeleteTokenByID(t.Context(), bot1.AccessTokenID)
-		require.NoError(t, err)
+		require.NoError(t, env.TX.WithinTransaction(t.Context(), func(ctx context.Context) error {
+			return env.Repository.DeleteTokenByID(ctx, bot1.AccessTokenID)
+		}))
 
 		obj := e.GET(path, bot1.ID.String()).
 			WithCookie(session.CookieName, commonSession).

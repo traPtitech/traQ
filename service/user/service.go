@@ -73,3 +73,9 @@ func (s *Service) GetStats(ctx context.Context, id uuid.UUID) (*Stats, error) {
 func (s *Service) LinkedAccounts(ctx context.Context, id uuid.UUID) ([]*model.ExternalProviderUser, error) {
 	return s.repo.GetLinkedExternalUserAccounts(ctx, id)
 }
+
+// GetWithProfile はユーザーとそのプロフィールをまとめて取得する。
+func (s *Service) GetWithProfile(ctx context.Context, id uuid.UUID) (model.UserInfo, error) {
+	u, err := s.repo.GetUser(ctx, id, true)
+	return u, userError(err)
+}

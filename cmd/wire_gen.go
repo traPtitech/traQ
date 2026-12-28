@@ -23,6 +23,7 @@ import (
 	"github.com/traPtitech/traQ/service/imaging"
 	"github.com/traPtitech/traQ/service/message"
 	"github.com/traPtitech/traQ/service/notification"
+	"github.com/traPtitech/traQ/service/oauth2"
 	"github.com/traPtitech/traQ/service/ogp"
 	"github.com/traPtitech/traQ/service/rbac"
 	"github.com/traPtitech/traQ/service/session"
@@ -107,16 +108,18 @@ func newServer(hub2 *hub.Hub, db *gorm.DB, repo repository.Repository, fs storag
 	wsStreamer := ws2.NewStreamer(hub2, viewerManager, webrtcv3Manager, logger)
 	serverOriginString := provideServerOriginString(c2)
 	notificationService := notification.NewService(repo, userService, manager, messageManager, fileManager, hub2, logger, client, wsStreamer, viewerManager, serverOriginString)
-	v := provideOGPConfig(c2)
-	ogpService, err := ogp.NewServiceImpl(repo, transactionManager, logger, v)
-	if err != nil {
-		return nil, err
-	}
 	rbacRBAC, err := rbac.New(repo)
 	if err != nil {
 		return nil, err
 	}
 	oidcService := provideOIDCService(c2, repo, rbacRBAC)
+	oauth2Config := provideOAuth2Config(c2)
+	oauth2Service := oauth2.NewService(repo, transactionManager, oidcService, oauth2Config)
+	v := provideOGPConfig(c2)
+	ogpService, err := ogp.NewServiceImpl(repo, transactionManager, logger, v)
+	if err != nil {
+		return nil, err
+	}
 	esEngineConfig := provideESEngineConfig(c2)
 	engine, err := initSearchServiceIfAvailable(messageManager, manager, repo, logger, esEngineConfig)
 	if err != nil {
@@ -153,6 +156,7 @@ func newServer(hub2 *hub.Hub, db *gorm.DB, repo repository.Repository, fs storag
 		Imaging:              processor,
 		MessageManager:       messageManager,
 		Notification:         notificationService,
+		OAuth2:               oauth2Service,
 		OGP:                  ogpService,
 		OIDC:                 oidcService,
 		RBAC:                 rbacRBAC,
@@ -168,7 +172,7 @@ func newServer(hub2 *hub.Hub, db *gorm.DB, repo repository.Repository, fs storag
 	sessionRepository := gorm2.NewSessionRepository(db)
 	sessionService := session.NewService(sessionRepository, transactionManager)
 	routerConfig := provideRouterConfig(c2)
-	echo := router.Setup(hub2, sessionService, repo, services, logger, routerConfig)
+	echo := router.Setup(hub2, sessionService, services, logger, routerConfig)
 	server := &Server{
 		L:      logger,
 		SS:     services,

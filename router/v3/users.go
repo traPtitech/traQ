@@ -433,11 +433,7 @@ func (h *Handlers) EditUser(c *echo.Context) error {
 		if err := h.SessStore.RevokeSessionsByUserID(c.Request().Context(), userID); err != nil {
 			return herror.InternalServerError(err)
 		}
-		// 2. 未読を削除（重いので一時的にコメントアウトしている; Hubのイベント経由などで非同期処理にすべき）
-		// （DeleteUnreadsByUserIDなんてメソッドは無いので生やすこと）
-		// 	if err := h.Repo.DeleteUnreadsByUserID(userID); err != nil {
-		// 		return herror.InternalServerError(err)
-		// 	}
+		// TODO: 未読の削除は処理負荷を考慮し、非同期化を検討する。
 	}
 
 	return c.NoContent(http.StatusNoContent)

@@ -26,7 +26,10 @@ import (
 	"github.com/traPtitech/traQ/repository"
 	gorm2 "github.com/traPtitech/traQ/repository/gorm"
 	"github.com/traPtitech/traQ/router/extension"
+	"github.com/traPtitech/traQ/router/middlewares"
 	"github.com/traPtitech/traQ/router/session"
+	"github.com/traPtitech/traQ/service/oauth2"
+	"github.com/traPtitech/traQ/service/oidc"
 	"github.com/traPtitech/traQ/service/rbac/role"
 	userservice "github.com/traPtitech/traQ/service/user"
 	"github.com/traPtitech/traQ/testutils"
@@ -109,17 +112,17 @@ func TestMain(m *testing.M) {
 		e.HTTPErrorHandler = extension.ErrorHandler(zap.NewNop())
 		e.Use(extension.Wrap(env.Users, nil))
 
+		env.TX = gorm2.NewTransactionManager(engine)
+		env.OAuth2 = oauth2.NewService(repo, env.TX, oidc.NewOIDCService(repo, "", testutils.NewTestRBAC()), oauth2.Config{
+			AccessTokenExp:   1000,
+			IsRefreshEnabled: true,
+		})
 		config := &Handler{
-			RBAC:      testutils.NewTestRBAC(),
-			Repo:      env.Repository,
+			OAuth2:    env.OAuth2,
 			SessStore: env.SessStore,
 			Logger:    zap.NewNop(),
-			Config: Config{
-				AccessTokenExp:   1000,
-				IsRefreshEnabled: true,
-			},
 		}
-		config.Setup(e.Group("/oauth2"))
+		config.Setup(e.Group("/oauth2"), middlewares.UserAuthenticate(env.Users, env.OAuth2, env.SessStore))
 		env.Server = httptest.NewServer(e)
 
 		envs[key] = env
@@ -140,6 +143,8 @@ func TestMain(m *testing.M) {
 
 type Env struct {
 	Users      *userservice.Service
+	TX         repository.TransactionManager
+	OAuth2     *oauth2.Service
 	Server     *httptest.Server
 	DB         *gorm.DB
 	Repository repository.Repository
@@ -204,10 +209,37 @@ func (env *Env) CreateUser(t *testing.T, userName string, useUUIDV4 bool) model.
 	return u
 }
 
+func (env *Env) SaveClient(t *testing.T, client *model.OAuth2Client) {
+	t.Helper()
+	require.NoError(t, env.TX.WithinTransaction(t.Context(), func(ctx context.Context) error {
+		return env.Repository.SaveClient(ctx, client)
+	}))
+}
+
+func (env *Env) SaveAuthorize(t *testing.T, authorize *model.OAuth2Authorize) {
+	t.Helper()
+	require.NoError(t, env.TX.WithinTransaction(t.Context(), func(ctx context.Context) error {
+		return env.Repository.SaveAuthorize(ctx, authorize)
+	}))
+}
+
 func (env *Env) IssueToken(t *testing.T, client *model.OAuth2Client, userID uuid.UUID, refresh bool) *model.OAuth2Token {
 	t.Helper()
-	token, err := env.Repository.IssueToken(context.TODO(), client, userID, client.RedirectURI, client.Scopes, 1000, refresh)
-	require.NoError(t, err)
+	return env.issueToken(t, client, userID, client.Scopes, 1000, refresh)
+}
+
+func (env *Env) issueToken(t *testing.T, client *model.OAuth2Client, userID uuid.UUID, scopes model.AccessScopes, expire int, refresh bool) *model.OAuth2Token {
+	t.Helper()
+	var uri string
+	if client != nil {
+		uri = client.RedirectURI
+	}
+	var token *model.OAuth2Token
+	require.NoError(t, env.TX.WithinTransaction(t.Context(), func(ctx context.Context) error {
+		var err error
+		token, err = env.Repository.IssueToken(ctx, client, userID, uri, scopes, expire, refresh)
+		return err
+	}))
 	return token
 }
 
@@ -226,7 +258,7 @@ func (env *Env) MakeAuthorizeData(t *testing.T, clientID string, userID uuid.UUI
 		OriginalScopes: scopes,
 		Nonce:          "nonce",
 	}
-	require.NoError(t, env.Repository.SaveAuthorize(context.TODO(), authorize))
+	env.SaveAuthorize(t, authorize)
 	return authorize
 }
 

@@ -8,7 +8,6 @@ package router
 
 import (
 	"github.com/leandro-lugaresi/hub"
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/oauth2"
 	session2 "github.com/traPtitech/traQ/router/session"
 	"github.com/traPtitech/traQ/router/v1"
@@ -21,11 +20,12 @@ import (
 
 // Injectors from router_wire.go:
 
-func newRouter(hub2 *hub.Hub, sessions *session.Service, repo repository.Repository, ss *service.Services, logger *zap.Logger, config *Config) *Router {
+func newRouter(hub2 *hub.Hub, sessions *session.Service, ss *service.Services, logger *zap.Logger, config *Config) *Router {
 	userService := ss.Users
 	manager := ss.ChannelManager
 	echo := newEcho(logger, config, userService, manager)
 	store := session2.NewStore(sessions)
+	oauth2Service := ss.OAuth2
 	stampService := ss.StampService
 	rbac := ss.RBAC
 	messageManager := ss.MessageManager
@@ -33,10 +33,10 @@ func newRouter(hub2 *hub.Hub, sessions *session.Service, repo repository.Reposit
 	replacer := ss.Replacer
 	emojiCache := v1.NewEmojiCache(stampService)
 	handlers := &v1.Handlers{
+		OAuth2:         oauth2Service,
 		Users:          userService,
 		StampService:   stampService,
 		RBAC:           rbac,
-		Repo:           repo,
 		Hub:            hub2,
 		Logger:         logger,
 		SessStore:      store,
@@ -74,7 +74,6 @@ func newRouter(hub2 *hub.Hub, sessions *session.Service, repo repository.Reposit
 		StarService:         starService,
 		StampPaletteService: stamppaletteService,
 		RBAC:                rbac,
-		Repo:                repo,
 		WS:                  streamer,
 		BotWS:               wsStreamer,
 		BotManager:          botManager,
@@ -98,15 +97,14 @@ func newRouter(hub2 *hub.Hub, sessions *session.Service, repo repository.Reposit
 		WebhookService:      webhookService,
 		UserGroups:          usergroupService,
 		Tags:                tagService,
+		OAuth2:              oauth2Service,
 		Config:              v3Config,
 	}
 	oauth2Config := provideOAuth2Config(config)
 	handler := &oauth2.Handler{
-		RBAC:      rbac,
-		Repo:      repo,
+		OAuth2:    oauth2Service,
 		Logger:    logger,
 		SessStore: store,
-		OIDC:      oidcService,
 		Config:    oauth2Config,
 	}
 	router := &Router{

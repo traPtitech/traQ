@@ -7,7 +7,6 @@ import (
 	"go.uber.org/zap"
 	"golang.org/x/time/rate"
 
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/extension"
 	"github.com/traPtitech/traQ/router/middlewares"
 	"github.com/traPtitech/traQ/router/session"
@@ -20,6 +19,7 @@ import (
 	"github.com/traPtitech/traQ/service/file"
 	"github.com/traPtitech/traQ/service/imaging"
 	"github.com/traPtitech/traQ/service/message"
+	"github.com/traPtitech/traQ/service/oauth2"
 	"github.com/traPtitech/traQ/service/ogp"
 	"github.com/traPtitech/traQ/service/oidc"
 	"github.com/traPtitech/traQ/service/qall"
@@ -46,30 +46,31 @@ type Handlers struct {
 	StarService         *star.Service
 	StampPaletteService *stamppalette.Service
 	RBAC                rbac.RBAC
-	Repo                repository.Repository
-	WS                  *ws.Streamer
-	BotWS               *botWS.Streamer
-	BotManager          *bot.Manager
-	Logger              *zap.Logger
-	OC                  *counter.OnlineCounter
-	OGP                 ogp.Service
-	OIDC                *oidc.Service
-	VM                  *viewer.Manager
-	WebRTC              *webrtcv3.Manager
-	Imaging             imaging.Processor
-	SessStore           session.Store
-	SearchEngine        search.Engine
-	ChannelManager      channel.Manager
-	MessageManager      message.Manager
-	FCMDevices          *fcm.DeviceManager
-	FileManager         file.Manager
-	Replacer            *mutil.Replacer
-	NonceManager        *mutil.NonceManager
-	Soundboard          qall.Soundboard
-	QallRepo            qall.RoomStateManager
-	WebhookService      *webhook.Service
-	UserGroups          *usergroup.Service
-	Tags                *tag.Service
+
+	WS             *ws.Streamer
+	BotWS          *botWS.Streamer
+	BotManager     *bot.Manager
+	Logger         *zap.Logger
+	OC             *counter.OnlineCounter
+	OGP            ogp.Service
+	OIDC           *oidc.Service
+	VM             *viewer.Manager
+	WebRTC         *webrtcv3.Manager
+	Imaging        imaging.Processor
+	SessStore      session.Store
+	SearchEngine   search.Engine
+	ChannelManager channel.Manager
+	MessageManager message.Manager
+	FCMDevices     *fcm.DeviceManager
+	FileManager    file.Manager
+	Replacer       *mutil.Replacer
+	NonceManager   *mutil.NonceManager
+	Soundboard     qall.Soundboard
+	QallRepo       qall.RoomStateManager
+	WebhookService *webhook.Service
+	UserGroups     *usergroup.Service
+	Tags           *tag.Service
+	OAuth2         *oauth2.Service
 	Config
 }
 
@@ -103,7 +104,7 @@ func (h *Handlers) Setup(e *echo.Group) {
 	// middleware preparation
 	requires := middlewares.AccessControlMiddlewareGenerator(h.RBAC)
 	bodyLimit := middlewares.RequestBodyLengthLimit
-	retrieve := middlewares.NewParamRetriever(h.Repo, h.ChannelManager, h.FileManager, h.MessageManager)
+	retrieve := middlewares.NewParamRetriever(h.ChannelManager, h.FileManager, h.MessageManager)
 	blockBot := middlewares.BlockBot()
 	blockNonBot := middlewares.BlockNonBot()
 	blockThread := middlewares.BlockThread()
@@ -119,7 +120,7 @@ func (h *Handlers) Setup(e *echo.Group) {
 	requiresClipFolderAccessPerm := middlewares.CheckClipFolderAccessPerm()
 	requiresDeleteStampPerm := middlewares.CheckDeleteStampPerm(h.RBAC)
 
-	api := e.Group("/v3", middlewares.UserAuthenticate(h.Repo, h.SessStore), middlewares.RateLimit(rate.Limit(100), 1000, time.Minute))
+	api := e.Group("/v3", middlewares.UserAuthenticate(h.Users, h.OAuth2, h.SessStore), middlewares.RateLimit(rate.Limit(100), 1000, time.Minute))
 	{
 		apiUsers := api.Group("/users")
 		{
@@ -127,7 +128,7 @@ func (h *Handlers) Setup(e *echo.Group) {
 			if !h.AllowSignUp {
 				apiUsers.POST("", h.CreateUser, requires(permission.RegisterUser))
 			}
-			apiUsersUID := apiUsers.Group("/:userID", retrieve.UserID(false))
+			apiUsersUID := apiUsers.Group("/:userID", retrieve.UserID(h.Users, false))
 			{
 				apiUsersUID.GET("", h.GetUser, requires(permission.GetUser))
 				apiUsersUID.PATCH("", h.EditUser, requires(permission.EditOtherUsers))
@@ -379,7 +380,7 @@ func (h *Handlers) Setup(e *echo.Group) {
 		{
 			apiClients.GET("", h.GetClients, requires(permission.GetClients))
 			apiClients.POST("", h.CreateClient, requires(permission.CreateClient))
-			apiClientsCID := apiClients.Group("/:clientID", retrieve.ClientID())
+			apiClientsCID := apiClients.Group("/:clientID", retrieve.ClientID(h.OAuth2))
 			{
 				apiClientsCID.GET("", h.GetClient, requires(permission.GetClients))
 				apiClientsCID.PATCH("", h.EditClient, requiresClientAccessPerm, requires(permission.EditMyClient))

@@ -1,11 +1,8 @@
 package v3
 
 import (
-	"context"
 	"net/http"
 	"testing"
-
-	"github.com/stretchr/testify/require"
 
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/router/session"
@@ -24,8 +21,7 @@ func TestHandlers_GetQallEndpoints(t *testing.T) {
 		t.Helper()
 		s := model.AccessScopes{}
 		s.Add(scopes...)
-		tok, err := env.Repository.IssueToken(context.TODO(), client, user.GetID(), client.RedirectURI, s, 86400, false)
-		require.NoError(t, err)
+		tok := env.issueTokenWithScopes(t, client, user.GetID(), s)
 		return tok.AccessToken
 	}
 

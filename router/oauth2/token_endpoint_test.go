@@ -8,7 +8,6 @@ import (
 
 	"github.com/gofrs/uuid"
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
@@ -68,7 +67,7 @@ func runTokenEndpointClientCredentialsTests(t *testing.T, uuidVersion int) {
 		RedirectURI:  "http://example.com",
 		Scopes:       scopesReadWrite,
 	}
-	require.NoError(t, env.Repository.SaveClient(context.TODO(), client))
+	env.SaveClient(t, client)
 
 	t.Run("Success with Basic Auth", func(t *testing.T) {
 		t.Parallel()
@@ -213,7 +212,7 @@ func runTokenEndpointClientCredentialsTests(t *testing.T, uuidVersion int) {
 			RedirectURI:  "http://example.com",
 			Scopes:       scopesReadWrite,
 		}
-		require.NoError(t, env.Repository.SaveClient(context.TODO(), client))
+		env.SaveClient(t, client)
 		e := env.R(t)
 		res := e.POST("/oauth2/token").
 			WithFormField("grant_type", grantTypeClientCredentials).
@@ -293,7 +292,7 @@ func runTokenEndpointPasswordTests(t *testing.T, useUUIDV4 bool) {
 		RedirectURI:  "http://example.com",
 		Scopes:       scopesReadWrite,
 	}
-	require.NoError(t, env.Repository.SaveClient(context.TODO(), client))
+	env.SaveClient(t, client)
 
 	t.Run("Success with Basic Auth", func(t *testing.T) {
 		t.Parallel()
@@ -405,7 +404,7 @@ func runTokenEndpointPasswordTests(t *testing.T, useUUIDV4 bool) {
 			RedirectURI:  "http://example.com",
 			Scopes:       scopesReadWrite,
 		}
-		require.NoError(t, env.Repository.SaveClient(context.TODO(), client))
+		env.SaveClient(t, client)
 		e := env.R(t)
 		res := e.POST("/oauth2/token").
 			WithFormField("grant_type", grantTypePassword).
@@ -575,7 +574,7 @@ func runTokenEndpointRefreshTokenTests(t *testing.T, useUUIDv4 bool) {
 		RedirectURI:  "http://example.com",
 		Scopes:       scopesReadWrite,
 	}
-	require.NoError(t, env.Repository.SaveClient(context.TODO(), client))
+	env.SaveClient(t, client)
 
 	var creatorIDConf uuid.UUID
 	if useUUIDv4 {
@@ -593,7 +592,7 @@ func runTokenEndpointRefreshTokenTests(t *testing.T, useUUIDv4 bool) {
 		RedirectURI:  "http://example.com",
 		Scopes:       scopesReadWrite,
 	}
-	require.NoError(t, env.Repository.SaveClient(context.TODO(), clientConf))
+	env.SaveClient(t, clientConf)
 
 	t.Run("Success", func(t *testing.T) {
 		t.Parallel()
@@ -846,7 +845,7 @@ func runTokenEndpointAuthorizationCodeTests(t *testing.T, useUUIDv4 bool) {
 		RedirectURI:  "http://example.com",
 		Scopes:       scopesReadWrite,
 	}
-	require.NoError(t, env.Repository.SaveClient(context.TODO(), client))
+	env.SaveClient(t, client)
 
 	var creatorIDConf uuid.UUID
 	if useUUIDv4 {
@@ -864,7 +863,7 @@ func runTokenEndpointAuthorizationCodeTests(t *testing.T, useUUIDv4 bool) {
 		RedirectURI:  "http://example.com",
 		Scopes:       scopesReadWrite,
 	}
-	require.NoError(t, env.Repository.SaveClient(context.TODO(), clientConf))
+	env.SaveClient(t, clientConf)
 	loopbackClient := &model.OAuth2Client{
 		ID:           random2.AlphaNumeric(36),
 		Name:         "loopback client",
@@ -874,7 +873,7 @@ func runTokenEndpointAuthorizationCodeTests(t *testing.T, useUUIDv4 bool) {
 		RedirectURI:  "http://127.0.0.1/callback",
 		Scopes:       scopesReadWrite,
 	}
-	require.NoError(t, env.Repository.SaveClient(context.TODO(), loopbackClient))
+	env.SaveClient(t, loopbackClient)
 
 	t.Run("Success", func(t *testing.T) {
 		t.Parallel()
@@ -914,7 +913,7 @@ func runTokenEndpointAuthorizationCodeTests(t *testing.T, useUUIDv4 bool) {
 			Scopes:         scopesRead,
 			OriginalScopes: scopesRead,
 		}
-		require.NoError(t, env.Repository.SaveAuthorize(context.TODO(), authorize))
+		env.SaveAuthorize(t, authorize)
 
 		e := env.R(t)
 		res := e.POST("/oauth2/token").
@@ -994,7 +993,7 @@ func runTokenEndpointAuthorizationCodeTests(t *testing.T, useUUIDv4 bool) {
 			CodeChallengeMethod: "plain",
 			CodeChallenge:       "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
 		}
-		require.NoError(t, env.Repository.SaveAuthorize(context.TODO(), authorize))
+		env.SaveAuthorize(t, authorize)
 		e := env.R(t)
 		res := e.POST("/oauth2/token").
 			WithFormField("grant_type", grantTypeAuthorizationCode).
@@ -1033,7 +1032,7 @@ func runTokenEndpointAuthorizationCodeTests(t *testing.T, useUUIDv4 bool) {
 			CodeChallengeMethod: "S256",
 			CodeChallenge:       "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
 		}
-		require.NoError(t, env.Repository.SaveAuthorize(context.TODO(), authorize))
+		env.SaveAuthorize(t, authorize)
 		e := env.R(t)
 		res := e.POST("/oauth2/token").
 			WithFormField("grant_type", grantTypeAuthorizationCode).
@@ -1070,7 +1069,7 @@ func runTokenEndpointAuthorizationCodeTests(t *testing.T, useUUIDv4 bool) {
 			OriginalScopes: scopesRead,
 			Nonce:          "nonce",
 		}
-		require.NoError(t, env.Repository.SaveAuthorize(context.TODO(), authorize))
+		env.SaveAuthorize(t, authorize)
 		e := env.R(t)
 		res := e.POST("/oauth2/token").
 			WithFormField("grant_type", grantTypeAuthorizationCode).
@@ -1106,7 +1105,7 @@ func runTokenEndpointAuthorizationCodeTests(t *testing.T, useUUIDv4 bool) {
 			OriginalScopes: scopesReadManageBot,
 			Nonce:          "nonce",
 		}
-		require.NoError(t, env.Repository.SaveAuthorize(context.TODO(), authorize))
+		env.SaveAuthorize(t, authorize)
 		e := env.R(t)
 		res := e.POST("/oauth2/token").
 			WithFormField("grant_type", grantTypeAuthorizationCode).
@@ -1234,7 +1233,7 @@ func runTokenEndpointAuthorizationCodeTests(t *testing.T, useUUIDv4 bool) {
 			OriginalScopes: scopesReadWrite,
 			Nonce:          "nonce",
 		}
-		require.NoError(t, env.Repository.SaveAuthorize(context.TODO(), authorize))
+		env.SaveAuthorize(t, authorize)
 		e := env.R(t)
 		res := e.POST("/oauth2/token").
 			WithFormField("grant_type", grantTypeAuthorizationCode).
@@ -1265,7 +1264,7 @@ func runTokenEndpointAuthorizationCodeTests(t *testing.T, useUUIDv4 bool) {
 			OriginalScopes: scopesReadWrite,
 			Nonce:          "nonce",
 		}
-		require.NoError(t, env.Repository.SaveAuthorize(context.TODO(), authorize))
+		env.SaveAuthorize(t, authorize)
 		e := env.R(t)
 		res := e.POST("/oauth2/token").
 			WithFormField("grant_type", grantTypeAuthorizationCode).
@@ -1315,7 +1314,7 @@ func runTokenEndpointAuthorizationCodeTests(t *testing.T, useUUIDv4 bool) {
 			Scopes:         scopesRead,
 			OriginalScopes: scopesRead,
 		}
-		require.NoError(t, env.Repository.SaveAuthorize(context.TODO(), authorize))
+		env.SaveAuthorize(t, authorize)
 
 		e := env.R(t)
 		res := e.POST("/oauth2/token").
@@ -1341,7 +1340,7 @@ func runTokenEndpointAuthorizationCodeTests(t *testing.T, useUUIDv4 bool) {
 			OriginalScopes: scopesReadWrite,
 			Nonce:          "nonce",
 		}
-		require.NoError(t, env.Repository.SaveAuthorize(context.TODO(), authorize))
+		env.SaveAuthorize(t, authorize)
 		e := env.R(t)
 		res := e.POST("/oauth2/token").
 			WithFormField("grant_type", grantTypeAuthorizationCode).
@@ -1374,7 +1373,7 @@ func runTokenEndpointAuthorizationCodeTests(t *testing.T, useUUIDv4 bool) {
 			CodeChallengeMethod: "plain",
 			CodeChallenge:       "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
 		}
-		require.NoError(t, env.Repository.SaveAuthorize(context.TODO(), authorize))
+		env.SaveAuthorize(t, authorize)
 		e := env.R(t)
 		res := e.POST("/oauth2/token").
 			WithFormField("grant_type", grantTypeAuthorizationCode).

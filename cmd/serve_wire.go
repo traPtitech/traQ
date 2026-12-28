@@ -23,6 +23,7 @@ import (
 	"github.com/traPtitech/traQ/service/imaging"
 	"github.com/traPtitech/traQ/service/message"
 	"github.com/traPtitech/traQ/service/notification"
+	"github.com/traPtitech/traQ/service/oauth2"
 	"github.com/traPtitech/traQ/service/ogp"
 	rbac2 "github.com/traPtitech/traQ/service/rbac"
 	"github.com/traPtitech/traQ/service/session"
@@ -93,6 +94,8 @@ func newServer(hub *hub.Hub, db *gorm.DB, repo repository.Repository, fs storage
 		provideFirebaseCredentialsFilePathString,
 		provideImageProcessorConfig,
 		provideOIDCService,
+		provideOAuth2Config,
+		oauth2.NewService,
 		provideRouterConfig,
 		provideESEngineConfig,
 		provideQallRoomStateManager,

@@ -7,7 +7,6 @@ import (
 	"github.com/leandro-lugaresi/hub"
 	"go.uber.org/zap"
 
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/oauth2"
 	"github.com/traPtitech/traQ/router/session"
 	v1 "github.com/traPtitech/traQ/router/v1"
@@ -17,7 +16,7 @@ import (
 	"github.com/traPtitech/traQ/utils/message"
 )
 
-func newRouter(hub *hub.Hub, sessions *sessionservice.Service, repo repository.Repository, ss *service.Services, logger *zap.Logger, config *Config) *Router {
+func newRouter(hub *hub.Hub, sessions *sessionservice.Service, ss *service.Services, logger *zap.Logger, config *Config) *Router {
 	wire.Build(
 		service.ProviderSet,
 		newEcho,

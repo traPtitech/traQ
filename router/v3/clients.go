@@ -8,23 +8,22 @@ import (
 	"github.com/labstack/echo/v5"
 
 	"github.com/traPtitech/traQ/model"
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/extension/herror"
+	"github.com/traPtitech/traQ/service/oauth2"
 	"github.com/traPtitech/traQ/service/rbac/permission"
 	"github.com/traPtitech/traQ/utils/optional"
-	"github.com/traPtitech/traQ/utils/random"
 	"github.com/traPtitech/traQ/utils/validator"
 )
 
 // GetClients GET /clients
 func (h *Handlers) GetClients(c *echo.Context) error {
-	var q repository.GetClientsQuery
+	var developerID optional.Of[uuid.UUID]
 
 	if !isTrue(c.QueryParam("all")) {
-		q = q.IsDevelopedBy(getRequestUserID(c))
+		developerID = optional.From(getRequestUserID(c))
 	}
 
-	ocs, err := h.Repo.GetClients(c.Request().Context(), q)
+	ocs, err := h.OAuth2.ListClients(c.Request().Context(), developerID)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -58,17 +57,15 @@ func (h *Handlers) CreateClient(c *echo.Context) error {
 		return err
 	}
 
-	client := &model.OAuth2Client{
-		ID:           random.SecureAlphaNumeric(36),
+	client, err := h.OAuth2.CreateClient(c.Request().Context(), oauth2.CreateClientArgs{
 		Name:         req.Name,
 		Description:  req.Description,
 		Confidential: req.Confidential,
-		CreatorID:    userID,
-		RedirectURI:  req.CallbackURL,
-		Secret:       random.SecureAlphaNumeric(36),
+		DeveloperID:  userID,
+		CallbackURL:  req.CallbackURL,
 		Scopes:       req.Scopes,
-	}
-	if err := h.Repo.SaveClient(c.Request().Context(), client); err != nil {
+	})
+	if err != nil {
 		return herror.InternalServerError(err)
 	}
 
@@ -117,15 +114,15 @@ func (h *Handlers) EditClient(c *echo.Context) error {
 		return err
 	}
 
-	args := repository.UpdateClientArgs{
+	args := oauth2.UpdateClientArgs{
 		Name:         req.Name,
 		Description:  req.Description,
 		DeveloperID:  req.DeveloperID,
 		CallbackURL:  req.CallbackURL,
 		Confidential: req.Confidential,
 	}
-	if err := h.Repo.UpdateClient(c.Request().Context(), oc.ID, args); err != nil {
-		if repository.IsArgError(err) {
+	if err := h.OAuth2.UpdateClient(c.Request().Context(), oc.ID, args); err != nil {
+		if _, ok := err.(*oauth2.InvalidDeveloperError); ok {
 			return herror.BadRequest(err)
 		}
 		return herror.InternalServerError(err)
@@ -139,7 +136,7 @@ func (h *Handlers) DeleteClient(c *echo.Context) error {
 	oc := getParamClient(c)
 
 	// delete client
-	if err := h.Repo.DeleteClient(c.Request().Context(), oc.ID); err != nil {
+	if err := h.OAuth2.DeleteClient(c.Request().Context(), oc.ID); err != nil {
 		return herror.InternalServerError(err)
 	}
 
@@ -151,7 +148,7 @@ func (h *Handlers) RevokeClientTokens(c *echo.Context) error {
 	oc := getParamClient(c)
 	userID := getRequestUserID(c)
 
-	err := h.Repo.DeleteUserTokensByClient(c.Request().Context(), userID, oc.ID)
+	err := h.OAuth2.RevokeClientTokens(c.Request().Context(), userID, oc.ID)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}

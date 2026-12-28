@@ -10,7 +10,6 @@ import (
 	"github.com/leandro-lugaresi/hub"
 	"go.uber.org/zap"
 
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/auth"
 	"github.com/traPtitech/traQ/router/consts"
 	"github.com/traPtitech/traQ/router/extension"
@@ -33,8 +32,8 @@ type Router struct {
 	oauth2    *oauth2.Handler
 }
 
-func Setup(hub *hub.Hub, sessions *sessionservice.Service, repo repository.Repository, ss *service.Services, logger *zap.Logger, config *Config) *echo.Echo {
-	r := newRouter(hub, sessions, repo, ss, logger.Named("router"), config)
+func Setup(hub *hub.Hub, sessions *sessionservice.Service, ss *service.Services, logger *zap.Logger, config *Config) *echo.Echo {
+	r := newRouter(hub, sessions, ss, logger.Named("router"), config)
 
 	wellKnown := r.e.Group("/.well-known")
 	{
@@ -57,8 +56,9 @@ Preferred-Languages: ja,en`)
 	api.GET("/ping", func(c *echo.Context) error { return c.String(http.StatusOK, http.StatusText(http.StatusOK)) })
 	r.v1.Setup(api)
 	r.v3.Setup(api)
-	r.oauth2.Setup(api.Group("/oauth2"))
-	r.oauth2.Setup(api.Group("/v3/oauth2"))
+	authenticate := middlewares.UserAuthenticate(ss.Users, ss.OAuth2, r.sessStore)
+	r.oauth2.Setup(api.Group("/oauth2"), authenticate)
+	r.oauth2.Setup(api.Group("/v3/oauth2"), authenticate)
 
 	// 外部authハンドラ
 	extAuth := api.Group("/auth")

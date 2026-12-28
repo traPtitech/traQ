@@ -35,6 +35,8 @@ import (
 	"github.com/traPtitech/traQ/service/file"
 	"github.com/traPtitech/traQ/service/imaging"
 	"github.com/traPtitech/traQ/service/message"
+	"github.com/traPtitech/traQ/service/oauth2"
+	"github.com/traPtitech/traQ/service/oidc"
 	"github.com/traPtitech/traQ/service/qall"
 	"github.com/traPtitech/traQ/service/rbac"
 	"github.com/traPtitech/traQ/service/rbac/role"
@@ -140,6 +142,7 @@ func TestMain(m *testing.M) {
 		env.WebhookService = webhook.NewService(repo, tx, env.Hub)
 		env.UserGroups = usergroup.NewService(repo, tx, env.Hub)
 		env.Tags = tag.NewService(repo, tx, env.Hub)
+		env.TX = tx
 		env.IP = imaging.NewProcessor(imaging.Config{
 			MaxPixels:        1000 * 1000,
 			Concurrency:      1,
@@ -170,19 +173,20 @@ func TestMain(m *testing.M) {
 			StarService:         env.StarService,
 			StampPaletteService: env.StampPaletteService,
 			RBAC:                r,
-			Repo:                env.Repository,
-			BotManager:          env.BotManager,
-			SessStore:           env.SessStore,
-			ChannelManager:      env.CM,
-			MessageManager:      env.MM,
-			Replacer:            mutil.NewReplacer(message.NewReplaceMapper(repo, env.CM)),
-			FCMDevices:          env.FCMDevices,
-			FileManager:         env.FM,
-			Logger:              l,
-			Imaging:             env.IP,
-			WebhookService:      env.WebhookService,
-			UserGroups:          env.UserGroups,
-			Tags:                env.Tags,
+
+			BotManager:     env.BotManager,
+			SessStore:      env.SessStore,
+			ChannelManager: env.CM,
+			MessageManager: env.MM,
+			Replacer:       mutil.NewReplacer(message.NewReplaceMapper(repo, env.CM)),
+			FCMDevices:     env.FCMDevices,
+			FileManager:    env.FM,
+			Logger:         l,
+			Imaging:        env.IP,
+			WebhookService: env.WebhookService,
+			UserGroups:     env.UserGroups,
+			Tags:           env.Tags,
+			OAuth2:         oauth2.NewService(repo, env.TX, oidc.NewOIDCService(repo, "", r), oauth2.Config{}),
 			Config: Config{
 				Version:         "version",
 				Revision:        "revision",
@@ -233,6 +237,7 @@ type Env struct {
 	WebhookService      *webhook.Service
 	UserGroups          *usergroup.Service
 	Tags                *tag.Service
+	TX                  repository.TransactionManager
 }
 
 // Setup テストセットアップ
@@ -522,15 +527,26 @@ func (env *Env) CreateOAuth2Client(t *testing.T, name string, creatorID uuid.UUI
 	for _, opt := range opts {
 		opt(client)
 	}
-	require.NoError(t, env.Repository.SaveClient(context.TODO(), client))
+	require.NoError(t, env.TX.WithinTransaction(t.Context(), func(ctx context.Context) error {
+		return env.Repository.SaveClient(ctx, client)
+	}))
 	return client
 }
 
 // IssueToken OAuth2トークンを必ず発行します
 func (env *Env) IssueToken(t *testing.T, client *model.OAuth2Client, userID uuid.UUID) *model.OAuth2Token {
 	t.Helper()
-	tok, err := env.Repository.IssueToken(context.TODO(), client, userID, "https://example.com", model.AccessScopes{"read": {}}, 86400, false)
-	require.NoError(t, err)
+	return env.issueTokenWithScopes(t, client, userID, model.AccessScopes{"read": {}})
+}
+
+func (env *Env) issueTokenWithScopes(t *testing.T, client *model.OAuth2Client, userID uuid.UUID, scopes model.AccessScopes) *model.OAuth2Token {
+	t.Helper()
+	var tok *model.OAuth2Token
+	require.NoError(t, env.TX.WithinTransaction(t.Context(), func(ctx context.Context) error {
+		var err error
+		tok, err = env.Repository.IssueToken(ctx, client, userID, client.RedirectURI, scopes, 86400, false)
+		return err
+	}))
 	return tok
 }
 

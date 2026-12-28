@@ -4,7 +4,6 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/labstack/echo/v5"
 
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/consts"
 	"github.com/traPtitech/traQ/router/extension/herror"
 	"github.com/traPtitech/traQ/service/bot"
@@ -12,23 +11,24 @@ import (
 	"github.com/traPtitech/traQ/service/clip"
 	"github.com/traPtitech/traQ/service/file"
 	"github.com/traPtitech/traQ/service/message"
+	"github.com/traPtitech/traQ/service/oauth2"
 	"github.com/traPtitech/traQ/service/stamp"
 	"github.com/traPtitech/traQ/service/stamppalette"
+	userservice "github.com/traPtitech/traQ/service/user"
 	"github.com/traPtitech/traQ/service/usergroup"
 	"github.com/traPtitech/traQ/service/webhook"
 )
 
-// ParamRetriever リクエストパスパラメータで指定された各種エンティティをrepositoryから取得するミドルウェア
+// ParamRetriever リクエストパスパラメータで指定された各種エンティティをService から取得するミドルウェア
 type ParamRetriever struct {
-	repo repository.Repository
-	cm   channel.Manager
-	mm   message.Manager
-	fm   file.Manager
+	cm channel.Manager
+	mm message.Manager
+	fm file.Manager
 }
 
 // NewParamRetriever ParamRetrieverを生成
-func NewParamRetriever(repo repository.Repository, cm channel.Manager, fm file.Manager, mm message.Manager) *ParamRetriever {
-	return &ParamRetriever{repo: repo, cm: cm, fm: fm, mm: mm}
+func NewParamRetriever(cm channel.Manager, fm file.Manager, mm message.Manager) *ParamRetriever {
+	return &ParamRetriever{cm: cm, fm: fm, mm: mm}
 }
 
 func (pr *ParamRetriever) byString(param string, key string, f func(c *echo.Context, v string) (interface{}, error)) echo.MiddlewareFunc {
@@ -84,7 +84,7 @@ func (pr *ParamRetriever) error(err error) error {
 		return err
 	default:
 		switch err {
-		case repository.ErrNotFound:
+		case oauth2.ErrNotFound, userservice.ErrNotFound:
 			return herror.NotFound()
 		case channel.ErrChannelNotFound:
 			return herror.NotFound()
@@ -112,9 +112,9 @@ func (pr *ParamRetriever) MessageID() echo.MiddlewareFunc {
 }
 
 // ClientID リクエストURLの`clientID`パラメータからOAuth2Clientを取り出す
-func (pr *ParamRetriever) ClientID() echo.MiddlewareFunc {
+func (pr *ParamRetriever) ClientID(clients *oauth2.Service) echo.MiddlewareFunc {
 	return pr.byString(consts.ParamClientID, consts.KeyParamClient, func(c *echo.Context, v string) (interface{}, error) {
-		return pr.repo.GetClient(c.Request().Context(), v)
+		return clients.GetClient(c.Request().Context(), v)
 	})
 }
 
@@ -166,14 +166,14 @@ func (pr *ParamRetriever) StampPalettesID(palettes *stamppalette.Service) echo.M
 }
 
 // UserID リクエストURLの`userID`パラメータからUserを取り出す
-func (pr *ParamRetriever) UserID(checkOnly bool) echo.MiddlewareFunc {
+func (pr *ParamRetriever) UserID(users *userservice.Service, checkOnly bool) echo.MiddlewareFunc {
 	if checkOnly {
 		return pr.checkOnlyByUUID(consts.ParamUserID, func(c *echo.Context, v uuid.UUID) (bool, error) {
-			return pr.repo.UserExists(c.Request().Context(), v)
+			return users.Exists(c.Request().Context(), v)
 		})
 	}
 	return pr.byUUID(consts.ParamUserID, consts.KeyParamUser, func(c *echo.Context, v uuid.UUID) (interface{}, error) {
-		return pr.repo.GetUser(c.Request().Context(), v, true)
+		return users.GetWithProfile(c.Request().Context(), v)
 	})
 }
 

@@ -12,6 +12,7 @@ import (
 	"github.com/traPtitech/traQ/service/imaging"
 	"github.com/traPtitech/traQ/service/message"
 	"github.com/traPtitech/traQ/service/notification"
+	"github.com/traPtitech/traQ/service/oauth2"
 	"github.com/traPtitech/traQ/service/ogp"
 	"github.com/traPtitech/traQ/service/oidc"
 	"github.com/traPtitech/traQ/service/qall"
@@ -55,6 +56,7 @@ type Services struct {
 	Imaging              imaging.Processor
 	MessageManager       message.Manager
 	Notification         *notification.Service
+	OAuth2               *oauth2.Service
 	OGP                  ogp.Service
 	OIDC                 *oidc.Service
 	RBAC                 rbac.RBAC

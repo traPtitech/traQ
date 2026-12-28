@@ -15,13 +15,13 @@ import (
 	"github.com/leandro-lugaresi/hub"
 	"go.uber.org/zap"
 
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/extension"
 	"github.com/traPtitech/traQ/router/session"
 	"github.com/traPtitech/traQ/service/channel"
 	"github.com/traPtitech/traQ/service/file"
 	"github.com/traPtitech/traQ/service/imaging"
 	"github.com/traPtitech/traQ/service/message"
+	"github.com/traPtitech/traQ/service/oauth2"
 	"github.com/traPtitech/traQ/service/rbac"
 	"github.com/traPtitech/traQ/service/stamp"
 	userservice "github.com/traPtitech/traQ/service/user"
@@ -78,11 +78,12 @@ func TestMain(m *testing.M) {
 
 		stamps := stamp.NewService(env.Repository, tx, env.Hub)
 		handlers := &Handlers{
-			Users:          env.Users,
-			StampService:   stamps,
-			EmojiCache:     NewEmojiCache(stamps),
-			RBAC:           env.RBAC,
-			Repo:           env.Repository,
+			OAuth2:       oauth2.NewService(env.Repository, tx, nil, oauth2.Config{}),
+			Users:        env.Users,
+			StampService: stamps,
+			EmojiCache:   NewEmojiCache(stamps),
+			RBAC:         env.RBAC,
+
 			Hub:            env.Hub,
 			Logger:         zap.NewNop(),
 			ChannelManager: env.ChannelManager,
@@ -107,7 +108,7 @@ func TestMain(m *testing.M) {
 type Env struct {
 	Users          *userservice.Service
 	Server         *httptest.Server
-	Repository     repository.Repository
+	Repository     *testutils.TestRepository
 	Hub            *hub.Hub
 	SessStore      session.Store
 	RBAC           rbac.RBAC

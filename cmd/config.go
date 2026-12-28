@@ -26,6 +26,7 @@ import (
 	"github.com/traPtitech/traQ/service/fcm"
 	"github.com/traPtitech/traQ/service/imaging"
 	"github.com/traPtitech/traQ/service/message"
+	"github.com/traPtitech/traQ/service/oauth2"
 	"github.com/traPtitech/traQ/service/ogp"
 	"github.com/traPtitech/traQ/service/oidc"
 	"github.com/traPtitech/traQ/service/qall"
@@ -529,6 +530,14 @@ func provideImageProcessorConfig(c *Config) imaging.Config {
 	}
 }
 
+func provideOAuth2Config(c *Config) oauth2.Config {
+	return oauth2.Config{
+		Origin:           c.Origin,
+		AccessTokenExp:   c.OAuth2.AccessTokenExpire,
+		IsRefreshEnabled: c.OAuth2.IsRefreshEnabled,
+	}
+}
+
 func provideOIDCService(c *Config, repo repository.Repository, rbac rbac.RBAC) *oidc.Service {
 	return oidc.NewOIDCService(repo, c.Origin, rbac)
 }
@@ -601,8 +610,6 @@ func provideRouterConfig(c *Config) *router.Config {
 		AccessLogging:    c.AccessLog.Enabled,
 		Gzipped:          c.Gzip,
 		AllowSignUp:      c.AllowSignUp,
-		AccessTokenExp:   c.OAuth2.AccessTokenExpire,
-		IsRefreshEnabled: c.OAuth2.IsRefreshEnabled,
 		SkyWaySecretKey:  c.SkyWay.SecretKey,
 		LiveKitHost:      c.LiveKit.Host,
 		LiveKitAPIKey:    c.LiveKit.APIKey,

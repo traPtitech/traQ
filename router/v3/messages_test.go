@@ -228,8 +228,7 @@ func TestHandlers_QueryMessages(t *testing.T) {
 
 	t.Run("forbidden without read scope", func(t *testing.T) {
 		client := env.CreateOAuth2Client(t, rand, user.GetID())
-		token, err := env.Repository.IssueToken(t.Context(), client, user.GetID(), client.RedirectURI, model.AccessScopes{"write": {}}, 86400, false)
-		require.NoError(t, err)
+		token := env.issueTokenWithScopes(t, client, user.GetID(), model.AccessScopes{"write": {}})
 		env.R(t).Request(echo.QUERY, path).
 			WithHeader("Authorization", "Bearer "+token.AccessToken).
 			WithJSON(QueryMessagesRequest{MessageIDs: []uuid.UUID{public.GetID()}}).

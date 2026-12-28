@@ -22,10 +22,6 @@ type Config struct {
 	Gzipped bool
 	// AllowSignUp ユーザーが自分自身で登録できるかどうか
 	AllowSignUp bool
-	// AccessTokenExp アクセストークンの有効時間(秒)
-	AccessTokenExp int
-	// IsRefreshEnabled リフレッシュトークンを発行するかどうか
-	IsRefreshEnabled bool
 	// SkyWaySecretKey SkyWayクレデンシャル用シークレットキー
 	SkyWaySecretKey string
 	// LiveKitHost LiveKitホスト
@@ -73,11 +69,7 @@ func (c ExternalAuthConfig) ValidProviders() map[string]bool {
 }
 
 func provideOAuth2Config(c *Config) oauth2.Config {
-	return oauth2.Config{
-		Origin:           c.Origin,
-		AccessTokenExp:   c.AccessTokenExp,
-		IsRefreshEnabled: c.IsRefreshEnabled,
-	}
+	return oauth2.Config{Origin: c.Origin}
 }
 
 func provideV3Config(c *Config) v3.Config {

@@ -11,7 +11,6 @@ import (
 
 	"github.com/traPtitech/traQ/event"
 	"github.com/traPtitech/traQ/model"
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/consts"
 	"github.com/traPtitech/traQ/router/extension"
 	"github.com/traPtitech/traQ/router/extension/herror"
@@ -20,6 +19,7 @@ import (
 	"github.com/traPtitech/traQ/service/channel"
 	"github.com/traPtitech/traQ/service/file"
 	"github.com/traPtitech/traQ/service/message"
+	"github.com/traPtitech/traQ/service/oauth2"
 	"github.com/traPtitech/traQ/service/rbac"
 	"github.com/traPtitech/traQ/service/rbac/permission"
 	"github.com/traPtitech/traQ/service/stamp"
@@ -33,10 +33,11 @@ func init() {
 
 // Handlers ハンドラ
 type Handlers struct {
-	Users          *userservice.Service
-	StampService   *stamp.Service
-	RBAC           rbac.RBAC
-	Repo           repository.Repository
+	OAuth2       *oauth2.Service
+	Users        *userservice.Service
+	StampService *stamp.Service
+	RBAC         rbac.RBAC
+
 	Hub            *hub.Hub
 	Logger         *zap.Logger
 	SessStore      session.Store
@@ -51,7 +52,7 @@ type Handlers struct {
 func (h *Handlers) Setup(e *echo.Group) {
 	// middleware preparation
 	requires := middlewares.AccessControlMiddlewareGenerator(h.RBAC)
-	retrieve := middlewares.NewParamRetriever(h.Repo, h.ChannelManager, h.FileManager, h.MessageManager)
+	retrieve := middlewares.NewParamRetriever(h.ChannelManager, h.FileManager, h.MessageManager)
 	blockBot := middlewares.BlockBot()
 
 	requiresFileAccessPerm := middlewares.CheckFileAccessPerm(h.FileManager)
@@ -60,7 +61,7 @@ func (h *Handlers) Setup(e *echo.Group) {
 		return herror.HTTPError(http.StatusGone, "This API has been deleted. Please migrate to v3 or newer API.")
 	}
 
-	api := e.Group("/1.0", middlewares.UserAuthenticate(h.Repo, h.SessStore))
+	api := e.Group("/1.0", middlewares.UserAuthenticate(h.Users, h.OAuth2, h.SessStore))
 	{
 		apiUsers := api.Group("/users")
 		{

@@ -10,9 +10,9 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/traPtitech/traQ/model"
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/consts"
 	"github.com/traPtitech/traQ/router/extension/herror"
+	"github.com/traPtitech/traQ/service/oauth2"
 	userservice "github.com/traPtitech/traQ/service/user"
 	"github.com/traPtitech/traQ/utils/validator"
 )
@@ -135,7 +135,7 @@ func (h *Handlers) RevokeMySession(c *echo.Context) error {
 func (h *Handlers) GetMyTokens(c *echo.Context) error {
 	userID := getRequestUserID(c)
 
-	ot, err := h.Repo.GetTokensByUser(c.Request().Context(), userID)
+	ot, err := h.OAuth2.ListUserTokens(c.Request().Context(), userID)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -165,20 +165,10 @@ func (h *Handlers) RevokeMyToken(c *echo.Context) error {
 	tokenID := getParamAsUUID(c, consts.ParamTokenID)
 	userID := getRequestUserID(c)
 
-	ot, err := h.Repo.GetTokenByID(c.Request().Context(), tokenID)
-	if err != nil {
-		switch err {
-		case repository.ErrNotFound:
+	if err := h.OAuth2.RevokeUserToken(c.Request().Context(), userID, tokenID); err != nil {
+		if err == oauth2.ErrNotFound {
 			return herror.NotFound()
-		default:
-			return herror.InternalServerError(err)
 		}
-	}
-	if ot.UserID != userID {
-		return herror.NotFound()
-	}
-
-	if err := h.Repo.DeleteTokenByAccess(c.Request().Context(), ot.AccessToken); err != nil {
 		return herror.InternalServerError(err)
 	}
 
