@@ -21,7 +21,7 @@ func (m *manager) ListPins(ctx context.Context, channelID uuid.UUID) ([]*model.P
 func (m *manager) Pin(ctx context.Context, id, userID uuid.UUID) (*model.Pin, error) {
 	var pin *model.Pin
 	err := m.tx.WithinTransaction(ctx, func(ctx context.Context) error {
-		msg, err := m.loadMessage(ctx, id)
+		msg, err := loadMessage(ctx, m.R, id)
 		if err != nil {
 			return err
 		}
@@ -73,7 +73,7 @@ func (m *manager) Pin(ctx context.Context, id, userID uuid.UUID) (*model.Pin, er
 
 func (m *manager) Unpin(ctx context.Context, id, userID uuid.UUID) error {
 	return m.tx.WithinTransaction(ctx, func(ctx context.Context) error {
-		msg, err := m.loadMessage(ctx, id)
+		msg, err := loadMessage(ctx, m.R, id)
 		if err != nil {
 			return err
 		}

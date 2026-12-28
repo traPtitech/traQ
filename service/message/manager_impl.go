@@ -31,26 +31,37 @@ type manager struct {
 
 	tx    repository.TransactionManager
 	hub   *hub.Hub
-	cache *sc.Cache[uuid.UUID, *message]
+	cache *Cache
 }
 
-func NewMessageManager(repo repository.Repository, cm channel.Manager, logger *zap.Logger, tx repository.TransactionManager, h *hub.Hub) (Manager, error) {
+func NewMessageManager(repo repository.Repository, cm channel.Manager, logger *zap.Logger, tx repository.TransactionManager, h *hub.Hub, cache *Cache) (Manager, error) {
 	m := &manager{
-		CM:  cm,
-		R:   repo,
-		L:   logger.Named("message_manager"),
-		tx:  tx,
-		hub: h,
+		CM:    cm,
+		R:     repo,
+		L:     logger.Named("message_manager"),
+		tx:    tx,
+		hub:   h,
+		cache: cache,
 	}
-	m.cache = sc.NewMust(m.loadMessage, cacheTTL, cacheTTL*2, sc.With2QBackend(cacheSize))
 	return m, nil
 }
 
-func (m *manager) loadMessage(ctx context.Context, id uuid.UUID) (*message, error) {
+// Cache はメッセージを変更する各サービスで共有する。
+type Cache struct {
+	*sc.Cache[uuid.UUID, *message]
+}
+
+func NewCache(repo repository.Repository) *Cache {
+	return &Cache{sc.NewMust(func(ctx context.Context, id uuid.UUID) (*message, error) {
+		return loadMessage(ctx, repo, id)
+	}, cacheTTL, cacheTTL*2, sc.With2QBackend(cacheSize))}
+}
+
+func loadMessage(ctx context.Context, repo repository.Repository, id uuid.UUID) (*message, error) {
 	if id == uuid.Nil {
 		return nil, ErrNotFound
 	}
-	msg, err := m.R.GetMessageByID(ctx, id)
+	msg, err := repo.GetMessageByID(ctx, id)
 	if err != nil {
 		if err == repository.ErrNotFound {
 			return nil, ErrNotFound
@@ -71,6 +82,10 @@ func (m *manager) Get(ctx context.Context, id uuid.UUID) (Message, error) {
 func (m *manager) get(ctx context.Context, id uuid.UUID) (*message, error) {
 	if id == uuid.Nil {
 		return nil, ErrNotFound
+	}
+
+	if m.tx.InTransaction(ctx) {
+		return loadMessage(ctx, m.R, id)
 	}
 
 	// メモリキャッシュから取得。キャッシュに無い場合はキャッシュの replaceFn で自動取得し、キャッシュに追加
@@ -306,7 +321,9 @@ func (m *manager) recordChannelEvent(channelID uuid.UUID, eventType model.Channe
 	go func() {
 		defer m.P.Done()
 
-		err := m.R.RecordChannelEvent(context.Background(), channelID, eventType, detail, datetime)
+		err := m.tx.WithinTransaction(context.Background(), func(ctx context.Context) error {
+			return m.R.RecordChannelEvent(ctx, channelID, eventType, detail, datetime)
+		})
 		if err != nil {
 			m.L.Warn("failed to record channel event", zap.Error(err), zap.Stringer("channelID", channelID), zap.Stringer("type", eventType), zap.Any("detail", detail), zap.Time("datetime", datetime))
 		}

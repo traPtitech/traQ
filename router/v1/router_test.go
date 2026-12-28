@@ -56,8 +56,10 @@ func TestMain(m *testing.M) {
 		env.Hub = hub.New()
 		env.SessStore = session.NewMemorySessionStore()
 		env.RBAC = testutils.NewTestRBAC()
-		env.ChannelManager, _ = channel.InitChannelManager(env.Repository, zap.NewNop())
-		env.MessageManager, _ = message.NewMessageManager(env.Repository, env.ChannelManager, zap.NewNop(), &testutils.TransactionManager{}, env.Hub)
+		tx := &testutils.TransactionManager{}
+		cache := message.NewCache(env.Repository)
+		env.ChannelManager, _ = channel.InitChannelManager(env.Repository, zap.NewNop(), tx, env.Hub, cache)
+		env.MessageManager, _ = message.NewMessageManager(env.Repository, env.ChannelManager, zap.NewNop(), tx, env.Hub, cache)
 		env.ImageProcessor = imaging.NewProcessor(imaging.Config{
 			MaxPixels:        1000 * 1000,
 			Concurrency:      1,

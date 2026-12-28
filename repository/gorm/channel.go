@@ -1071,7 +1071,11 @@ func (repo *Repository) GetChannelEvents(ctx context.Context, query repository.C
 
 // RecordChannelEvent implements ChannelRepository interface.
 func (repo *Repository) RecordChannelEvent(ctx context.Context, channelID uuid.UUID, eventType model.ChannelEventType, detail model.ChannelEventDetail, datetime time.Time) error {
-	return repo.db.WithContext(ctx).Create(&model.ChannelEvent{
+	tx, err := repo.RequireTx(ctx)
+	if err != nil {
+		return err
+	}
+	return tx.Create(&model.ChannelEvent{
 		EventID:   uuid.Must(uuid.NewV7()),
 		ChannelID: channelID,
 		EventType: eventType,

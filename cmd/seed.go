@@ -18,6 +18,7 @@ import (
 	"github.com/traPtitech/traQ/service/channel"
 	"github.com/traPtitech/traQ/service/file"
 	"github.com/traPtitech/traQ/service/imaging"
+	"github.com/traPtitech/traQ/service/message"
 	"github.com/traPtitech/traQ/service/rbac/role"
 	utilsimaging "github.com/traPtitech/traQ/utils/imaging"
 	"github.com/traPtitech/traQ/utils/optional"
@@ -173,7 +174,9 @@ func seedCommand() *cobra.Command {
 				return fmt.Errorf("failed to setup file storage: %w", err)
 			}
 
-			repo, _, err := gorm.NewGormRepository(db, hub.New(), logger, false)
+			h := hub.New()
+			defer h.Close()
+			repo, _, err := gorm.NewGormRepository(db, h, logger, false)
 			if err != nil {
 				return fmt.Errorf("failed to initialize repository: %w", err)
 			}
@@ -204,7 +207,7 @@ func seedCommand() *cobra.Command {
 				logger.Info("traq admin user was created", zap.Stringer("uid", u.GetID()))
 			}
 
-			cm, err := channel.InitChannelManager(repo, logger)
+			cm, err := channel.InitChannelManager(repo, logger, gorm.NewTransactionManager(db), h, message.NewCache(repo))
 			if err != nil {
 				return fmt.Errorf("failed to initialize channel manager: %w", err)
 			}

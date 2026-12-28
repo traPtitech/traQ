@@ -9,6 +9,7 @@ import (
 
 	vd "github.com/go-ozzo/ozzo-validation/v4"
 	"github.com/gofrs/uuid"
+	"github.com/leandro-lugaresi/hub"
 	"go.uber.org/zap"
 
 	"github.com/traPtitech/traQ/model"
@@ -24,22 +25,30 @@ var (
 	pubChannelRootUUID = uuid.Nil
 )
 
+type MessageCache interface {
+	Forget(uuid.UUID)
+}
+
 type managerImpl struct {
-	R repository.Repository
-	L *zap.Logger
-	T *treeImpl
-	P sync.WaitGroup
+	tx    repository.TransactionManager
+	hub   *hub.Hub
+	cache MessageCache
+	R     repository.Repository
+	L     *zap.Logger
+	T     *treeImpl
+	P     sync.WaitGroup
 
 	MaxChannelDepth int
 }
 
-func InitChannelManager(repo repository.Repository, logger *zap.Logger) (Manager, error) {
+func InitChannelManager(repo repository.Repository, logger *zap.Logger, tx repository.TransactionManager, h *hub.Hub, cache MessageCache) (Manager, error) {
 	channels, err := repo.GetPublicChannels(context.Background())
 	if err != nil {
 		return nil, fmt.Errorf("failed to init channel.Manager: %w", err)
 	}
 
 	m := &managerImpl{
+		tx: tx, hub: h, cache: cache,
 		R:               repo,
 		L:               logger.Named("channel_manager"),
 		MaxChannelDepth: 5,
@@ -788,7 +797,9 @@ func (m *managerImpl) recordChannelEvent(channelID uuid.UUID, eventType model.Ch
 	go func() {
 		defer m.P.Done()
 
-		err := m.R.RecordChannelEvent(context.Background(), channelID, eventType, detail, datetime)
+		err := m.tx.WithinTransaction(context.Background(), func(ctx context.Context) error {
+			return m.R.RecordChannelEvent(ctx, channelID, eventType, detail, datetime)
+		})
 		if err != nil {
 			m.L.Warn("failed to record channel event", zap.Error(err), zap.Stringer("channelID", channelID), zap.Stringer("type", eventType), zap.Any("detail", detail), zap.Time("datetime", datetime))
 		}

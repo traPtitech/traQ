@@ -37,6 +37,8 @@ func newServer(hub *hub.Hub, db *gorm.DB, repo repository.Repository, fs storage
 		bot.NewService,
 		channel.InitChannelManager,
 		file.InitFileManager,
+		message.NewCache,
+		wire.Bind(new(channel.MessageCache), new(*message.Cache)),
 		message.NewMessageManager,
 		message.NewReplaceMapper,
 		mutil.NewReplacer,

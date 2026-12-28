@@ -118,8 +118,10 @@ func TestMain(m *testing.M) {
 		}
 		env.Repository = repo
 
-		env.CM, _ = channel.InitChannelManager(repo, l.Named("CM"))
-		env.MM, _ = message.NewMessageManager(repo, env.CM, l.Named("MM"), gorm2.NewTransactionManager(engine), env.Hub)
+		tx := gorm2.NewTransactionManager(engine)
+		cache := message.NewCache(repo)
+		env.CM, _ = channel.InitChannelManager(repo, l.Named("CM"), tx, env.Hub, cache)
+		env.MM, _ = message.NewMessageManager(repo, env.CM, l.Named("MM"), tx, env.Hub, cache)
 		env.IP = imaging.NewProcessor(imaging.Config{
 			MaxPixels:        1000 * 1000,
 			Concurrency:      1,

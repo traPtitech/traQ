@@ -13,6 +13,7 @@ import (
 
 	"github.com/gofrs/uuid"
 	"github.com/golang/mock/gomock"
+	"github.com/leandro-lugaresi/hub"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
@@ -50,13 +51,20 @@ type channelTestRepository struct {
 	repository.MessageRepository
 }
 
+type testMessageCache struct{}
+
+func (testMessageCache) Forget(uuid.UUID) {}
+
 func initCM(t *testing.T, repo repository.ChannelRepository) *managerImpl {
 	t.Helper()
 	fullRepo, ok := repo.(repository.Repository)
 	if !ok {
 		fullRepo = channelTestRepository{ChannelRepository: repo}
 	}
+	h := hub.New()
+	t.Cleanup(h.Close)
 	return &managerImpl{
+		tx: &testutils.TransactionManager{}, hub: h, cache: testMessageCache{},
 		R:               fullRepo,
 		L:               zap.NewNop(),
 		T:               makeTestChannelTree(t),
@@ -86,7 +94,7 @@ func TestInitChannelManager(t *testing.T) {
 			Return(nil, mockErr).
 			Times(1)
 
-		_, err := InitChannelManager(channelTestRepository{ChannelRepository: repo}, zap.NewNop())
+		_, err := InitChannelManager(channelTestRepository{ChannelRepository: repo}, zap.NewNop(), &testutils.TransactionManager{}, hub.New(), testMessageCache{})
 		if assert.Error(t, err) {
 			assert.Equal(t, mockErr, errors.Unwrap(err))
 		}
@@ -106,7 +114,7 @@ func TestInitChannelManager(t *testing.T) {
 			}, nil).
 			Times(1)
 
-		_, err := InitChannelManager(channelTestRepository{ChannelRepository: repo}, zap.NewNop())
+		_, err := InitChannelManager(channelTestRepository{ChannelRepository: repo}, zap.NewNop(), &testutils.TransactionManager{}, hub.New(), testMessageCache{})
 		assert.Error(t, err)
 	})
 
@@ -120,7 +128,7 @@ func TestInitChannelManager(t *testing.T) {
 			Return([]*model.Channel{}, nil).
 			Times(1)
 
-		m, err := InitChannelManager(channelTestRepository{ChannelRepository: repo}, zap.NewNop())
+		m, err := InitChannelManager(channelTestRepository{ChannelRepository: repo}, zap.NewNop(), &testutils.TransactionManager{}, hub.New(), testMessageCache{})
 		if assert.NoError(t, err) {
 			assert.NotNil(t, m)
 		}
@@ -144,7 +152,7 @@ func TestInitChannelManager(t *testing.T) {
 			Return([]*model.Channel{channel}, nil).
 			Times(1)
 
-		cm, err := InitChannelManager(channelTestRepository{ChannelRepository: repo}, zap.NewNop())
+		cm, err := InitChannelManager(channelTestRepository{ChannelRepository: repo}, zap.NewNop(), &testutils.TransactionManager{}, hub.New(), testMessageCache{})
 		require.NoError(t, err)
 		tree := cm.PublicChannelTree(context.TODO())
 		assertCachedThreadCounts(t, tree, channel.ID, 1, 2)

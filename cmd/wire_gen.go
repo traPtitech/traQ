@@ -40,7 +40,9 @@ import (
 // Injectors from serve_wire.go:
 
 func newServer(hub2 *hub.Hub, db *gorm.DB, repo repository.Repository, fs storage.FileStorage, logger *zap.Logger, c2 *Config) (*Server, error) {
-	manager, err := channel.InitChannelManager(repo, logger)
+	transactionManager := gorm2.NewTransactionManager(db)
+	cache := message.NewCache(repo)
+	manager, err := channel.InitChannelManager(repo, logger, transactionManager, hub2, cache)
 	if err != nil {
 		return nil, err
 	}
@@ -67,8 +69,7 @@ func newServer(hub2 *hub.Hub, db *gorm.DB, repo repository.Repository, fs storag
 	if err != nil {
 		return nil, err
 	}
-	transactionManager := gorm2.NewTransactionManager(db)
-	messageManager, err := message.NewMessageManager(repo, manager, logger, transactionManager, hub2)
+	messageManager, err := message.NewMessageManager(repo, manager, logger, transactionManager, hub2, cache)
 	if err != nil {
 		return nil, err
 	}

@@ -49,7 +49,7 @@ func TestManager_PinAfterCommit(t *testing.T) {
 				h := hub.New()
 				defer h.Close()
 				events := h.Subscribe(4, event.MessagePinned, event.MessageUnpinned).Receiver
-				m, err := NewMessageManager(repo, cm, zap.NewNop(), tx, h)
+				m, err := NewMessageManager(repo, cm, zap.NewNop(), tx, h, NewCache(repo))
 				require.NoError(t, err)
 
 				id, channelID, userID := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
@@ -96,7 +96,7 @@ func TestManager_PinAfterCommit(t *testing.T) {
 					if op == "Unpin" {
 						timestamp = gomock.Not(createdAt)
 					}
-					repo.MockChannelRepository.EXPECT().RecordChannelEvent(context.Background(), channelID, kind, detail, timestamp).Return(nil)
+					repo.MockChannelRepository.EXPECT().RecordChannelEvent(gomock.Any(), channelID, kind, detail, timestamp).Return(nil)
 					return nil
 				})
 				require.NoError(t, m.Wait(t.Context()))
@@ -147,7 +147,7 @@ func TestManager_PinFailures(t *testing.T) {
 			defer h.Close()
 			events := h.Subscribe(4, event.MessagePinned, event.MessageUnpinned).Receiver
 			tx := &testutils.TransactionManager{CommitErr: tc.commitErr}
-			m, err := NewMessageManager(repo, cm, zap.NewNop(), tx, h)
+			m, err := NewMessageManager(repo, cm, zap.NewNop(), tx, h, NewCache(repo))
 			require.NoError(t, err)
 			id, channelID, userID := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
 			msg := &model.Message{ID: id, ChannelID: channelID}

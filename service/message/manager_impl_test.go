@@ -23,7 +23,7 @@ func setupM(ctrl *gomock.Controller) (Manager, *mock_channel.MockManager, *Repo,
 	tree := mock_channel.NewMockTree(ctrl)
 	cm.EXPECT().PublicChannelTree(gomock.Any()).Return(tree).AnyTimes()
 	repo := NewMockRepo(ctrl)
-	m, _ := NewMessageManager(repo, cm, zap.NewNop(), &testutils.TransactionManager{}, hub.New())
+	m, _ := NewMessageManager(repo, cm, zap.NewNop(), &testutils.TransactionManager{}, hub.New(), NewCache(repo))
 	return m, cm, repo, tree
 }
 
@@ -601,7 +601,7 @@ func TestManager_RemoveStamps(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			cm := mock_channel.NewMockManager(ctrl)
 			repo := NewMockRepo(ctrl)
-			m, err := NewMessageManager(repo, cm, zap.NewNop(), &testutils.TransactionManager{}, hub.New())
+			m, err := NewMessageManager(repo, cm, zap.NewNop(), &testutils.TransactionManager{}, hub.New(), NewCache(repo))
 			assert.NoError(t, err)
 			ctx := context.Background()
 
