@@ -1359,7 +1359,7 @@ func (repo *TestRepository) IsFileAccessible(_ context.Context, fileID, userID u
 	return allow, nil
 }
 
-func (repo *TestRepository) CreateWebhook(_ context.Context, name, description string, channelID, iconFileID, creatorID uuid.UUID, secret string) (model.Webhook, error) {
+func (repo *TestRepository) CreateWebhook(_ context.Context, name, description string, channelID, iconFileID, creatorID uuid.UUID, secret string) (*model.WebhookBot, error) {
 	if len(name) == 0 || utf8.RuneCountInString(name) > 32 {
 		return nil, repository.ArgError("name", "Name must be non-empty and shorter than 33 characters")
 	}
@@ -1413,9 +1413,9 @@ func (repo *TestRepository) CreateWebhook(_ context.Context, name, description s
 	return &wb, nil
 }
 
-func (repo *TestRepository) UpdateWebhook(_ context.Context, id uuid.UUID, args repository.UpdateWebhookArgs) error {
+func (repo *TestRepository) UpdateWebhook(_ context.Context, id uuid.UUID, args repository.UpdateWebhookArgs) (repository.WebhookUpdateResult, error) {
 	if id == uuid.Nil {
-		return repository.ErrNilID
+		return repository.WebhookUpdateResult{}, repository.ErrNilID
 	}
 
 	repo.WebhooksLock.Lock()
@@ -1427,7 +1427,7 @@ func (repo *TestRepository) UpdateWebhook(_ context.Context, id uuid.UUID, args 
 
 	wb, ok := repo.Webhooks[id]
 	if !ok {
-		return repository.ErrNotFound
+		return repository.WebhookUpdateResult{}, repository.ErrNotFound
 	}
 	u := repo.Users[wb.GetBotUserID()]
 
@@ -1438,10 +1438,10 @@ func (repo *TestRepository) UpdateWebhook(_ context.Context, id uuid.UUID, args 
 	if args.ChannelID.Valid {
 		ch, ok := repo.Channels[args.ChannelID.V]
 		if !ok {
-			return repository.ArgError("args.ChannelID", "the Channel is not found")
+			return repository.WebhookUpdateResult{}, repository.ArgError("args.ChannelID", "the Channel is not found")
 		}
 		if !ch.CanReceiveWebhookMessage() {
-			return repository.ArgError("args.ChannelID", "private channels are not allowed")
+			return repository.WebhookUpdateResult{}, repository.ArgError("args.ChannelID", "private channels are not allowed")
 		}
 		wb.ChannelID = args.ChannelID.V
 		wb.UpdatedAt = time.Now()
@@ -1450,9 +1450,20 @@ func (repo *TestRepository) UpdateWebhook(_ context.Context, id uuid.UUID, args 
 		wb.Secret = args.Secret.V
 		wb.UpdatedAt = time.Now()
 	}
+	if args.CreatorID.Valid {
+		creator, ok := repo.Users[args.CreatorID.V]
+		if !ok {
+			return repository.WebhookUpdateResult{}, repository.ArgError("args.CreatorID", "the Creator is not found")
+		}
+		if !creator.IsActive() || creator.IsBot() {
+			return repository.WebhookUpdateResult{}, repository.ArgError("args.CreatorID", "invalid User")
+		}
+		wb.CreatorID = args.CreatorID.V
+		wb.UpdatedAt = time.Now()
+	}
 	if args.Name.Valid {
 		if len(args.Name.V) == 0 || utf8.RuneCountInString(args.Name.V) > 32 {
-			return repository.ArgError("args.Name", "Name must be non-empty and shorter than 33 characters")
+			return repository.WebhookUpdateResult{}, repository.ArgError("args.Name", "Name must be non-empty and shorter than 33 characters")
 		}
 		u.DisplayName = args.Name.V
 		u.UpdatedAt = time.Now()
@@ -1460,7 +1471,11 @@ func (repo *TestRepository) UpdateWebhook(_ context.Context, id uuid.UUID, args 
 
 	repo.Webhooks[id] = wb
 	repo.Users[u.ID] = u
-	return nil
+	return repository.WebhookUpdateResult{
+		BotUserID:      wb.BotUserID,
+		WebhookUpdated: args.Description.Valid || args.ChannelID.Valid || args.Secret.Valid || args.CreatorID.Valid,
+		UserUpdated:    args.Name.Valid,
+	}, nil
 }
 
 func (repo *TestRepository) DeleteWebhook(_ context.Context, id uuid.UUID) error {

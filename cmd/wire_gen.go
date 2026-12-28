@@ -31,6 +31,7 @@ import (
 	"github.com/traPtitech/traQ/service/star"
 	"github.com/traPtitech/traQ/service/user"
 	"github.com/traPtitech/traQ/service/viewer"
+	"github.com/traPtitech/traQ/service/webhook"
 	"github.com/traPtitech/traQ/service/webrtcv3"
 	ws2 "github.com/traPtitech/traQ/service/ws"
 	message2 "github.com/traPtitech/traQ/utils/message"
@@ -117,6 +118,7 @@ func newServer(hub2 *hub.Hub, db *gorm.DB, repo repository.Repository, fs storag
 	if err != nil {
 		return nil, err
 	}
+	webhookService := webhook.NewService(repo, transactionManager, hub2)
 	roomStateManager := provideQallRoomStateManager(c2, hub2)
 	soundboard, err := provideQallSoundboard(repo, fs, logger, hub2)
 	if err != nil {
@@ -150,6 +152,7 @@ func newServer(hub2 *hub.Hub, db *gorm.DB, repo repository.Repository, fs storag
 		RBAC:                 rbacRBAC,
 		Search:               engine,
 		ViewerManager:        viewerManager,
+		WebhookService:       webhookService,
 		WebRTCv3:             webrtcv3Manager,
 		WS:                   wsStreamer,
 		BotWS:                streamer,

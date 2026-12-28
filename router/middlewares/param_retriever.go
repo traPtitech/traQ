@@ -14,6 +14,7 @@ import (
 	"github.com/traPtitech/traQ/service/message"
 	"github.com/traPtitech/traQ/service/stamp"
 	"github.com/traPtitech/traQ/service/stamppalette"
+	"github.com/traPtitech/traQ/service/webhook"
 )
 
 // ParamRetriever リクエストパスパラメータで指定された各種エンティティをrepositoryから取得するミドルウェア
@@ -88,7 +89,7 @@ func (pr *ParamRetriever) error(err error) error {
 			return herror.NotFound()
 		case file.ErrNotFound:
 			return herror.NotFound()
-		case bot.ErrNotFound, message.ErrNotFound, clip.ErrNotFound, stamp.ErrNotFound, stamppalette.ErrNotFound:
+		case webhook.ErrNotFound, bot.ErrNotFound, message.ErrNotFound, clip.ErrNotFound, stamp.ErrNotFound, stamppalette.ErrNotFound:
 			return herror.NotFound()
 		}
 		return herror.InternalServerError(err)
@@ -138,9 +139,9 @@ func (pr *ParamRetriever) FileID() echo.MiddlewareFunc {
 }
 
 // WebhookID リクエストURLの`webhookID`パラメータからBotを取り出す
-func (pr *ParamRetriever) WebhookID() echo.MiddlewareFunc {
+func (pr *ParamRetriever) WebhookID(webhooks *webhook.Service) echo.MiddlewareFunc {
 	return pr.byUUID(consts.ParamWebhookID, consts.KeyParamWebhook, func(c *echo.Context, v uuid.UUID) (interface{}, error) {
-		return pr.repo.GetWebhook(c.Request().Context(), v)
+		return webhooks.Get(c.Request().Context(), v)
 	})
 }
 

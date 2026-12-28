@@ -31,6 +31,7 @@ import (
 	"github.com/traPtitech/traQ/service/star"
 	userservice "github.com/traPtitech/traQ/service/user"
 	"github.com/traPtitech/traQ/service/viewer"
+	"github.com/traPtitech/traQ/service/webhook"
 	"github.com/traPtitech/traQ/service/webrtcv3"
 	"github.com/traPtitech/traQ/service/ws"
 	mutil "github.com/traPtitech/traQ/utils/message"
@@ -41,6 +42,7 @@ func newServer(hub *hub.Hub, db *gorm.DB, repo repository.Repository, fs storage
 	wire.Build(
 		gormrepo.NewTransactionManager,
 		userservice.NewService,
+		webhook.NewService,
 		bot.NewManager,
 		bot.NewService,
 		channel.InitChannelManager,
@@ -92,6 +94,7 @@ func newServer(hub *hub.Hub, db *gorm.DB, repo repository.Repository, fs storage
 		wire.Struct(new(service.Services), "*"),
 		wire.Struct(new(Server), "L", "SS", "Router", "Hub", "Repo"),
 		wire.Bind(new(repository.DeviceRepository), new(repository.Repository)),
+		wire.Bind(new(repository.WebhookRepository), new(repository.Repository)),
 		wire.Bind(new(repository.FileRepository), new(repository.Repository)),
 		wire.Bind(new(repository.OgpCacheRepository), new(repository.Repository)),
 	)

@@ -63,6 +63,7 @@ func newRouter(hub2 *hub.Hub, sessions *session.Service, repo repository.Reposit
 	nonceManager := message.NewNonceManager()
 	soundboard := ss.QallSoundBoard
 	roomStateManager := ss.QallRoomStateManager
+	webhookService := ss.WebhookService
 	v3Config := provideV3Config(config)
 	v3Handlers := &v3.Handlers{
 		Users:               userService,
@@ -92,6 +93,7 @@ func newRouter(hub2 *hub.Hub, sessions *session.Service, repo repository.Reposit
 		NonceManager:        nonceManager,
 		Soundboard:          soundboard,
 		QallRepo:            roomStateManager,
+		WebhookService:      webhookService,
 		Config:              v3Config,
 	}
 	oauth2Config := provideOAuth2Config(config)

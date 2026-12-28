@@ -22,6 +22,7 @@ import (
 	"github.com/traPtitech/traQ/service/star"
 	userservice "github.com/traPtitech/traQ/service/user"
 	"github.com/traPtitech/traQ/service/viewer"
+	"github.com/traPtitech/traQ/service/webhook"
 	"github.com/traPtitech/traQ/service/webrtcv3"
 	"github.com/traPtitech/traQ/service/ws"
 	mutil "github.com/traPtitech/traQ/utils/message"
@@ -55,6 +56,7 @@ type Services struct {
 	RBAC                 rbac.RBAC
 	Search               search.Engine
 	ViewerManager        *viewer.Manager
+	WebhookService       *webhook.Service
 	WebRTCv3             *webrtcv3.Manager
 	WS                   *ws.Streamer
 	BotWS                *botWS.Streamer

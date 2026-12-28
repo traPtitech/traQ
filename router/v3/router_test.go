@@ -43,6 +43,7 @@ import (
 	"github.com/traPtitech/traQ/service/stamppalette"
 	"github.com/traPtitech/traQ/service/star"
 	userservice "github.com/traPtitech/traQ/service/user"
+	"github.com/traPtitech/traQ/service/webhook"
 	"github.com/traPtitech/traQ/utils/gormzap"
 	mutil "github.com/traPtitech/traQ/utils/message"
 	"github.com/traPtitech/traQ/utils/optional"
@@ -134,6 +135,7 @@ func TestMain(m *testing.M) {
 		env.ClipService = clip.NewService(repo, tx, env.Hub)
 		env.StarService = star.NewService(repo, tx, env.Hub)
 		env.BotManager = bot.NewManager(repo, tx, env.Hub)
+		env.WebhookService = webhook.NewService(repo, tx, env.Hub)
 		env.IP = imaging.NewProcessor(imaging.Config{
 			MaxPixels:        1000 * 1000,
 			Concurrency:      1,
@@ -174,6 +176,7 @@ func TestMain(m *testing.M) {
 			FileManager:         env.FM,
 			Logger:              l,
 			Imaging:             env.IP,
+			WebhookService:      env.WebhookService,
 			Config: Config{
 				Version:         "version",
 				Revision:        "revision",
@@ -221,6 +224,7 @@ type Env struct {
 	StampService        *stamp.Service
 	BotManager          *bot.Manager
 	StampPaletteService *stamppalette.Service
+	WebhookService      *webhook.Service
 }
 
 // Setup テストセットアップ
@@ -481,7 +485,7 @@ func (env *Env) CreateWebhook(t *testing.T, name string, creatorID, channelID uu
 		name = random.AlphaNumeric(20)
 	}
 	f := env.CreateFile(t, creatorID, uuid.Nil)
-	w, err := env.Repository.CreateWebhook(context.TODO(), name, "po", channelID, f.GetID(), creatorID, random.SecureAlphaNumeric(20))
+	w, err := env.WebhookService.Create(t.Context(), webhook.CreateArgs{Name: name, Description: "po", ChannelID: channelID, IconFileID: f.GetID(), CreatorID: creatorID, Secret: random.SecureAlphaNumeric(20)})
 	require.NoError(t, err)
 	return w
 }

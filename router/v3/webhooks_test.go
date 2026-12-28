@@ -1,11 +1,14 @@
 package v3
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha1"
 	"encoding/hex"
+	"mime/multipart"
 	"net/http"
+	"net/textproto"
 	"testing"
 
 	"github.com/gavv/httpexpect/v2"
@@ -19,6 +22,8 @@ import (
 	"github.com/traPtitech/traQ/service/channel"
 	file2 "github.com/traPtitech/traQ/service/file"
 	"github.com/traPtitech/traQ/service/message"
+	"github.com/traPtitech/traQ/service/webhook"
+	"github.com/traPtitech/traQ/testdata/images"
 	"github.com/traPtitech/traQ/utils/optional"
 	random2 "github.com/traPtitech/traQ/utils/random"
 )
@@ -122,7 +127,7 @@ func TestHandlers_GetWebhookIcon(t *testing.T) {
 
 	file, err := file2.GenerateIconFile(context.TODO(), env.FM, "wh")
 	require.NoError(t, err)
-	wh, err := env.Repository.CreateWebhook(context.TODO(), random2.AlphaNumeric(20), "", ch.ID, file, user.GetID(), "")
+	wh, err := env.WebhookService.Create(t.Context(), webhook.CreateArgs{Name: random2.AlphaNumeric(20), ChannelID: ch.ID, IconFileID: file, CreatorID: user.GetID()})
 	require.NoError(t, err)
 
 	s := env.S(t, user.GetID())
@@ -687,4 +692,43 @@ func TestHandlers_DeleteWebhookMessage(t *testing.T) {
 			Expect().
 			Status(http.StatusNotFound)
 	})
+}
+
+func TestHandlers_ChangeBotAndWebhookIcons(t *testing.T) {
+	t.Parallel()
+	env := Setup(t, common1)
+	owner := env.CreateUser(t, rand)
+	cookie := env.S(t, owner.GetID())
+	b := env.CreateBot(t, rand, owner.GetID())
+	w := env.CreateWebhook(t, rand, owner.GetID(), env.CreateChannel(t, rand).ID)
+	data, err := images.ImageFS.ReadFile("test.png")
+	require.NoError(t, err)
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	part, err := form.CreatePart(textproto.MIMEHeader{
+		"Content-Disposition": {`form-data; name="file"; filename="icon.png"`},
+		"Content-Type":        {"image/png"},
+	})
+	require.NoError(t, err)
+	_, err = part.Write(data)
+	require.NoError(t, err)
+	require.NoError(t, form.Close())
+
+	for _, tc := range []struct {
+		path   string
+		userID uuid.UUID
+	}{
+		{"/api/v3/bots/" + b.ID.String() + "/icon", b.BotUserID},
+		{"/api/v3/webhooks/" + w.GetID().String() + "/icon", w.GetBotUserID()},
+	} {
+		before, err := env.BotManager.IconUser(t.Context(), tc.userID)
+		require.NoError(t, err)
+		env.R(t).PUT(tc.path).WithCookie(session.CookieName, cookie).
+			WithHeader("Content-Type", form.FormDataContentType()).WithBytes(body.Bytes()).
+			Expect().Status(http.StatusNoContent)
+		after, err := env.BotManager.IconUser(t.Context(), tc.userID)
+		require.NoError(t, err)
+		require.NotEqual(t, before.GetIconFileID(), after.GetIconFileID())
+		env.R(t).GET(tc.path).WithCookie(session.CookieName, cookie).Expect().Status(http.StatusOK).HasContentType("image/png")
+	}
 }

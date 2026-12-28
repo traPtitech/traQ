@@ -64,17 +64,6 @@ func (m *Manager) Get(ctx context.Context, id uuid.UUID) (*model.Bot, error) {
 	return b, err
 }
 
-func (m *Manager) IsCreator(ctx context.Context, botUserID, userID uuid.UUID) (bool, error) {
-	b, err := m.repo.GetBotByBotUserID(ctx, botUserID)
-	if err == repository.ErrNotFound {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return b.CreatorID == userID, nil
-}
-
 // Detail は失効済みのトークンも含めて返す。
 func (m *Manager) Detail(ctx context.Context, b *model.Bot) (*model.OAuth2Token, []uuid.UUID, error) {
 	t, err := m.repo.GetTokenByIDWithDeleted(ctx, b.AccessTokenID)

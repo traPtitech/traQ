@@ -1,3 +1,4 @@
+//go:generate mockgen -source=$GOFILE -destination=mock_$GOPACKAGE/mock_$GOFILE
 package repository
 
 import (
@@ -18,22 +19,29 @@ type UpdateWebhookArgs struct {
 	CreatorID   optional.Of[uuid.UUID]
 }
 
-// WebhookRepository Webhookボットリポジトリ
+// WebhookUpdateResult は更新対象になったレコードを表す。
+type WebhookUpdateResult struct {
+	BotUserID      uuid.UUID
+	WebhookUpdated bool
+	UserUpdated    bool
+}
+
+// WebhookRepository Webhookボットリポジトリ。書き込みにはトランザクションが必要。
 type WebhookRepository interface {
 	// CreateWebhook Webhookを作成します
 	//
 	// 成功した場合、Webhookとnilを返します。
 	// 引数に問題がある場合、ArgumentErrorを返します。
 	// DBによるエラーを返すことがあります。
-	CreateWebhook(ctx context.Context, name, description string, channelID, iconFileID, creatorID uuid.UUID, secret string) (model.Webhook, error)
+	CreateWebhook(ctx context.Context, name, description string, channelID, iconFileID, creatorID uuid.UUID, secret string) (*model.WebhookBot, error)
 	// UpdateWebhook Webhookを更新します
 	//
-	// 成功した場合、nilを返します。
+	// 成功した場合、更新結果を返します。
 	// 存在しないWebhookの場合、ErrNotFoundを返します。
 	// 更新内容に問題がある場合、ArgumentErrorを返します。
 	// idにuuid.Nilを指定した場合、ErrNilIDを返します。
 	// DBによるエラーを返すことがあります。
-	UpdateWebhook(ctx context.Context, id uuid.UUID, args UpdateWebhookArgs) error
+	UpdateWebhook(ctx context.Context, id uuid.UUID, args UpdateWebhookArgs) (WebhookUpdateResult, error)
 	// DeleteWebhook Webhookを削除します
 	//
 	// 成功した場合、nilを返します。WebhookのUserはstatusがdeactivatedになります。
