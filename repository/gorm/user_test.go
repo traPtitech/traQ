@@ -180,7 +180,7 @@ func TestRepositoryImpl_SetHomeChannelAndSubscribeConcurrently(t *testing.T) {
 			assert.NoError(repo.UpdateUser(ctx, user.GetID(), repository.UpdateUserArgs{HomeChannel: optional.From(ch.ID)}))
 			return
 		}
-		on, _, err := repo.ChangeChannelSubscription(ctx, ch.ID, repository.ChangeChannelSubscriptionArgs{
+		on, _, err := changeChannelSubscriptionInTx(ctx, repo, ch.ID, repository.ChangeChannelSubscriptionArgs{
 			Subscription: map[uuid.UUID]model.ChannelSubscribeLevel{user.GetID(): model.ChannelSubscribeLevelMarkAndNotify},
 		})
 		assert.NoError(err)
@@ -418,12 +418,12 @@ func TestRepositoryImpl_GetUserIDs_ThreadSubscribers(t *testing.T) {
 		}, model.Thread{MessageID: message.ID})
 		require.NoError(t, err)
 
-		_, _, err = repo.ChangeChannelSubscription(ctx, parent.ID, repository.ChangeChannelSubscriptionArgs{
+		_, _, err = changeChannelSubscriptionInTx(ctx, repo, parent.ID, repository.ChangeChannelSubscriptionArgs{
 			Subscription: map[uuid.UUID]model.ChannelSubscribeLevel{id: model.ChannelSubscribeLevel(parentLevel)},
 		})
 		require.NoError(t, err)
-		require.NoError(t, repo.SetThreadSubscriptionDefault(ctx, id, parent.ID, defaultLevel))
-		require.NoError(t, repo.SetThreadSubscription(ctx, id, thread.ChannelID, threadLevel))
+		require.NoError(t, setThreadSubscriptionDefaultInTx(ctx, repo, id, parent.ID, defaultLevel))
+		require.NoError(t, setThreadSubscriptionInTx(ctx, repo, id, thread.ChannelID, threadLevel))
 
 		q := repository.UsersQuery{}.NameOf(user.GetName()).Active().NotBot()
 		mark, err := repo.GetUserIDs(ctx, q.ThreadSubscriberAtMarkLevelOf(thread.ChannelID))

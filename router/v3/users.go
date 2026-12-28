@@ -446,7 +446,7 @@ func (h *Handlers) EditUser(c *echo.Context) error {
 
 // GetMyChannelSubscriptions GET /users/me/subscriptions
 func (h *Handlers) GetMyChannelSubscriptions(c *echo.Context) error {
-	subscriptions, err := h.Repo.GetChannelSubscriptions(c.Request().Context(), repository.ChannelSubscriptionQuery{}.SetUser(getRequestUserID(c)))
+	subscriptions, err := h.ChannelManager.GetUserChannelSubscriptions(c.Request().Context(), getRequestUserID(c))
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -508,7 +508,7 @@ func (h *Handlers) SetChannelSubscribeLevel(c *echo.Context) error {
 
 // GetMyThreadSubscriptionDefaults GET /users/me/thread-subscription-defaults
 func (h *Handlers) GetMyThreadSubscriptionDefaults(c *echo.Context) error {
-	settings, err := h.Repo.GetThreadSubscriptionDefaults(c.Request().Context(), getRequestUserID(c))
+	settings, err := h.ChannelManager.GetThreadSubscriptionDefaults(c.Request().Context(), getRequestUserID(c))
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -533,7 +533,7 @@ type threadSubscriptionResponse struct {
 
 // GetMyThreadSubscriptions GET /users/me/thread-subscriptions
 func (h *Handlers) GetMyThreadSubscriptions(c *echo.Context) error {
-	settings, err := h.Repo.GetThreadSubscriptions(c.Request().Context(), getRequestUserID(c))
+	settings, err := h.ChannelManager.GetThreadSubscriptions(c.Request().Context(), getRequestUserID(c))
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -565,16 +565,11 @@ func (h *Handlers) GetMyThreadSubscription(c *echo.Context) error {
 		return err
 	}
 
-	setting, err := h.Repo.GetThreadSubscription(c.Request().Context(), getRequestUserID(c), ch.ID)
-	result := threadSubscriptionResponse{ChannelID: ch.ID, Level: -1}
+	level, err := h.ChannelManager.GetThreadSubscriptionLevel(c.Request().Context(), getRequestUserID(c), ch.ID)
 	if err != nil {
-		if !errors.Is(err, repository.ErrNotFound) {
-			return herror.InternalServerError(err)
-		}
-	} else {
-		result.Level = setting.Level.Int()
+		return herror.InternalServerError(err)
 	}
-
+	result := threadSubscriptionResponse{ChannelID: ch.ID, Level: level}
 	return extension.ServeJSONWithETag(c, result)
 }
 
@@ -611,7 +606,7 @@ func (h *Handlers) SetMyThreadSubscriptionDefault(c *echo.Context) error {
 		return herror.BadRequest("channel must be public")
 	}
 
-	if err := h.Repo.SetThreadSubscriptionDefault(ctx, getRequestUserID(c), ch.ID, req.Level.V); err != nil {
+	if err := h.ChannelManager.SetThreadSubscriptionDefault(ctx, getRequestUserID(c), ch.ID, req.Level.V); err != nil {
 		return herror.InternalServerError(err)
 	}
 	return c.NoContent(http.StatusNoContent)
@@ -629,7 +624,7 @@ func (h *Handlers) SetMyThreadSubscription(c *echo.Context) error {
 		return err
 	}
 
-	if err := h.Repo.SetThreadSubscription(c.Request().Context(), getRequestUserID(c), ch.ID, req.Level.V); err != nil {
+	if err := h.ChannelManager.SetThreadSubscription(c.Request().Context(), getRequestUserID(c), ch.ID, req.Level.V); err != nil {
 		return herror.InternalServerError(err)
 	}
 	return c.NoContent(http.StatusNoContent)

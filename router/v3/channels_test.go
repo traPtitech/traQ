@@ -1661,7 +1661,7 @@ func TestHandlers_GetChannelSubscribers(t *testing.T) {
 		t.Parallel()
 
 		thread := env.CreateThread(t, user.GetID(), channel.ID)
-		require.NoError(t, env.Repository.SetThreadSubscription(context.TODO(), user.GetID(), thread.ChannelID, -1))
+		require.NoError(t, env.CM.SetThreadSubscription(context.TODO(), user.GetID(), thread.ChannelID, -1))
 
 		obj := env.R(t).GET(path, thread.ChannelID).
 			WithCookie(session.CookieName, commonSession).
@@ -1758,10 +1758,10 @@ func TestHandlers_SetChannelSubscribers(t *testing.T) {
 
 		parent := env.CreateChannel(t, rand)
 		thread := env.CreateThread(t, user.GetID(), parent.ID)
-		require.NoError(t, env.Repository.SetThreadSubscription(context.TODO(), user.GetID(), thread.ChannelID, 0))
+		require.NoError(t, env.CM.SetThreadSubscription(context.TODO(), user.GetID(), thread.ChannelID, 0))
 
 		// 親のデフォルトから通知されるuser2を外し、userを通知対象にする。
-		require.NoError(t, env.Repository.SetThreadSubscriptionDefault(context.TODO(), user2.GetID(), parent.ID, 2))
+		require.NoError(t, env.CM.SetThreadSubscriptionDefault(context.TODO(), user2.GetID(), parent.ID, 2))
 
 		env.R(t).PUT(path, thread.ChannelID).
 			WithCookie(session.CookieName, commonSession).
@@ -1897,13 +1897,13 @@ func TestHandlers_EditChannelSubscribers(t *testing.T) {
 
 		parent := env.CreateChannel(t, rand)
 		thread := env.CreateThread(t, user.GetID(), parent.ID)
-		require.NoError(t, env.Repository.SetThreadSubscription(context.TODO(), user.GetID(), thread.ChannelID, 0))
+		require.NoError(t, env.CM.SetThreadSubscription(context.TODO(), user.GetID(), thread.ChannelID, 0))
 
 		// 親のデフォルトから通知されるuser2を外し、userを通知対象にする。
-		require.NoError(t, env.Repository.SetThreadSubscriptionDefault(context.TODO(), user2.GetID(), parent.ID, 2))
+		require.NoError(t, env.CM.SetThreadSubscriptionDefault(context.TODO(), user2.GetID(), parent.ID, 2))
 
 		// onとoffの両方に含まれるuser3は継承設定のままにする。
-		require.NoError(t, env.Repository.SetThreadSubscriptionDefault(context.TODO(), user3.GetID(), parent.ID, 2))
+		require.NoError(t, env.CM.SetThreadSubscriptionDefault(context.TODO(), user3.GetID(), parent.ID, 2))
 
 		env.R(t).PATCH(path, thread.ChannelID).
 			WithCookie(session.CookieName, commonSession).

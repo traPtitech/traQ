@@ -534,7 +534,7 @@ func TestGormRepository_ChangeChannelSubscription(t *testing.T) {
 		t.Parallel()
 		assert := assert.New(t)
 
-		_, _, err := repo.ChangeChannelSubscription(context.TODO(), uuid.Nil, repository.ChangeChannelSubscriptionArgs{})
+		_, _, err := changeChannelSubscriptionInTx(context.TODO(), repo, uuid.Nil, repository.ChangeChannelSubscriptionArgs{})
 		assert.EqualError(err, repository.ErrNilID.Error())
 	})
 
@@ -553,7 +553,7 @@ func TestGormRepository_ChangeChannelSubscription(t *testing.T) {
 				uuid.Must(uuid.NewV7()): model.ChannelSubscribeLevelMarkAndNotify,
 			},
 		}
-		_, _, err := repo.ChangeChannelSubscription(context.TODO(), ch.ID, args)
+		_, _, err := changeChannelSubscriptionInTx(context.TODO(), repo, ch.ID, args)
 		if assert.NoError(err) {
 			assert.Equal(2, count(t, getDB(repo).Model(model.UserSubscribeChannel{}).Where(&model.UserSubscribeChannel{ChannelID: ch.ID})))
 		}
@@ -566,7 +566,7 @@ func TestGormRepository_ChangeChannelSubscription(t *testing.T) {
 				uuid.Must(uuid.NewV7()): model.ChannelSubscribeLevelNone,
 			},
 		}
-		_, _, err = repo.ChangeChannelSubscription(context.TODO(), ch.ID, args)
+		_, _, err = changeChannelSubscriptionInTx(context.TODO(), repo, ch.ID, args)
 		if assert.NoError(err) {
 			assert.Equal(1, count(t, getDB(repo).Model(model.UserSubscribeChannel{}).Where(&model.UserSubscribeChannel{ChannelID: ch.ID})))
 		}
@@ -587,7 +587,7 @@ func TestGormRepository_ChangeChannelSubscription(t *testing.T) {
 				uuid.Must(uuid.NewV7()): model.ChannelSubscribeLevelMarkAndNotify,
 			},
 		}
-		_, _, err := repo.ChangeChannelSubscription(context.TODO(), ch.ID, args)
+		_, _, err := changeChannelSubscriptionInTx(context.TODO(), repo, ch.ID, args)
 		if assert.NoError(err) {
 			assert.Equal(2, count(t, getDB(repo).Model(model.UserSubscribeChannel{}).Where(&model.UserSubscribeChannel{ChannelID: ch.ID})))
 		}
@@ -600,7 +600,7 @@ func TestGormRepository_ChangeChannelSubscription(t *testing.T) {
 				uuid.Must(uuid.NewV7()): model.ChannelSubscribeLevelNone,
 			},
 		}
-		_, _, err = repo.ChangeChannelSubscription(context.TODO(), ch.ID, args)
+		_, _, err = changeChannelSubscriptionInTx(context.TODO(), repo, ch.ID, args)
 		if assert.NoError(err) {
 			assert.Equal(1, count(t, getDB(repo).Model(model.UserSubscribeChannel{}).Where(&model.UserSubscribeChannel{ChannelID: ch.ID})))
 		}
@@ -615,12 +615,12 @@ func TestGormRepository_ChangeChannelSubscription(t *testing.T) {
 		removed := mustMakeUser(t, repo, rand, false).GetID()
 		marked := mustMakeUser(t, repo, rand, false).GetID()
 
-		_, _, err := repo.ChangeChannelSubscription(ctx, parent.ID, repository.ChangeChannelSubscriptionArgs{
+		_, _, err := changeChannelSubscriptionInTx(ctx, repo, parent.ID, repository.ChangeChannelSubscriptionArgs{
 			Subscription: map[uuid.UUID]model.ChannelSubscribeLevel{removed: model.ChannelSubscribeLevelMarkAndNotify, marked: model.ChannelSubscribeLevelMark},
 		})
 		require.NoError(t, err)
 
-		on, off, err := repo.ChangeChannelSubscription(ctx, parent.ID, repository.ChangeChannelSubscriptionArgs{
+		on, off, err := changeChannelSubscriptionInTx(ctx, repo, parent.ID, repository.ChangeChannelSubscriptionArgs{
 			Subscription: map[uuid.UUID]model.ChannelSubscribeLevel{added: model.ChannelSubscribeLevelMarkAndNotify}, KeepOffLevel: true, Replace: true,
 		})
 		require.NoError(t, err)
@@ -917,7 +917,7 @@ func TestGormRepository_CreateThreadSubscriptions(t *testing.T) {
 		}
 
 		for i, id := range users {
-			_, _, err := repo.ChangeChannelSubscription(ctx, parent.ID, repository.ChangeChannelSubscriptionArgs{
+			_, _, err := changeChannelSubscriptionInTx(ctx, &repo, parent.ID, repository.ChangeChannelSubscriptionArgs{
 				Subscription: map[uuid.UUID]model.ChannelSubscribeLevel{id: model.ChannelSubscribeLevel(parentLevel)},
 			})
 			require.NoError(t, err)
@@ -1406,12 +1406,12 @@ func TestGormRepository_GetThreadSubscribers(t *testing.T) {
 			CreatorID: id, UpdaterID: id,
 		}, model.Thread{MessageID: message.ID})
 		require.NoError(t, err)
-		_, _, err = repo.ChangeChannelSubscription(ctx, parent.ID, repository.ChangeChannelSubscriptionArgs{
+		_, _, err = changeChannelSubscriptionInTx(ctx, repo, parent.ID, repository.ChangeChannelSubscriptionArgs{
 			Subscription: map[uuid.UUID]model.ChannelSubscribeLevel{id: model.ChannelSubscribeLevel(parentLevel)},
 		})
 		require.NoError(t, err)
-		require.NoError(t, repo.SetThreadSubscriptionDefault(ctx, id, parent.ID, defaultLevel))
-		require.NoError(t, repo.SetThreadSubscription(ctx, id, thread.ChannelID, threadLevel))
+		require.NoError(t, setThreadSubscriptionDefaultInTx(ctx, repo, id, parent.ID, defaultLevel))
+		require.NoError(t, setThreadSubscriptionInTx(ctx, repo, id, thread.ChannelID, threadLevel))
 
 		actual, err := repo.GetThreadSubscribers(ctx, thread.ChannelID)
 		require.NoError(t, err)
@@ -1522,14 +1522,14 @@ func TestGormRepository_ChangeThreadSubscription(t *testing.T) {
 	t.Run("Nil ID", func(t *testing.T) {
 		t.Parallel()
 
-		_, _, err := repo.ChangeThreadSubscription(ctx, uuid.Nil, repository.ChangeChannelSubscriptionArgs{})
+		_, _, err := changeThreadSubscriptionInTx(ctx, repo, uuid.Nil, repository.ChangeChannelSubscriptionArgs{})
 		require.ErrorIs(t, err, repository.ErrNilID)
 	})
 
 	t.Run("Not Found", func(t *testing.T) {
 		t.Parallel()
 
-		_, _, err := repo.ChangeThreadSubscription(ctx, mustGenerateUUID(false), repository.ChangeChannelSubscriptionArgs{})
+		_, _, err := changeThreadSubscriptionInTx(ctx, repo, mustGenerateUUID(false), repository.ChangeChannelSubscriptionArgs{})
 		require.ErrorIs(t, err, repository.ErrNotFound)
 	})
 
@@ -1538,7 +1538,7 @@ func TestGormRepository_ChangeThreadSubscription(t *testing.T) {
 
 		_, thread := newThread(t)
 
-		_, _, err := repo.ChangeThreadSubscription(ctx, thread.ChannelID, repository.ChangeChannelSubscriptionArgs{
+		_, _, err := changeThreadSubscriptionInTx(ctx, repo, thread.ChannelID, repository.ChangeChannelSubscriptionArgs{
 			Subscription: map[uuid.UUID]model.ChannelSubscribeLevel{mustGenerateUUID(false): model.ChannelSubscribeLevelMark},
 		})
 		require.Error(t, err)
@@ -1552,12 +1552,12 @@ func TestGormRepository_ChangeThreadSubscription(t *testing.T) {
 		removed := mustMakeUser(t, repo, rand, false).GetID()
 		unchanged := mustMakeUser(t, repo, rand, false).GetID()
 
-		_, _, err := repo.ChangeChannelSubscription(ctx, parent.ID, repository.ChangeChannelSubscriptionArgs{
+		_, _, err := changeChannelSubscriptionInTx(ctx, repo, parent.ID, repository.ChangeChannelSubscriptionArgs{
 			Subscription: map[uuid.UUID]model.ChannelSubscribeLevel{removed: model.ChannelSubscribeLevelMarkAndNotify, unchanged: model.ChannelSubscribeLevelMarkAndNotify},
 		})
 		require.NoError(t, err)
 
-		on, off, err := repo.ChangeThreadSubscription(ctx, thread.ChannelID, repository.ChangeChannelSubscriptionArgs{
+		on, off, err := changeThreadSubscriptionInTx(ctx, repo, thread.ChannelID, repository.ChangeChannelSubscriptionArgs{
 			Subscription: map[uuid.UUID]model.ChannelSubscribeLevel{added: model.ChannelSubscribeLevelMarkAndNotify, removed: model.ChannelSubscribeLevelNone, mustGenerateUUID(false): model.ChannelSubscribeLevelMarkAndNotify},
 		})
 		require.NoError(t, err)
@@ -1582,15 +1582,15 @@ func TestGormRepository_ChangeThreadSubscription(t *testing.T) {
 		parent, thread := newThread(t)
 		id := mustMakeUser(t, repo, rand, false).GetID()
 
-		_, _, err := repo.ChangeChannelSubscription(ctx, parent.ID, repository.ChangeChannelSubscriptionArgs{
+		_, _, err := changeChannelSubscriptionInTx(ctx, repo, parent.ID, repository.ChangeChannelSubscriptionArgs{
 			Subscription: map[uuid.UUID]model.ChannelSubscribeLevel{id: model.ChannelSubscribeLevel(parentLevel)},
 		})
 		require.NoError(t, err)
-		require.NoError(t, repo.SetThreadSubscription(ctx, id, thread.ChannelID, threadLevel))
-		require.NoError(t, repo.SetThreadSubscriptionDefault(ctx, id, parent.ID, defaultLevel))
+		require.NoError(t, setThreadSubscriptionInTx(ctx, repo, id, thread.ChannelID, threadLevel))
+		require.NoError(t, setThreadSubscriptionDefaultInTx(ctx, repo, id, parent.ID, defaultLevel))
 		require.NoError(t, getDB(repo).Model(parent).Update("is_forced", forced).Error)
 
-		on, off, err := repo.ChangeThreadSubscription(ctx, thread.ChannelID, repository.ChangeChannelSubscriptionArgs{
+		on, off, err := changeThreadSubscriptionInTx(ctx, repo, thread.ChannelID, repository.ChangeChannelSubscriptionArgs{
 			Subscription: map[uuid.UUID]model.ChannelSubscribeLevel{id: model.ChannelSubscribeLevelNone},
 		})
 		require.NoError(t, err)
@@ -1658,10 +1658,10 @@ func TestGormRepository_ChangeThreadSubscription(t *testing.T) {
 		added := mustMakeUser(t, repo, rand, false).GetID()
 		removed := mustMakeUser(t, repo, rand, false).GetID()
 		marked := mustMakeUser(t, repo, rand, false).GetID()
-		require.NoError(t, repo.SetThreadSubscriptionDefault(ctx, removed, parent.ID, 2))
-		require.NoError(t, repo.SetThreadSubscription(ctx, marked, thread.ChannelID, 1))
+		require.NoError(t, setThreadSubscriptionDefaultInTx(ctx, repo, removed, parent.ID, 2))
+		require.NoError(t, setThreadSubscriptionInTx(ctx, repo, marked, thread.ChannelID, 1))
 
-		on, off, err := repo.ChangeThreadSubscription(ctx, thread.ChannelID, repository.ChangeChannelSubscriptionArgs{
+		on, off, err := changeThreadSubscriptionInTx(ctx, repo, thread.ChannelID, repository.ChangeChannelSubscriptionArgs{
 			Subscription: map[uuid.UUID]model.ChannelSubscribeLevel{added: model.ChannelSubscribeLevelMarkAndNotify}, Replace: true,
 		})
 		require.NoError(t, err)
@@ -1677,7 +1677,7 @@ func TestGormRepository_ChangeThreadSubscription(t *testing.T) {
 		assert.Equal(t, []uuid.UUID{added}, actual)
 
 		// 空のPUTで全通知購読者を外しても、未読管理は維持する。
-		on, off, err = repo.ChangeThreadSubscription(ctx, thread.ChannelID, repository.ChangeChannelSubscriptionArgs{Replace: true})
+		on, off, err = changeThreadSubscriptionInTx(ctx, repo, thread.ChannelID, repository.ChangeChannelSubscriptionArgs{Replace: true})
 		require.NoError(t, err)
 		assert.Empty(t, on)
 		assert.Equal(t, []uuid.UUID{added}, off)
@@ -1692,9 +1692,9 @@ func TestGormRepository_ChangeThreadSubscription(t *testing.T) {
 
 		parent, thread := newThread(t)
 		id := mustMakeUser(t, repo, rand, false).GetID()
-		require.NoError(t, repo.SetThreadSubscriptionDefault(ctx, id, parent.ID, 2))
+		require.NoError(t, setThreadSubscriptionDefaultInTx(ctx, repo, id, parent.ID, 2))
 
-		on, off, err := repo.ChangeThreadSubscription(ctx, thread.ChannelID, repository.ChangeChannelSubscriptionArgs{
+		on, off, err := changeThreadSubscriptionInTx(ctx, repo, thread.ChannelID, repository.ChangeChannelSubscriptionArgs{
 			Subscription: map[uuid.UUID]model.ChannelSubscribeLevel{id: model.ChannelSubscribeLevelMarkAndNotify},
 		})
 		require.NoError(t, err)
@@ -1705,426 +1705,6 @@ func TestGormRepository_ChangeThreadSubscription(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, model.ChannelSubscribeLevelMarkAndNotify, setting.Level)
 	})
-}
-
-func TestGormRepository_SetThreadSubscriptionEvents(t *testing.T) {
-	t.Parallel()
-
-	checkEvent := func(t *testing.T, previous, next int, wantEvent bool) {
-		t.Helper()
-
-		base, _, _, user := setupWithUser(t, common, false)
-		repo := *base.(*Repository)
-
-		// 並列テストのイベントが混ざらないようにHubを分離する。
-		repo.hub = hub.New()
-		defer repo.hub.Close()
-
-		ctx := context.Background()
-		channel := mustMakeChannel(t, &repo, rand)
-		require.NoError(t, repo.SetThreadSubscription(ctx, user.GetID(), channel.ID, previous))
-
-		sub := repo.hub.Subscribe(8, event.ThreadSubscribersChanged, event.ThreadDefaultSubscribersChanged, event.ChannelSubscribersChanged)
-
-		require.NoError(t, repo.SetThreadSubscription(ctx, user.GetID(), channel.ID, next))
-
-		setting, err := repo.GetThreadSubscription(ctx, user.GetID(), channel.ID)
-		if next == -1 {
-			require.ErrorIs(t, err, repository.ErrNotFound)
-		} else {
-			require.NoError(t, err)
-			assert.Equal(t, model.ChannelSubscribeLevel(next), setting.Level)
-		}
-
-		if wantEvent {
-			select {
-			case ev := <-sub.Receiver:
-				assert.Equal(t, event.ThreadSubscribersChanged, ev.Name)
-				assert.Equal(t, hub.Fields{"channel_id": channel.ID, "subscriber_ids": []uuid.UUID{user.GetID()}}, ev.Fields)
-			default:
-				t.Fatal("subscription event was not published")
-			}
-		}
-
-		select {
-		case ev := <-sub.Receiver:
-			t.Fatalf("unexpected event: %+v", ev)
-		default:
-		}
-	}
-
-	t.Run("Inherit to Inherit does not publish event", func(t *testing.T) {
-		t.Parallel()
-		checkEvent(t, -1, -1, false)
-	})
-
-	t.Run("Inherit to None publishes event", func(t *testing.T) {
-		t.Parallel()
-		checkEvent(t, -1, 0, true)
-	})
-
-	t.Run("Inherit to Mark publishes event", func(t *testing.T) {
-		t.Parallel()
-		checkEvent(t, -1, 1, true)
-	})
-
-	t.Run("Inherit to Notify publishes event", func(t *testing.T) {
-		t.Parallel()
-		checkEvent(t, -1, 2, true)
-	})
-
-	t.Run("None to Inherit publishes event", func(t *testing.T) {
-		t.Parallel()
-		checkEvent(t, 0, -1, true)
-	})
-
-	t.Run("None to None does not publish event", func(t *testing.T) {
-		t.Parallel()
-		checkEvent(t, 0, 0, false)
-	})
-
-	t.Run("None to Mark does not publish event", func(t *testing.T) {
-		t.Parallel()
-		checkEvent(t, 0, 1, false)
-	})
-
-	t.Run("None to Notify publishes event", func(t *testing.T) {
-		t.Parallel()
-		checkEvent(t, 0, 2, true)
-	})
-
-	t.Run("Mark to Inherit publishes event", func(t *testing.T) {
-		t.Parallel()
-		checkEvent(t, 1, -1, true)
-	})
-
-	t.Run("Mark to None does not publish event", func(t *testing.T) {
-		t.Parallel()
-		checkEvent(t, 1, 0, false)
-	})
-
-	t.Run("Mark to Mark does not publish event", func(t *testing.T) {
-		t.Parallel()
-		checkEvent(t, 1, 1, false)
-	})
-
-	t.Run("Mark to Notify publishes event", func(t *testing.T) {
-		t.Parallel()
-		checkEvent(t, 1, 2, true)
-	})
-
-	t.Run("Notify to Inherit publishes event", func(t *testing.T) {
-		t.Parallel()
-		checkEvent(t, 2, -1, true)
-	})
-
-	t.Run("Notify to None publishes event", func(t *testing.T) {
-		t.Parallel()
-		checkEvent(t, 2, 0, true)
-	})
-
-	t.Run("Notify to Mark publishes event", func(t *testing.T) {
-		t.Parallel()
-		checkEvent(t, 2, 1, true)
-	})
-
-	t.Run("Notify to Notify does not publish event", func(t *testing.T) {
-		t.Parallel()
-		checkEvent(t, 2, 2, false)
-	})
-
-	t.Run("Invalid writes do not publish events", func(t *testing.T) {
-		t.Parallel()
-		base, _, _, user := setupWithUser(t, common, false)
-		repo := *base.(*Repository)
-		repo.hub = hub.New()
-		defer repo.hub.Close()
-
-		ctx := context.Background()
-		channel := mustMakeChannel(t, &repo, rand)
-
-		sub := repo.hub.Subscribe(8, event.ThreadSubscribersChanged, event.ThreadDefaultSubscribersChanged, event.ChannelSubscribersChanged)
-
-		require.Error(t, repo.SetThreadSubscription(ctx, user.GetID(), channel.ID, -2))
-		require.Error(t, repo.SetThreadSubscription(ctx, user.GetID(), channel.ID, 3))
-		require.ErrorIs(t, repo.SetThreadSubscription(ctx, uuid.Nil, channel.ID, 2), repository.ErrNilID)
-
-		select {
-		case ev := <-sub.Receiver:
-			t.Fatalf("unexpected event: %+v", ev)
-		default:
-		}
-	})
-}
-
-func TestGormRepository_SetThreadSubscriptionDefaultEvents(t *testing.T) {
-	t.Parallel()
-
-	checkEvent := func(t *testing.T, previous, next int, wantEvent bool) {
-		t.Helper()
-
-		base, _, _, user := setupWithUser(t, common, false)
-		repo := *base.(*Repository)
-
-		// 並列テストのイベントが混ざらないようにHubを分離する。
-		repo.hub = hub.New()
-		defer repo.hub.Close()
-
-		ctx := context.Background()
-		channel := mustMakeChannel(t, &repo, rand)
-		require.NoError(t, repo.SetThreadSubscriptionDefault(ctx, user.GetID(), channel.ID, previous))
-
-		sub := repo.hub.Subscribe(8, event.ThreadSubscribersChanged, event.ThreadDefaultSubscribersChanged, event.ChannelSubscribersChanged)
-
-		require.NoError(t, repo.SetThreadSubscriptionDefault(ctx, user.GetID(), channel.ID, next))
-
-		settings, err := repo.GetThreadSubscriptionDefaults(ctx, user.GetID())
-		require.NoError(t, err)
-		if next == -1 {
-			assert.Empty(t, settings)
-		} else {
-			require.Len(t, settings, 1)
-			assert.Equal(t, model.ChannelSubscribeLevel(next), settings[0].Level)
-		}
-
-		if wantEvent {
-			select {
-			case ev := <-sub.Receiver:
-				assert.Equal(t, event.ThreadDefaultSubscribersChanged, ev.Name)
-				assert.Equal(t, hub.Fields{"channel_id": channel.ID, "subscriber_ids": []uuid.UUID{user.GetID()}}, ev.Fields)
-			default:
-				t.Fatal("subscription event was not published")
-			}
-		}
-
-		select {
-		case ev := <-sub.Receiver:
-			t.Fatalf("unexpected event: %+v", ev)
-		default:
-		}
-	}
-
-	t.Run("Inherit to Inherit does not publish event", func(t *testing.T) {
-		t.Parallel()
-		checkEvent(t, -1, -1, false)
-	})
-
-	t.Run("Inherit to None publishes event", func(t *testing.T) {
-		t.Parallel()
-		checkEvent(t, -1, 0, true)
-	})
-
-	t.Run("Inherit to Mark publishes event", func(t *testing.T) {
-		t.Parallel()
-		checkEvent(t, -1, 1, true)
-	})
-
-	t.Run("Inherit to Notify publishes event", func(t *testing.T) {
-		t.Parallel()
-		checkEvent(t, -1, 2, true)
-	})
-
-	t.Run("None to Inherit publishes event", func(t *testing.T) {
-		t.Parallel()
-		checkEvent(t, 0, -1, true)
-	})
-
-	t.Run("None to None does not publish event", func(t *testing.T) {
-		t.Parallel()
-		checkEvent(t, 0, 0, false)
-	})
-
-	t.Run("None to Mark does not publish event", func(t *testing.T) {
-		t.Parallel()
-		checkEvent(t, 0, 1, false)
-	})
-
-	t.Run("None to Notify publishes event", func(t *testing.T) {
-		t.Parallel()
-		checkEvent(t, 0, 2, true)
-	})
-
-	t.Run("Mark to Inherit publishes event", func(t *testing.T) {
-		t.Parallel()
-		checkEvent(t, 1, -1, true)
-	})
-
-	t.Run("Mark to None does not publish event", func(t *testing.T) {
-		t.Parallel()
-		checkEvent(t, 1, 0, false)
-	})
-
-	t.Run("Mark to Mark does not publish event", func(t *testing.T) {
-		t.Parallel()
-		checkEvent(t, 1, 1, false)
-	})
-
-	t.Run("Mark to Notify publishes event", func(t *testing.T) {
-		t.Parallel()
-		checkEvent(t, 1, 2, true)
-	})
-
-	t.Run("Notify to Inherit publishes event", func(t *testing.T) {
-		t.Parallel()
-		checkEvent(t, 2, -1, true)
-	})
-
-	t.Run("Notify to None publishes event", func(t *testing.T) {
-		t.Parallel()
-		checkEvent(t, 2, 0, true)
-	})
-
-	t.Run("Notify to Mark publishes event", func(t *testing.T) {
-		t.Parallel()
-		checkEvent(t, 2, 1, true)
-	})
-
-	t.Run("Notify to Notify does not publish event", func(t *testing.T) {
-		t.Parallel()
-		checkEvent(t, 2, 2, false)
-	})
-
-	t.Run("Invalid writes do not publish events", func(t *testing.T) {
-		t.Parallel()
-		base, _, _, user := setupWithUser(t, common, false)
-		repo := *base.(*Repository)
-		repo.hub = hub.New()
-		defer repo.hub.Close()
-
-		ctx := context.Background()
-		channel := mustMakeChannel(t, &repo, rand)
-
-		sub := repo.hub.Subscribe(8, event.ThreadSubscribersChanged, event.ThreadDefaultSubscribersChanged, event.ChannelSubscribersChanged)
-
-		require.Error(t, repo.SetThreadSubscriptionDefault(ctx, user.GetID(), channel.ID, -2))
-		require.Error(t, repo.SetThreadSubscriptionDefault(ctx, user.GetID(), channel.ID, 3))
-		require.ErrorIs(t, repo.SetThreadSubscriptionDefault(ctx, uuid.Nil, channel.ID, 2), repository.ErrNilID)
-
-		select {
-		case ev := <-sub.Receiver:
-			t.Fatalf("unexpected event: %+v", ev)
-		default:
-		}
-	})
-}
-
-func TestGormRepository_ChangeThreadSubscriptionEvents(t *testing.T) {
-	t.Parallel()
-
-	checkEvent := func(t *testing.T, previous, next int, wantEvent bool) {
-		t.Helper()
-
-		base, _, _, user := setupWithUser(t, common, false)
-		repo := *base.(*Repository)
-		repo.hub = hub.New()
-		defer repo.hub.Close()
-
-		ctx := context.Background()
-		parent := mustMakeChannel(t, &repo, rand)
-		message := mustMakeMessage(t, &repo, user.GetID(), parent.ID)
-		thread, err := repo.CreateThread(ctx, model.Channel{
-			Name: "thread", ParentID: parent.ID, CreatorID: user.GetID(), UpdaterID: user.GetID(),
-		}, model.Thread{MessageID: message.ID})
-		require.NoError(t, err)
-		require.NoError(t, repo.SetThreadSubscriptionDefault(ctx, user.GetID(), parent.ID, 2))
-		require.NoError(t, repo.SetThreadSubscription(ctx, user.GetID(), thread.ChannelID, previous))
-
-		sub := repo.hub.Subscribe(8, event.ThreadSubscribersChanged, event.ChannelSubscribersChanged)
-
-		_, _, err = repo.ChangeThreadSubscription(ctx, thread.ChannelID, repository.ChangeChannelSubscriptionArgs{
-			Subscription: map[uuid.UUID]model.ChannelSubscribeLevel{user.GetID(): model.ChannelSubscribeLevel(next)},
-		})
-		require.NoError(t, err)
-
-		if wantEvent {
-			select {
-			case ev := <-sub.Receiver:
-				assert.Equal(t, event.ThreadSubscribersChanged, ev.Name)
-				assert.Equal(t, hub.Fields{"channel_id": thread.ChannelID, "subscriber_ids": []uuid.UUID{user.GetID()}}, ev.Fields)
-			default:
-				t.Fatal("subscription event was not published")
-			}
-		}
-
-		select {
-		case ev := <-sub.Receiver:
-			t.Fatalf("unexpected event: %+v", ev)
-		default:
-		}
-	}
-
-	t.Run("Pin inherited notification publishes event", func(t *testing.T) {
-		t.Parallel()
-		checkEvent(t, -1, 2, true)
-	})
-
-	t.Run("Unchanged notification does not publish event", func(t *testing.T) {
-		t.Parallel()
-		checkEvent(t, 2, 2, false)
-	})
-
-	t.Run("Disable notification publishes event", func(t *testing.T) {
-		t.Parallel()
-		checkEvent(t, 2, 0, true)
-	})
-
-	t.Run("Unchanged none does not publish event", func(t *testing.T) {
-		t.Parallel()
-		checkEvent(t, 0, 0, false)
-	})
-
-	t.Run("Enable notification publishes event", func(t *testing.T) {
-		t.Parallel()
-		checkEvent(t, 0, 2, true)
-	})
-}
-
-func TestGormRepository_ChangeThreadSubscriptionEventUsers(t *testing.T) {
-	t.Parallel()
-
-	base, _, _, creator := setupWithUser(t, common, false)
-	repo := *base.(*Repository)
-	repo.hub = hub.New()
-	defer repo.hub.Close()
-
-	ctx := context.Background()
-	parent := mustMakeChannel(t, &repo, rand)
-	message := mustMakeMessage(t, &repo, creator.GetID(), parent.ID)
-	thread, err := repo.CreateThread(ctx, model.Channel{
-		Name: "thread", ParentID: parent.ID, CreatorID: creator.GetID(), UpdaterID: creator.GetID(),
-	}, model.Thread{MessageID: message.ID})
-	require.NoError(t, err)
-
-	inherited := mustMakeUser(t, &repo, rand, false).GetID()
-	unchanged := mustMakeUser(t, &repo, rand, false).GetID()
-	removed := mustMakeUser(t, &repo, rand, false).GetID()
-	require.NoError(t, repo.SetThreadSubscriptionDefault(ctx, inherited, parent.ID, 2))
-	require.NoError(t, repo.SetThreadSubscription(ctx, unchanged, thread.ChannelID, 2))
-	require.NoError(t, repo.SetThreadSubscription(ctx, removed, thread.ChannelID, 2))
-
-	sub := repo.hub.Subscribe(8, event.ThreadSubscribersChanged, event.ChannelSubscribersChanged)
-
-	on, off, err := repo.ChangeThreadSubscription(ctx, thread.ChannelID, repository.ChangeChannelSubscriptionArgs{
-		Subscription: map[uuid.UUID]model.ChannelSubscribeLevel{inherited: 2, unchanged: 2, removed: 0},
-	})
-	require.NoError(t, err)
-	assert.Empty(t, on)
-	assert.ElementsMatch(t, []uuid.UUID{removed}, off)
-
-	select {
-	case ev := <-sub.Receiver:
-		assert.Equal(t, event.ThreadSubscribersChanged, ev.Name)
-		assert.Equal(t, thread.ChannelID, ev.Fields["channel_id"])
-		assert.ElementsMatch(t, []uuid.UUID{inherited, removed}, ev.Fields["subscriber_ids"])
-	default:
-		t.Fatal("subscription event was not published")
-	}
-
-	select {
-	case ev := <-sub.Receiver:
-		t.Fatalf("unexpected event: %+v", ev)
-	default:
-	}
 }
 
 func TestGormRepository_SubscribedChannelsScope(t *testing.T) {
@@ -2146,14 +1726,14 @@ func TestGormRepository_SubscribedChannelsScope(t *testing.T) {
 		}, model.Thread{MessageID: root.ID})
 		require.NoError(t, err)
 
-		_, _, err = repo.ChangeChannelSubscription(ctx, parent.ID, repository.ChangeChannelSubscriptionArgs{
+		_, _, err = changeChannelSubscriptionInTx(ctx, repo, parent.ID, repository.ChangeChannelSubscriptionArgs{
 			Subscription: map[uuid.UUID]model.ChannelSubscribeLevel{id: model.ChannelSubscribeLevel(parentLevel)},
 		})
 		require.NoError(t, err)
 		require.NoError(t, getDB(repo).Model(parent).Update("is_forced", forced).Error)
 
-		require.NoError(t, repo.SetThreadSubscriptionDefault(ctx, id, parent.ID, defaultLevel))
-		require.NoError(t, repo.SetThreadSubscription(ctx, id, thread.ChannelID, threadLevel))
+		require.NoError(t, setThreadSubscriptionDefaultInTx(ctx, repo, id, parent.ID, defaultLevel))
+		require.NoError(t, setThreadSubscriptionInTx(ctx, repo, id, thread.ChannelID, threadLevel))
 
 		var channelIDs []uuid.UUID
 		require.NoError(t, getDB(repo).WithContext(ctx).Model(&model.Channel{}).

@@ -2763,7 +2763,7 @@ func TestManagerImpl_SetChannelSubscribers(t *testing.T) {
 		updater := mustGenerateUUID()
 		args := repository.ChangeChannelSubscriptionArgs{Subscription: map[uuid.UUID]model.ChannelSubscribeLevel{added: model.ChannelSubscribeLevelMarkAndNotify}, KeepOffLevel: true, Replace: true}
 
-		repo.EXPECT().ChangeThreadSubscription(gomock.Any(), cEKL, args).Return([]uuid.UUID{added}, []uuid.UUID{removed}, nil)
+		repo.EXPECT().ChangeThreadSubscription(gomock.Any(), cEKL, args).Return([]uuid.UUID{added}, []uuid.UUID{removed}, []uuid.UUID{added, removed}, nil)
 		repo.EXPECT().RecordChannelEvent(gomock.Any(), cEKL, model.ChannelEventSubscribersChanged, model.ChannelEventDetail{"userId": updater, "on": []uuid.UUID{added}, "off": []uuid.UUID{removed}}, gomock.Any()).Return(nil)
 
 		err := cm.SetChannelSubscribers(context.Background(), cEKL, []uuid.UUID{added}, updater)
@@ -2812,7 +2812,7 @@ func TestManagerImpl_SetChannelSubscribers(t *testing.T) {
 		cm := initCM(t, repo)
 		repoErr := errors.New("repository error")
 
-		repo.EXPECT().ChangeThreadSubscription(gomock.Any(), cEKL, gomock.Any()).Return(nil, nil, repoErr)
+		repo.EXPECT().ChangeThreadSubscription(gomock.Any(), cEKL, gomock.Any()).Return(nil, nil, nil, repoErr)
 
 		err := cm.SetChannelSubscribers(context.Background(), cEKL, nil, uuid.Nil)
 		assert.ErrorIs(t, err, repoErr)
@@ -2852,7 +2852,7 @@ func TestManagerImpl_EditChannelSubscribers(t *testing.T) {
 		updater := mustGenerateUUID()
 		args := repository.ChangeChannelSubscriptionArgs{Subscription: map[uuid.UUID]model.ChannelSubscribeLevel{added: model.ChannelSubscribeLevelMarkAndNotify, removed: model.ChannelSubscribeLevelNone}, KeepOffLevel: true}
 
-		repo.EXPECT().ChangeThreadSubscription(gomock.Any(), cEKL, args).Return([]uuid.UUID{added}, []uuid.UUID{removed}, nil)
+		repo.EXPECT().ChangeThreadSubscription(gomock.Any(), cEKL, args).Return([]uuid.UUID{added}, []uuid.UUID{removed}, []uuid.UUID{added, removed}, nil)
 		repo.EXPECT().RecordChannelEvent(gomock.Any(), cEKL, model.ChannelEventSubscribersChanged, model.ChannelEventDetail{"userId": updater, "on": []uuid.UUID{added}, "off": []uuid.UUID{removed}}, gomock.Any()).Return(nil)
 
 		err := cm.EditChannelSubscribers(context.Background(), cEKL, []uuid.UUID{added, unchanged, added}, []uuid.UUID{removed, unchanged, removed}, updater)
@@ -2901,7 +2901,7 @@ func TestManagerImpl_EditChannelSubscribers(t *testing.T) {
 		cm := initCM(t, repo)
 		repoErr := errors.New("repository error")
 
-		repo.EXPECT().ChangeThreadSubscription(gomock.Any(), cEKL, gomock.Any()).Return(nil, nil, repoErr)
+		repo.EXPECT().ChangeThreadSubscription(gomock.Any(), cEKL, gomock.Any()).Return(nil, nil, nil, repoErr)
 
 		err := cm.EditChannelSubscribers(context.Background(), cEKL, nil, nil, uuid.Nil)
 		assert.ErrorIs(t, err, repoErr)

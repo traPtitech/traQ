@@ -322,7 +322,7 @@ func mustMakeWebhook(t *testing.T, repo repository.Repository, name string, chan
 
 func mustChangeChannelSubscription(t *testing.T, repo repository.Repository, channelID, userID uuid.UUID) {
 	t.Helper()
-	_, _, err := repo.ChangeChannelSubscription(context.TODO(), channelID, repository.ChangeChannelSubscriptionArgs{Subscription: map[uuid.UUID]model.ChannelSubscribeLevel{userID: model.ChannelSubscribeLevelMarkAndNotify}})
+	_, _, err := changeChannelSubscriptionInTx(context.TODO(), repo, channelID, repository.ChangeChannelSubscriptionArgs{Subscription: map[uuid.UUID]model.ChannelSubscribeLevel{userID: model.ChannelSubscribeLevelMarkAndNotify}})
 	require.NoError(t, err)
 }
 

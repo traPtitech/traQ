@@ -183,7 +183,7 @@ func TestRepositoryImpl_GetMessages(t *testing.T) {
 	ch1 := mustMakeChannel(t, repo, rand)
 	ch2 := mustMakeChannel(t, repo, rand)
 
-	_, _, err := repo.ChangeChannelSubscription(context.TODO(), ch1.ID, repository.ChangeChannelSubscriptionArgs{
+	_, _, err := changeChannelSubscriptionInTx(context.TODO(), repo, ch1.ID, repository.ChangeChannelSubscriptionArgs{
 		Subscription: map[uuid.UUID]model.ChannelSubscribeLevel{
 			user.GetID(): model.ChannelSubscribeLevelMarkAndNotify,
 		},
@@ -283,7 +283,7 @@ func TestRepositoryImpl_GetMessages(t *testing.T) {
 		user := mustMakeUser(t, repo, rand, false)
 		id := user.GetID()
 		parent := mustMakeChannel(t, repo, rand)
-		require.NoError(repo.SetThreadSubscriptionDefault(ctx, id, parent.ID, 1))
+		require.NoError(setThreadSubscriptionDefaultInTx(ctx, repo, id, parent.ID, 1))
 
 		createReply := func(t *testing.T, name string, level int) *model.Message {
 			t.Helper()
@@ -294,7 +294,7 @@ func TestRepositoryImpl_GetMessages(t *testing.T) {
 				CreatorID: id, UpdaterID: id,
 			}, model.Thread{MessageID: root.ID})
 			require.NoError(err)
-			require.NoError(repo.SetThreadSubscription(ctx, id, thread.ChannelID, level))
+			require.NoError(setThreadSubscriptionInTx(ctx, repo, id, thread.ChannelID, level))
 
 			return mustMakeMessage(t, repo, id, thread.ChannelID)
 		}
@@ -633,7 +633,7 @@ func TestRepositoryImpl_GetChannelLatestMessages(t *testing.T) {
 		user := mustMakeUser(t, repo, rand, false)
 		id := user.GetID()
 		parent := mustMakeChannel(t, repo, rand)
-		require.NoError(repo.SetThreadSubscriptionDefault(ctx, id, parent.ID, 1))
+		require.NoError(setThreadSubscriptionDefaultInTx(ctx, repo, id, parent.ID, 1))
 
 		createReply := func(t *testing.T, name string, level int) *model.Message {
 			t.Helper()
@@ -644,7 +644,7 @@ func TestRepositoryImpl_GetChannelLatestMessages(t *testing.T) {
 				CreatorID: id, UpdaterID: id,
 			}, model.Thread{MessageID: root.ID})
 			require.NoError(err)
-			require.NoError(repo.SetThreadSubscription(ctx, id, thread.ChannelID, level))
+			require.NoError(setThreadSubscriptionInTx(ctx, repo, id, thread.ChannelID, level))
 
 			return mustMakeMessage(t, repo, id, thread.ChannelID)
 		}

@@ -1195,9 +1195,9 @@ func TestHandlers_GetMyThreadSubscriptionDefaults(t *testing.T) {
 	user := env.CreateUser(t, rand)
 	user2 := env.CreateUser(t, rand)
 	ch := env.CreateChannel(t, rand)
-	err := env.Repository.SetThreadSubscriptionDefault(context.TODO(), user.GetID(), ch.ID, 0)
+	err := env.CM.SetThreadSubscriptionDefault(context.TODO(), user.GetID(), ch.ID, 0)
 	require.NoError(t, err)
-	err = env.Repository.SetThreadSubscriptionDefault(context.TODO(), user2.GetID(), ch.ID, 2)
+	err = env.CM.SetThreadSubscriptionDefault(context.TODO(), user2.GetID(), ch.ID, 2)
 	require.NoError(t, err)
 	s := env.S(t, user.GetID())
 
@@ -1386,7 +1386,7 @@ func TestHandlers_SetMyThreadSubscriptionDefault(t *testing.T) {
 		user := env.CreateUser(t, rand)
 		user2 := env.CreateUser(t, rand)
 		s := env.S(t, user.GetID())
-		err := env.Repository.SetThreadSubscriptionDefault(context.TODO(), user2.GetID(), ch.ID, 0)
+		err := env.CM.SetThreadSubscriptionDefault(context.TODO(), user2.GetID(), ch.ID, 0)
 		require.NoError(t, err)
 
 		e := env.R(t)
@@ -1417,7 +1417,7 @@ func TestHandlers_SetMyThreadSubscriptionDefault(t *testing.T) {
 		user := env.CreateUser(t, rand)
 		user2 := env.CreateUser(t, rand)
 		s := env.S(t, user.GetID())
-		err := env.Repository.SetThreadSubscriptionDefault(context.TODO(), user2.GetID(), ch.ID, 0)
+		err := env.CM.SetThreadSubscriptionDefault(context.TODO(), user2.GetID(), ch.ID, 0)
 		require.NoError(t, err)
 
 		e := env.R(t)
@@ -1448,9 +1448,9 @@ func TestHandlers_SetMyThreadSubscriptionDefault(t *testing.T) {
 		user := env.CreateUser(t, rand)
 		user2 := env.CreateUser(t, rand)
 		s := env.S(t, user.GetID())
-		err := env.Repository.SetThreadSubscriptionDefault(context.TODO(), user.GetID(), ch.ID, 2)
+		err := env.CM.SetThreadSubscriptionDefault(context.TODO(), user.GetID(), ch.ID, 2)
 		require.NoError(t, err)
-		err = env.Repository.SetThreadSubscriptionDefault(context.TODO(), user2.GetID(), ch.ID, 0)
+		err = env.CM.SetThreadSubscriptionDefault(context.TODO(), user2.GetID(), ch.ID, 0)
 		require.NoError(t, err)
 
 		e := env.R(t)
@@ -1481,9 +1481,9 @@ func TestHandlers_SetMyThreadSubscriptionDefault(t *testing.T) {
 		user := env.CreateUser(t, rand)
 		user2 := env.CreateUser(t, rand)
 		s := env.S(t, user.GetID())
-		err := env.Repository.SetThreadSubscriptionDefault(context.TODO(), user.GetID(), ch.ID, 2)
+		err := env.CM.SetThreadSubscriptionDefault(context.TODO(), user.GetID(), ch.ID, 2)
 		require.NoError(t, err)
-		err = env.Repository.SetThreadSubscriptionDefault(context.TODO(), user2.GetID(), ch.ID, 0)
+		err = env.CM.SetThreadSubscriptionDefault(context.TODO(), user2.GetID(), ch.ID, 0)
 		require.NoError(t, err)
 
 		e := env.R(t)
@@ -1509,7 +1509,7 @@ func TestHandlers_SetMyThreadSubscriptionDefault(t *testing.T) {
 		user := env.CreateUser(t, rand)
 		user2 := env.CreateUser(t, rand)
 		s := env.S(t, user.GetID())
-		err := env.Repository.SetThreadSubscriptionDefault(context.TODO(), user2.GetID(), ch.ID, 0)
+		err := env.CM.SetThreadSubscriptionDefault(context.TODO(), user2.GetID(), ch.ID, 0)
 		require.NoError(t, err)
 
 		e := env.R(t)
@@ -1543,9 +1543,9 @@ func TestHandlers_GetMyThreadSubscriptions(t *testing.T) {
 	thread, err := env.CM.CreateThreadChannel(context.TODO(), "thread", msg.GetID(), user.GetID())
 	require.NoError(t, err)
 	s := env.S(t, user.GetID())
-	err = env.Repository.SetThreadSubscription(context.TODO(), user.GetID(), thread.Channel.ID, 0)
+	err = env.CM.SetThreadSubscription(context.TODO(), user.GetID(), thread.Channel.ID, 0)
 	require.NoError(t, err)
-	err = env.Repository.SetThreadSubscription(context.TODO(), user2.GetID(), thread.Channel.ID, 2)
+	err = env.CM.SetThreadSubscription(context.TODO(), user2.GetID(), thread.Channel.ID, 2)
 	require.NoError(t, err)
 
 	t.Run("not logged in", func(t *testing.T) {
@@ -1602,9 +1602,9 @@ func TestHandlers_GetMyThreadSubscription(t *testing.T) {
 	require.NoError(t, err)
 	s := env.S(t, user.GetID())
 	dm := env.CreateDMChannel(t, user.GetID(), user2.GetID())
-	err = env.Repository.SetThreadSubscription(context.TODO(), user.GetID(), thread.Channel.ID, 0)
+	err = env.CM.SetThreadSubscription(context.TODO(), user.GetID(), thread.Channel.ID, 0)
 	require.NoError(t, err)
-	err = env.Repository.SetThreadSubscription(context.TODO(), user2.GetID(), thread.Channel.ID, 2)
+	err = env.CM.SetThreadSubscription(context.TODO(), user2.GetID(), thread.Channel.ID, 2)
 	require.NoError(t, err)
 
 	t.Run("not logged in", func(t *testing.T) {
@@ -1829,7 +1829,7 @@ func TestHandlers_SetMyThreadSubscription(t *testing.T) {
 		user := env.CreateUser(t, rand)
 		user2 := env.CreateUser(t, rand)
 		s := env.S(t, user.GetID())
-		err := env.Repository.SetThreadSubscription(context.TODO(), user2.GetID(), thread.Channel.ID, 0)
+		err := env.CM.SetThreadSubscription(context.TODO(), user2.GetID(), thread.Channel.ID, 0)
 		require.NoError(t, err)
 
 		e := env.R(t)
@@ -1860,7 +1860,7 @@ func TestHandlers_SetMyThreadSubscription(t *testing.T) {
 		user := env.CreateUser(t, rand)
 		user2 := env.CreateUser(t, rand)
 		s := env.S(t, user.GetID())
-		err := env.Repository.SetThreadSubscription(context.TODO(), user2.GetID(), thread.Channel.ID, 0)
+		err := env.CM.SetThreadSubscription(context.TODO(), user2.GetID(), thread.Channel.ID, 0)
 		require.NoError(t, err)
 
 		e := env.R(t)
@@ -1891,9 +1891,9 @@ func TestHandlers_SetMyThreadSubscription(t *testing.T) {
 		user := env.CreateUser(t, rand)
 		user2 := env.CreateUser(t, rand)
 		s := env.S(t, user.GetID())
-		err := env.Repository.SetThreadSubscription(context.TODO(), user.GetID(), thread.Channel.ID, 2)
+		err := env.CM.SetThreadSubscription(context.TODO(), user.GetID(), thread.Channel.ID, 2)
 		require.NoError(t, err)
-		err = env.Repository.SetThreadSubscription(context.TODO(), user2.GetID(), thread.Channel.ID, 0)
+		err = env.CM.SetThreadSubscription(context.TODO(), user2.GetID(), thread.Channel.ID, 0)
 		require.NoError(t, err)
 
 		e := env.R(t)
@@ -1924,9 +1924,9 @@ func TestHandlers_SetMyThreadSubscription(t *testing.T) {
 		user := env.CreateUser(t, rand)
 		user2 := env.CreateUser(t, rand)
 		s := env.S(t, user.GetID())
-		err := env.Repository.SetThreadSubscription(context.TODO(), user.GetID(), thread.Channel.ID, 2)
+		err := env.CM.SetThreadSubscription(context.TODO(), user.GetID(), thread.Channel.ID, 2)
 		require.NoError(t, err)
-		err = env.Repository.SetThreadSubscription(context.TODO(), user2.GetID(), thread.Channel.ID, 0)
+		err = env.CM.SetThreadSubscription(context.TODO(), user2.GetID(), thread.Channel.ID, 0)
 		require.NoError(t, err)
 
 		e := env.R(t)
@@ -1957,9 +1957,9 @@ func TestHandlers_SetMyThreadSubscription(t *testing.T) {
 		user := env.CreateUser(t, rand)
 		user2 := env.CreateUser(t, rand)
 		s := env.S(t, user.GetID())
-		err := env.Repository.SetThreadSubscription(context.TODO(), user.GetID(), thread.Channel.ID, 2)
+		err := env.CM.SetThreadSubscription(context.TODO(), user.GetID(), thread.Channel.ID, 2)
 		require.NoError(t, err)
-		err = env.Repository.SetThreadSubscription(context.TODO(), user2.GetID(), thread.Channel.ID, 0)
+		err = env.CM.SetThreadSubscription(context.TODO(), user2.GetID(), thread.Channel.ID, 0)
 		require.NoError(t, err)
 
 		e := env.R(t)
@@ -1985,7 +1985,7 @@ func TestHandlers_SetMyThreadSubscription(t *testing.T) {
 		user := env.CreateUser(t, rand)
 		user2 := env.CreateUser(t, rand)
 		s := env.S(t, user.GetID())
-		err := env.Repository.SetThreadSubscription(context.TODO(), user2.GetID(), thread.Channel.ID, 0)
+		err := env.CM.SetThreadSubscription(context.TODO(), user2.GetID(), thread.Channel.ID, 0)
 		require.NoError(t, err)
 
 		e := env.R(t)

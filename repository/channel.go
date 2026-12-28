@@ -156,20 +156,21 @@ type ChannelRepository interface {
 	// ChangeThreadSubscription スレッドの通知購読設定を一括変更し、通知対象になった・外れたユーザーを返します。
 	// Subscriptionには0または2を指定します。0は変更前に通知対象だったユーザーだけに適用します。
 	// Replaceの場合は指定外の通知購読者も0にします。存在しないユーザーは無視します。
-	ChangeThreadSubscription(ctx context.Context, threadID uuid.UUID, args ChangeChannelSubscriptionArgs) (on []uuid.UUID, off []uuid.UUID, err error)
+	// changed は継承から明示設定への変更を含む。通知対象の増減とは別に返す。
+	ChangeThreadSubscription(ctx context.Context, threadID uuid.UUID, args ChangeChannelSubscriptionArgs) (on, off, changed []uuid.UUID, err error)
 	// GetThreadSubscriptionDefaults ユーザーの明示的なスレッドのデフォルト購読設定を取得します。
 	GetThreadSubscriptionDefaults(ctx context.Context, userID uuid.UUID) ([]*model.UserThreadSubscriptionDefault, error)
-	// SetThreadSubscriptionDefault デフォルト購読レベルを設定します。-1 は設定を削除します。
+	// SetThreadSubscriptionDefault デフォルト購読レベルを設定して変更前のレベル（未設定なら -1）を返します。-1 は設定を削除します。
 	// IDがNilの場合はErrNilID、levelが-1〜2以外の場合はArgumentErrorを返します。
-	SetThreadSubscriptionDefault(ctx context.Context, userID, channelID uuid.UUID, level int) error
+	SetThreadSubscriptionDefault(ctx context.Context, userID, channelID uuid.UUID, level int) (previous int, err error)
 	// GetThreadSubscriptions ユーザーの明示的なスレッド購読設定を取得します。IDがNilの場合はErrNilIDを返します。
 	GetThreadSubscriptions(ctx context.Context, userID uuid.UUID) ([]*model.UserThreadSubscription, error)
 	// GetThreadSubscription 指定したスレッドの明示的な購読設定を取得します。
 	// IDがNilの場合はErrNilID、設定が存在しない場合はErrNotFoundを返します。
 	GetThreadSubscription(ctx context.Context, userID, channelID uuid.UUID) (*model.UserThreadSubscription, error)
-	// SetThreadSubscription 購読レベルを設定します。-1 は設定を削除します。
+	// SetThreadSubscription 購読レベルを設定して変更前のレベル（未設定なら -1）を返します。-1 は設定を削除します。
 	// IDがNilの場合はErrNilID、levelが-1〜2以外の場合はArgumentErrorを返します。
-	SetThreadSubscription(ctx context.Context, userID, channelID uuid.UUID, level int) error
+	SetThreadSubscription(ctx context.Context, userID, channelID uuid.UUID, level int) (previous int, err error)
 	// GetChannelEvents 指定したクエリでチャンネルイベントを取得します
 	//
 	// 負のoffset, limitは無視されます。

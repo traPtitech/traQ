@@ -9,8 +9,6 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/stretchr/testify/require"
 
-	"github.com/traPtitech/traQ/model"
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/session"
 	"github.com/traPtitech/traQ/service/message"
 )
@@ -72,11 +70,7 @@ func TestHandlers_GetActivityTimeline(t *testing.T) {
 
 	ch1 := env.CreateChannel(t, rand)
 	ch2 := env.CreateChannel(t, rand)
-	_, _, err := env.Repository.ChangeChannelSubscription(context.TODO(), ch1.ID, repository.ChangeChannelSubscriptionArgs{
-		Subscription: map[uuid.UUID]model.ChannelSubscribeLevel{
-			user.GetID(): model.ChannelSubscribeLevelMarkAndNotify,
-		},
-	})
+	err := env.CM.EditChannelSubscribers(context.TODO(), ch1.ID, []uuid.UUID{user.GetID()}, nil, user.GetID())
 	require.NoError(t, err)
 
 	m1 := env.CreateMessage(t, user.GetID(), ch1.ID, "m1")

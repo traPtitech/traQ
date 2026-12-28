@@ -91,6 +91,12 @@ type Manager interface {
 	GetChannelEvents(ctx context.Context, channelID uuid.UUID, query EventsQuery) (events []*model.ChannelEvent, more bool, err error)
 	PublicChannelTree(ctx context.Context) Tree
 
+	GetUserChannelSubscriptions(ctx context.Context, userID uuid.UUID) ([]*model.UserSubscribeChannel, error)
+	GetThreadSubscriptionDefaults(ctx context.Context, userID uuid.UUID) ([]*model.UserThreadSubscriptionDefault, error)
+	GetThreadSubscriptions(ctx context.Context, userID uuid.UUID) ([]*model.UserThreadSubscription, error)
+	GetThreadSubscriptionLevel(ctx context.Context, userID, channelID uuid.UUID) (int, error)
+	SetThreadSubscriptionDefault(ctx context.Context, userID, channelID uuid.UUID, level int) error
+	SetThreadSubscription(ctx context.Context, userID, channelID uuid.UUID, level int) error
 	GetChannelSubscribers(ctx context.Context, channelID uuid.UUID) ([]uuid.UUID, error)
 	SetChannelSubscribers(ctx context.Context, channelID uuid.UUID, on []uuid.UUID, updaterID uuid.UUID) error
 	EditChannelSubscribers(ctx context.Context, channelID uuid.UUID, on, off []uuid.UUID, updaterID uuid.UUID) error
