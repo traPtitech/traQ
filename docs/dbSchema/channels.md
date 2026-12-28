@@ -10,7 +10,7 @@
 ```sql
 CREATE TABLE `channels` (
   `id` char(36) NOT NULL,
-  `name` text NOT NULL,
+  `name` text CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
   `parent_id` char(36) NOT NULL,
   `topic` text CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
   `is_forced` tinyint(1) NOT NULL DEFAULT 0,
