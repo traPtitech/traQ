@@ -65,11 +65,12 @@ func (mr *MockTagRepositoryMockRecorder) ChangeUserTagLock(ctx, userID, tagID, l
 }
 
 // DeleteUserTag mocks base method.
-func (m *MockTagRepository) DeleteUserTag(ctx context.Context, userID, tagID uuid.UUID) error {
+func (m *MockTagRepository) DeleteUserTag(ctx context.Context, userID, tagID uuid.UUID) (bool, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "DeleteUserTag", ctx, userID, tagID)
-	ret0, _ := ret[0].(error)
-	return ret0
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
 }
 
 // DeleteUserTag indicates an expected call of DeleteUserTag.
@@ -136,6 +137,21 @@ func (m *MockTagRepository) GetUserTag(ctx context.Context, userID, tagID uuid.U
 func (mr *MockTagRepositoryMockRecorder) GetUserTag(ctx, userID, tagID interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetUserTag", reflect.TypeOf((*MockTagRepository)(nil).GetUserTag), ctx, userID, tagID)
+}
+
+// GetUserTagForUpdate mocks base method.
+func (m *MockTagRepository) GetUserTagForUpdate(ctx context.Context, userID, tagID uuid.UUID) (model.UserTag, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetUserTagForUpdate", ctx, userID, tagID)
+	ret0, _ := ret[0].(model.UserTag)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetUserTagForUpdate indicates an expected call of GetUserTagForUpdate.
+func (mr *MockTagRepositoryMockRecorder) GetUserTagForUpdate(ctx, userID, tagID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetUserTagForUpdate", reflect.TypeOf((*MockTagRepository)(nil).GetUserTagForUpdate), ctx, userID, tagID)
 }
 
 // GetUserTagsByUserID mocks base method.

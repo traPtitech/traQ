@@ -29,7 +29,9 @@ import (
 	"github.com/traPtitech/traQ/service/stamp"
 	"github.com/traPtitech/traQ/service/stamppalette"
 	"github.com/traPtitech/traQ/service/star"
+	"github.com/traPtitech/traQ/service/tag"
 	userservice "github.com/traPtitech/traQ/service/user"
+	"github.com/traPtitech/traQ/service/usergroup"
 	"github.com/traPtitech/traQ/service/viewer"
 	"github.com/traPtitech/traQ/service/webhook"
 	"github.com/traPtitech/traQ/service/webrtcv3"
@@ -66,6 +68,8 @@ type Handlers struct {
 	Soundboard          qall.Soundboard
 	QallRepo            qall.RoomStateManager
 	WebhookService      *webhook.Service
+	UserGroups          *usergroup.Service
+	Tags                *tag.Service
 	Config
 }
 
@@ -338,7 +342,7 @@ func (h *Handlers) Setup(e *echo.Group) {
 		{
 			apiGroups.GET("", h.GetUserGroups, requires(permission.GetUserGroup))
 			apiGroups.POST("", h.PostUserGroups, requires(permission.CreateUserGroup))
-			apiGroupsGID := apiGroups.Group("/:groupID", retrieve.GroupID())
+			apiGroupsGID := apiGroups.Group("/:groupID", retrieve.GroupID(h.UserGroups))
 			{
 				apiGroupsGID.GET("", h.GetUserGroup, requires(permission.GetUserGroup))
 				apiGroupsGID.PATCH("", h.EditUserGroup, requiresGroupAdminPerm, requires(permission.EditUserGroup))

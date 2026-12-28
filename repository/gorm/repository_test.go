@@ -216,19 +216,32 @@ func mustMakeUser(t *testing.T, repo repository.Repository, userName string, use
 	return u
 }
 
+func runInTx[T any](t *testing.T, repo repository.Repository, fn func(context.Context) (T, error)) (T, error) {
+	t.Helper()
+	var result T
+	err := NewTransactionManager(getDB(repo)).WithinTransaction(t.Context(), func(ctx context.Context) error {
+		var err error
+		result, err = fn(ctx)
+		return err
+	})
+	return result, err
+}
+
 func mustMakeTag(t *testing.T, repo repository.Repository, name string) *model.Tag {
 	t.Helper()
 	if name == rand {
 		name = random.AlphaNumeric(20)
 	}
-	tag, err := repo.GetOrCreateTag(context.TODO(), name)
+	tag, err := runInTx(t, repo, func(ctx context.Context) (*model.Tag, error) { return repo.GetOrCreateTag(ctx, name) })
 	require.NoError(t, err)
 	return tag
 }
 
 func mustAddTagToUser(t *testing.T, repo repository.Repository, userID, tagID uuid.UUID) {
 	t.Helper()
-	require.NoError(t, repo.AddUserTag(context.TODO(), userID, tagID))
+	require.NoError(t, NewTransactionManager(getDB(repo)).WithinTransaction(t.Context(), func(ctx context.Context) error {
+		return repo.AddUserTag(ctx, userID, tagID)
+	}))
 }
 
 func mustMakePin(t *testing.T, repo repository.Repository, messageID, userID uuid.UUID) {
@@ -246,14 +259,19 @@ func mustMakeUserGroup(t *testing.T, repo repository.Repository, name string, ad
 		name = random.AlphaNumeric(20)
 	}
 	icon := mustMakeDummyFile(t, repo, false)
-	g, err := repo.CreateUserGroup(context.TODO(), name, "", "", adminID, icon.ID)
+	g, err := runInTx(t, repo, func(ctx context.Context) (*model.UserGroup, error) {
+		return repo.CreateUserGroup(ctx, name, "", "", adminID, icon.ID)
+	})
 	require.NoError(t, err)
 	return g
 }
 
 func mustAddUserToGroup(t *testing.T, repo repository.Repository, userID, groupID uuid.UUID) {
 	t.Helper()
-	require.NoError(t, repo.AddUserToGroup(context.TODO(), userID, groupID, ""))
+	require.NoError(t, NewTransactionManager(getDB(repo)).WithinTransaction(t.Context(), func(ctx context.Context) error {
+		_, err := repo.AddUserToGroup(ctx, userID, groupID, "")
+		return err
+	}))
 }
 
 func mustMakeDummyFile(t *testing.T, repo repository.Repository, useUUIDv4 bool) *model.FileMeta {

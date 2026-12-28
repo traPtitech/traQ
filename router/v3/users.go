@@ -87,12 +87,12 @@ func (h *Handlers) CreateUser(c *echo.Context) error {
 func (h *Handlers) GetMe(c *echo.Context) error {
 	me := getRequestUser(c)
 
-	tags, err := h.Repo.GetUserTagsByUserID(c.Request().Context(), me.GetID())
+	tags, err := h.Tags.ListByUser(c.Request().Context(), me.GetID())
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
 
-	groups, err := h.Repo.GetUserBelongingGroupIDs(c.Request().Context(), me.GetID())
+	groups, err := h.UserGroups.ListIDsByUser(c.Request().Context(), me.GetID())
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -374,12 +374,12 @@ func (h *Handlers) ChangeUserPassword(c *echo.Context) error {
 func (h *Handlers) GetUser(c *echo.Context) error {
 	user := getParamUser(c)
 
-	tags, err := h.Repo.GetUserTagsByUserID(c.Request().Context(), user.GetID())
+	tags, err := h.Tags.ListByUser(c.Request().Context(), user.GetID())
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
 
-	groups, err := h.Repo.GetUserBelongingGroupIDs(c.Request().Context(), user.GetID())
+	groups, err := h.UserGroups.ListIDsByUser(c.Request().Context(), user.GetID())
 	if err != nil {
 		return herror.InternalServerError(err)
 	}

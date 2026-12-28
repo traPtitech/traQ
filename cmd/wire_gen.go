@@ -29,7 +29,9 @@ import (
 	"github.com/traPtitech/traQ/service/stamp"
 	"github.com/traPtitech/traQ/service/stamppalette"
 	"github.com/traPtitech/traQ/service/star"
+	"github.com/traPtitech/traQ/service/tag"
 	"github.com/traPtitech/traQ/service/user"
+	"github.com/traPtitech/traQ/service/usergroup"
 	"github.com/traPtitech/traQ/service/viewer"
 	"github.com/traPtitech/traQ/service/webhook"
 	"github.com/traPtitech/traQ/service/webrtcv3"
@@ -60,6 +62,8 @@ func newServer(hub2 *hub.Hub, db *gorm.DB, repo repository.Repository, fs storag
 	stampService := stamp.NewService(repo, transactionManager, hub2)
 	clipService := clip.NewService(repo, transactionManager, hub2)
 	starService := star.NewService(repo, transactionManager, hub2)
+	usergroupService := usergroup.NewService(repo, transactionManager, hub2)
+	tagService := tag.NewService(repo, transactionManager, hub2)
 	botManager := bot.NewManager(repo, transactionManager, hub2)
 	webrtcv3Manager := webrtcv3.NewManager(hub2)
 	streamer := ws.NewStreamer(hub2, webrtcv3Manager, logger)
@@ -131,6 +135,8 @@ func newServer(hub2 *hub.Hub, db *gorm.DB, repo repository.Repository, fs storag
 		StampService:         stampService,
 		ClipService:          clipService,
 		StarService:          starService,
+		UserGroups:           usergroupService,
+		Tags:                 tagService,
 		BOT:                  botService,
 		BotManager:           botManager,
 		ChannelManager:       manager,

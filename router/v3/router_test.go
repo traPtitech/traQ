@@ -42,7 +42,9 @@ import (
 	"github.com/traPtitech/traQ/service/stamp"
 	"github.com/traPtitech/traQ/service/stamppalette"
 	"github.com/traPtitech/traQ/service/star"
+	"github.com/traPtitech/traQ/service/tag"
 	userservice "github.com/traPtitech/traQ/service/user"
+	"github.com/traPtitech/traQ/service/usergroup"
 	"github.com/traPtitech/traQ/service/webhook"
 	"github.com/traPtitech/traQ/utils/gormzap"
 	mutil "github.com/traPtitech/traQ/utils/message"
@@ -136,6 +138,8 @@ func TestMain(m *testing.M) {
 		env.StarService = star.NewService(repo, tx, env.Hub)
 		env.BotManager = bot.NewManager(repo, tx, env.Hub)
 		env.WebhookService = webhook.NewService(repo, tx, env.Hub)
+		env.UserGroups = usergroup.NewService(repo, tx, env.Hub)
+		env.Tags = tag.NewService(repo, tx, env.Hub)
 		env.IP = imaging.NewProcessor(imaging.Config{
 			MaxPixels:        1000 * 1000,
 			Concurrency:      1,
@@ -177,6 +181,8 @@ func TestMain(m *testing.M) {
 			Logger:              l,
 			Imaging:             env.IP,
 			WebhookService:      env.WebhookService,
+			UserGroups:          env.UserGroups,
+			Tags:                env.Tags,
 			Config: Config{
 				Version:         "version",
 				Revision:        "revision",
@@ -225,6 +231,8 @@ type Env struct {
 	BotManager          *bot.Manager
 	StampPaletteService *stamppalette.Service
 	WebhookService      *webhook.Service
+	UserGroups          *usergroup.Service
+	Tags                *tag.Service
 }
 
 // Setup テストセットアップ
@@ -294,12 +302,7 @@ func (env *Env) AddTag(t *testing.T, name string, userID uuid.UUID) model.UserTa
 		name = random.AlphaNumeric(20)
 	}
 
-	tag, err := env.Repository.GetOrCreateTag(context.TODO(), name)
-	require.NoError(t, err)
-
-	require.NoError(t, env.Repository.AddUserTag(context.TODO(), userID, tag.ID))
-
-	ut, err := env.Repository.GetUserTag(context.TODO(), userID, tag.ID)
+	ut, err := env.Tags.Add(t.Context(), userID, name)
 	require.NoError(t, err)
 	return ut
 }
@@ -311,7 +314,7 @@ func (env *Env) CreateUserGroup(t *testing.T, name, description, groupType strin
 		name = random.AlphaNumeric(20)
 	}
 	icon := env.CreateFile(t, uuid.Nil, uuid.Nil)
-	ug, err := env.Repository.CreateUserGroup(context.TODO(), name, description, groupType, adminID, icon.GetID())
+	ug, err := env.UserGroups.Create(t.Context(), name, description, groupType, adminID, icon.GetID())
 	require.NoError(t, err)
 	return ug
 }
@@ -319,7 +322,7 @@ func (env *Env) CreateUserGroup(t *testing.T, name, description, groupType strin
 // AddUserToUserGroup ユーザーをユーザーグループに必ず追加します
 func (env *Env) AddUserToUserGroup(t *testing.T, userID, groupID uuid.UUID, role string) {
 	t.Helper()
-	require.NoError(t, env.Repository.AddUserToGroup(context.TODO(), userID, groupID, role))
+	require.NoError(t, env.UserGroups.AddMember(t.Context(), groupID, userID, role))
 }
 
 // CreateChannel チャンネルを必ず作成します

@@ -14,6 +14,7 @@ import (
 	"github.com/traPtitech/traQ/service/message"
 	"github.com/traPtitech/traQ/service/stamp"
 	"github.com/traPtitech/traQ/service/stamppalette"
+	"github.com/traPtitech/traQ/service/usergroup"
 	"github.com/traPtitech/traQ/service/webhook"
 )
 
@@ -89,7 +90,7 @@ func (pr *ParamRetriever) error(err error) error {
 			return herror.NotFound()
 		case file.ErrNotFound:
 			return herror.NotFound()
-		case webhook.ErrNotFound, bot.ErrNotFound, message.ErrNotFound, clip.ErrNotFound, stamp.ErrNotFound, stamppalette.ErrNotFound:
+		case usergroup.ErrNotFound, webhook.ErrNotFound, bot.ErrNotFound, message.ErrNotFound, clip.ErrNotFound, stamp.ErrNotFound, stamppalette.ErrNotFound:
 			return herror.NotFound()
 		}
 		return herror.InternalServerError(err)
@@ -97,9 +98,9 @@ func (pr *ParamRetriever) error(err error) error {
 }
 
 // GroupID リクエストURLの`groupID`パラメータからGroupを取り出す
-func (pr *ParamRetriever) GroupID() echo.MiddlewareFunc {
+func (pr *ParamRetriever) GroupID(groups *usergroup.Service) echo.MiddlewareFunc {
 	return pr.byUUID(consts.ParamGroupID, consts.KeyParamGroup, func(c *echo.Context, v uuid.UUID) (interface{}, error) {
-		return pr.repo.GetUserGroup(c.Request().Context(), v)
+		return groups.Get(c.Request().Context(), v)
 	})
 }
 

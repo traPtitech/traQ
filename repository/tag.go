@@ -9,7 +9,7 @@ import (
 	"github.com/traPtitech/traQ/model"
 )
 
-// TagRepository ユーザータグリポジトリ
+// TagRepository ユーザータグリポジトリ。更新系はトランザクション内で呼び出します。
 type TagRepository interface {
 	// GetTagByID 指定したIDのタグを取得します
 	//
@@ -40,10 +40,12 @@ type TagRepository interface {
 	ChangeUserTagLock(ctx context.Context, userID, tagID uuid.UUID, locked bool) error
 	// DeleteUserTag 指定したユーザーから指定したタグを削除します
 	//
-	// 成功した、或いは既に無い場合、nilを返します。
+	// 削除したときに true を返します。
 	// 引数にuuid.Nilを指定した場合、ErrNilIDを返します。
 	// DBによるエラーを返すことがあります。
-	DeleteUserTag(ctx context.Context, userID, tagID uuid.UUID) error
+	DeleteUserTag(ctx context.Context, userID, tagID uuid.UUID) (removed bool, err error)
+	// GetUserTagForUpdate トランザクション内でユーザータグをロックして取得します。Tag は読み込みません。
+	GetUserTagForUpdate(ctx context.Context, userID, tagID uuid.UUID) (model.UserTag, error)
 	// GetUserTag 指定したユーザーの指定したタグのユーザータグを取得します
 	//
 	// 成功した場合、ユーザータグとnilを返します。

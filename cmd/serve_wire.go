@@ -29,7 +29,9 @@ import (
 	"github.com/traPtitech/traQ/service/stamp"
 	"github.com/traPtitech/traQ/service/stamppalette"
 	"github.com/traPtitech/traQ/service/star"
+	"github.com/traPtitech/traQ/service/tag"
 	userservice "github.com/traPtitech/traQ/service/user"
+	"github.com/traPtitech/traQ/service/usergroup"
 	"github.com/traPtitech/traQ/service/viewer"
 	"github.com/traPtitech/traQ/service/webhook"
 	"github.com/traPtitech/traQ/service/webrtcv3"
@@ -61,6 +63,10 @@ func newServer(hub *hub.Hub, db *gorm.DB, repo repository.Repository, fs storage
 		wire.Bind(new(repository.ClipRepository), new(repository.Repository)),
 		star.NewService,
 		wire.Bind(new(repository.StarRepository), new(repository.Repository)),
+		usergroup.NewService,
+		tag.NewService,
+		wire.Bind(new(repository.UserGroupRepository), new(repository.Repository)),
+		wire.Bind(new(repository.TagRepository), new(repository.Repository)),
 		counter.NewOnlineCounter,
 		counter.NewUnreadMessageCounter,
 		counter.NewMessageCounter,

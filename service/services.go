@@ -20,7 +20,9 @@ import (
 	"github.com/traPtitech/traQ/service/stamp"
 	"github.com/traPtitech/traQ/service/stamppalette"
 	"github.com/traPtitech/traQ/service/star"
+	"github.com/traPtitech/traQ/service/tag"
 	userservice "github.com/traPtitech/traQ/service/user"
+	"github.com/traPtitech/traQ/service/usergroup"
 	"github.com/traPtitech/traQ/service/viewer"
 	"github.com/traPtitech/traQ/service/webhook"
 	"github.com/traPtitech/traQ/service/webrtcv3"
@@ -35,6 +37,8 @@ type Services struct {
 	StampService         *stamp.Service
 	ClipService          *clip.Service
 	StarService          *star.Service
+	UserGroups           *usergroup.Service
+	Tags                 *tag.Service
 	BOT                  bot.Service
 	BotManager           *bot.Manager
 	ChannelManager       channel.Manager
