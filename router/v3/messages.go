@@ -10,8 +10,6 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/labstack/echo/v5"
 
-	"github.com/traPtitech/traQ/model"
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/consts"
 	"github.com/traPtitech/traQ/router/extension/herror"
 	"github.com/traPtitech/traQ/service/message"
@@ -235,44 +233,10 @@ func (h *Handlers) DeleteMessage(c *echo.Context) error {
 	userID := getRequestUserID(c)
 	m := getParamMessage(c)
 
-	if muid := m.GetUserID(); muid != userID {
-		mUser, err := h.Repo.GetUser(ctx, muid, false)
-		if err != nil {
-			return herror.InternalServerError(err)
-		}
-
-		switch mUser.GetUserType() {
-		case model.UserTypeHuman:
-			return herror.Forbidden("you are not allowed to delete this message")
-		case model.UserTypeBot:
-			// BOTのメッセージの削除権限の確認
-			allowed, err := h.BotManager.IsCreator(ctx, muid, userID)
-			if err != nil {
-				return herror.InternalServerError(err)
-			}
-			if !allowed {
-				return herror.Forbidden("you are not allowed to delete this message")
-			}
-		case model.UserTypeWebhook:
-			// Webhookのメッセージの削除権限の確認
-			wh, err := h.Repo.GetWebhookByBotUserID(ctx, mUser.GetID())
-			if err != nil {
-				switch err {
-				case repository.ErrNotFound: // deleted webhook
-					return herror.Forbidden("you are not allowed to delete this message")
-				default:
-					return herror.InternalServerError(err)
-				}
-			}
-
-			if wh.GetCreatorID() != userID {
-				return herror.Forbidden("you are not allowed to delete this message")
-			}
-		}
-	}
-
-	if err := h.MessageManager.Delete(ctx, m.GetID()); err != nil {
+	if err := h.MessageManager.DeleteAs(ctx, m.GetID(), userID); err != nil {
 		switch err {
+		case message.ErrForbiddenDelete:
+			return herror.Forbidden("you are not allowed to delete this message")
 		case message.ErrChannelArchived:
 			return herror.BadRequest("the channel of this message has been archived")
 		default:

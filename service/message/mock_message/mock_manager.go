@@ -97,6 +97,20 @@ func (mr *MockManagerMockRecorder) Delete(ctx, id interface{}) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Delete", reflect.TypeOf((*MockManager)(nil).Delete), ctx, id)
 }
 
+// DeleteAs mocks base method.
+func (m *MockManager) DeleteAs(ctx context.Context, id, requesterID uuid.UUID) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteAs", ctx, id, requesterID)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// DeleteAs indicates an expected call of DeleteAs.
+func (mr *MockManagerMockRecorder) DeleteAs(ctx, id, requesterID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteAs", reflect.TypeOf((*MockManager)(nil).DeleteAs), ctx, id, requesterID)
+}
+
 // Edit mocks base method.
 func (m *MockManager) Edit(ctx context.Context, id uuid.UUID, content string) error {
 	m.ctrl.T.Helper()
@@ -124,6 +138,21 @@ func (m *MockManager) Get(ctx context.Context, id uuid.UUID) (message.Message, e
 func (mr *MockManagerMockRecorder) Get(ctx, id interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Get", reflect.TypeOf((*MockManager)(nil).Get), ctx, id)
+}
+
+// GetChannelLatestMessages mocks base method.
+func (m *MockManager) GetChannelLatestMessages(ctx context.Context, query message.ChannelLatestMessagesQuery) ([]message.Message, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetChannelLatestMessages", ctx, query)
+	ret0, _ := ret[0].([]message.Message)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetChannelLatestMessages indicates an expected call of GetChannelLatestMessages.
+func (mr *MockManagerMockRecorder) GetChannelLatestMessages(ctx, query interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChannelLatestMessages", reflect.TypeOf((*MockManager)(nil).GetChannelLatestMessages), ctx, query)
 }
 
 // GetIn mocks base method.

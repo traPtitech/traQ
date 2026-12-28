@@ -475,8 +475,7 @@ func (repo *Repository) ReadChannel(ctx context.Context, query repository.ReadCh
 func (repo *Repository) GetChannelLatestMessages(ctx context.Context, query repository.ChannelLatestMessagesQuery) ([]*model.Message, error) {
 	var messages []*model.Message
 
-	tx := repo.db.
-		WithContext(ctx).
+	tx := repo.DB(ctx).
 		Unscoped().
 		Select("m.id, m.user_id, m.channel_id, m.text, m.created_at, m.updated_at, m.deleted_at").
 		Table("channel_latest_messages clm").

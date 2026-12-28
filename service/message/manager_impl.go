@@ -148,6 +148,14 @@ func (m *manager) GetTimeline(ctx context.Context, query TimelineQuery) (Timelin
 	}, nil
 }
 
+func (m *manager) GetChannelLatestMessages(ctx context.Context, query ChannelLatestMessagesQuery) ([]Message, error) {
+	records, err := m.R.GetChannelLatestMessages(ctx, repository.ChannelLatestMessagesQuery(query))
+	if err != nil {
+		return nil, err
+	}
+	return (&timeline{records: records}).Records(), nil
+}
+
 func (m *manager) CreateDM(ctx context.Context, from, to uuid.UUID, content string) (Message, error) {
 	// DMチャンネルを取得
 	ch, err := m.CM.GetDMChannel(ctx, from, to)
@@ -234,6 +242,51 @@ func (m *manager) Edit(ctx context.Context, id uuid.UUID, content string) error 
 		})
 		return nil
 	})
+}
+
+func (m *manager) DeleteAs(ctx context.Context, id, requesterID uuid.UUID) error {
+	msg, err := m.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+	if msg.GetUserID() != requesterID {
+		if err := m.checkDeletePermission(ctx, msg.GetUserID(), requesterID); err != nil {
+			return err
+		}
+	}
+	return m.Delete(ctx, id)
+}
+
+func (m *manager) checkDeletePermission(ctx context.Context, authorID, requesterID uuid.UUID) error {
+	author, err := m.R.GetUser(ctx, authorID, false)
+	if err != nil {
+		return err
+	}
+	switch author.GetUserType() {
+	case model.UserTypeBot:
+		bot, err := m.R.GetBotByBotUserID(ctx, author.GetID())
+		if err == repository.ErrNotFound {
+			return ErrForbiddenDelete
+		}
+		if err != nil {
+			return err
+		}
+		if bot.CreatorID == requesterID {
+			return nil
+		}
+	case model.UserTypeWebhook:
+		webhook, err := m.R.GetWebhookByBotUserID(ctx, author.GetID())
+		if err == repository.ErrNotFound {
+			return ErrForbiddenDelete
+		}
+		if err != nil {
+			return err
+		}
+		if webhook.GetCreatorID() == requesterID {
+			return nil
+		}
+	}
+	return ErrForbiddenDelete
 }
 
 func (m *manager) Delete(ctx context.Context, id uuid.UUID) error {

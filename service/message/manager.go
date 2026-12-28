@@ -17,6 +17,7 @@ var (
 	ErrAlreadyExists        = errors.New("already exists")
 	ErrChannelArchived      = errors.New("channel archived")
 	ErrPinLimitExceeded     = errors.New("the pin limit exceeded")
+	ErrForbiddenDelete      = errors.New("forbidden to delete message")
 	ErrForbiddenRemoveStamp = errors.New("forbidden to remove stamps")
 )
 
@@ -33,6 +34,12 @@ type TimelineQuery struct {
 	Asc                      bool
 	ExcludeDMs               bool
 	DisablePreload           bool
+}
+
+type ChannelLatestMessagesQuery struct {
+	SubscribedByUser optional.Of[uuid.UUID]
+	Limit            int
+	Since            optional.Of[time.Time]
 }
 
 type ReadChannelQuery struct {
@@ -67,6 +74,8 @@ type Manager interface {
 	// 成功した場合、タイムラインとnilを返します。
 	// DBによるエラーを返すことがあります。
 	GetTimeline(ctx context.Context, query TimelineQuery) (Timeline, error)
+	// GetChannelLatestMessages 公開チャンネルとスレッドごとの最新投稿を簡易形式で返します。
+	GetChannelLatestMessages(ctx context.Context, query ChannelLatestMessagesQuery) ([]Message, error)
 	// Create メッセージを作成します
 	//
 	// 成功した場合、メッセージとnilを返します。
@@ -85,6 +94,8 @@ type Manager interface {
 	// 存在しないメッセージを指定した場合、ErrNotFoundを返します。
 	// DBによるエラーを返すことがあります。
 	Edit(ctx context.Context, id uuid.UUID, content string) error
+	// DeleteAs 投稿者、または投稿元 Bot・Webhook の作成者に限り削除します。
+	DeleteAs(ctx context.Context, id, requesterID uuid.UUID) error
 	// Delete 指定したメッセージを削除します
 	//
 	// 成功した場合、nilを返します。
