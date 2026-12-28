@@ -190,6 +190,8 @@ func (h *Handlers) EditThread(c *echo.Context) error {
 	}
 	if err := h.ChannelManager.UpdateThread(ctx, channelID, args); err != nil {
 		switch err {
+		case channel.ErrChannelNotFound:
+			return herror.NotFound("thread not found")
 		case channel.ErrInvalidParentChannel:
 			return herror.BadRequest("invalid parent channel")
 		case channel.ErrInvalidChannelName:

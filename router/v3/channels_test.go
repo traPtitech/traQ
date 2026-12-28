@@ -1089,6 +1089,15 @@ func TestHandlers_EditThread(t *testing.T) {
 	userSession := env.S(t, user.GetID())
 	ctx := context.Background()
 
+	t.Run("thread not found", func(t *testing.T) {
+		t.Parallel()
+		env.R(t).PATCH(path, uuid.Must(uuid.NewV7())).
+			WithCookie(session.CookieName, userSession).
+			WithJSON(&PatchThreadRequest{Name: optional.From("renamed")}).
+			Expect().
+			Status(http.StatusNotFound)
+	})
+
 	t.Run("rename with archived parent", func(t *testing.T) {
 		t.Parallel()
 		parent := env.CreateChannel(t, rand)
