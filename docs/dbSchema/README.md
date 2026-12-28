@@ -8,7 +8,7 @@
 | [bots](bots.md) | 15 | traQ BOTテーブル | BASE TABLE |
 | [bot_event_logs](bot_event_logs.md) | 9 | BOTイベントログテーブル | BASE TABLE |
 | [bot_join_channels](bot_join_channels.md) | 2 | BOT参加チャンネルテーブル | BASE TABLE |
-| [channels](channels.md) | 12 | チャンネルテーブル | BASE TABLE |
+| [channels](channels.md) | 13 | チャンネルテーブル | BASE TABLE |
 | [channel_events](channel_events.md) | 5 | チャンネルイベントテーブル | BASE TABLE |
 | [channel_latest_messages](channel_latest_messages.md) | 3 | チャンネル最新メッセージテーブル | BASE TABLE |
 | [clip_folders](clip_folders.md) | 5 | クリップフォルダーテーブル | BASE TABLE |
@@ -151,6 +151,7 @@ erDiagram
 "channels" {
   char_36_ id PK
   text name
+  text name_lower
   char_36_ parent_id
   text topic
   tinyint_1_ is_forced

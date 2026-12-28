@@ -69,6 +69,7 @@ comments:
     columnComments:
       id: チャンネルUUID
       name: チャンネル名
+      name_lower: 重複判定用に小文字に変換したチャンネル名
       parent_id: 親チャンネルUUID
       topic: チャンネルトピック
       is_forced: 強制通知チャンネルかどうか

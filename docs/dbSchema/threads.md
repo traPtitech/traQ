@@ -58,6 +58,7 @@ erDiagram
 "channels" {
   char_36_ id PK
   text name
+  text name_lower
   char_36_ parent_id
   text topic
   tinyint_1_ is_forced
