@@ -167,7 +167,7 @@ func (r *Repository) AddParticipantToRoomState(room *livekit.Room, participant *
 			if err != nil {
 				return false
 			}
-			state := RoomStateFromLiveKit(roomID, room.Metadata)
+			state := RoomStateFromLiveKit(roomID, room)
 			state.Partial = true
 			r.RoomState = append(r.RoomState, state)
 			i = len(r.RoomState) - 1
@@ -179,6 +179,7 @@ func (r *Repository) AddParticipantToRoomState(room *livekit.Room, participant *
 		} else {
 			r.RoomState[i].Participants = append(participants, p)
 		}
+		r.RoomState[i].SID = room.Sid
 		r.RoomState[i].LastJoinedAt = time.Now()
 		return true
 	})
@@ -232,6 +233,9 @@ func (r *Repository) RemoveParticipant(roomID string, participantID string) {
 		for j, participant := range r.RoomState[i].Participants {
 			if participant.Identity == participantID {
 				r.RoomState[i].Participants = slices.Delete(r.RoomState[i].Participants, j, j+1)
+				if _, isUser := UserIDFromIdentity(participantID); isUser && !r.RoomState[i].hasUsers() {
+					r.RoomState[i].ReservedUntil = time.Time{}
+				}
 				return true
 			}
 		}
@@ -284,16 +288,30 @@ func (r *Repository) UpdateRoomMetadata(roomID string, metadata Metadata) {
 // RemoveRoomState ルーム状態を削除
 func (r *Repository) RemoveRoomState(roomID string) {
 	r.update(func() bool {
-		if id, err := uuid.FromString(roomID); err == nil {
-			r.recordRemoval(&id, "")
-		}
-		i := r.indexOfRoom(roomID)
-		if i < 0 {
+		return r.removeRoom(roomID)
+	})
+}
+
+// FinishRoomState 終了したルームの状態を削除。同じIDで作り直したルームは残す
+func (r *Repository) FinishRoomState(room *livekit.Room) {
+	r.update(func() bool {
+		if i := r.indexOfRoom(room.GetName()); i >= 0 && r.RoomState[i].SID != room.GetSid() {
 			return false
 		}
-		r.RoomState = slices.Delete(r.RoomState, i, i+1)
-		return true
+		return r.removeRoom(room.GetName())
 	})
+}
+
+func (r *Repository) removeRoom(roomID string) bool {
+	if id, err := uuid.FromString(roomID); err == nil {
+		r.recordRemoval(&id, "")
+	}
+	i := r.indexOfRoom(roomID)
+	if i < 0 {
+		return false
+	}
+	r.RoomState = slices.Delete(r.RoomState, i, i+1)
+	return true
 }
 
 // RemoveMissingRoomState startedAt以降の問い合わせでLiveKitになかったルームを削除。その間に参加者が入っていれば、削除せずにfalseを返す
@@ -305,14 +323,7 @@ func (r *Repository) RemoveMissingRoomState(roomID string, startedAt time.Time) 
 			joined = true
 			return false
 		}
-		if id, err := uuid.FromString(roomID); err == nil {
-			r.recordRemoval(&id, "")
-		}
-		if i < 0 {
-			return false
-		}
-		r.RoomState = slices.Delete(r.RoomState, i, i+1)
-		return true
+		return r.removeRoom(roomID)
 	})
 	return !joined
 }
@@ -364,7 +375,7 @@ func (r *Repository) GetRoomsWithParticipantsByLiveKitServer(ctx context.Context
 			participants = append(participants, ParticipantFromLiveKit(p))
 		}
 
-		room := RoomStateFromLiveKit(roomID, rm.Metadata)
+		room := RoomStateFromLiveKit(roomID, rm)
 		room.Participants = participants
 		roomWithParticipants = append(roomWithParticipants, room)
 	}
@@ -441,14 +452,16 @@ func ParticipantFromLiveKit(p *livekit.ParticipantInfo) Participant {
 	}
 }
 
-func RoomStateFromLiveKit(roomID uuid.UUID, rawMetadata string) RoomWithParticipants {
-	metadata := ParseMetadata(rawMetadata)
+func RoomStateFromLiveKit(roomID uuid.UUID, room *livekit.Room) RoomWithParticipants {
+	metadata := ParseMetadata(room.Metadata)
 	return RoomWithParticipants{
-		IsWebinar:    metadata.IsWebinar,
-		Metadata:     &metadata.Status,
-		RoomID:       roomID,
-		Participants: []Participant{},
-		Publishers:   metadata.Publishers,
+		IsWebinar:     metadata.IsWebinar,
+		Metadata:      &metadata.Status,
+		RoomID:        roomID,
+		Participants:  []Participant{},
+		Publishers:    metadata.Publishers,
+		ReservedUntil: time.Unix(room.CreationTime, 0).Add(joinGracePeriod),
+		SID:           room.Sid,
 	}
 }
 

@@ -4,7 +4,9 @@ import (
 	"context"
 	"net/http/httptest"
 	"sync"
+	"time"
 
+	"github.com/gofrs/uuid"
 	"github.com/livekit/protocol/livekit"
 	"github.com/twitchtv/twirp"
 	"google.golang.org/protobuf/proto"
@@ -21,6 +23,15 @@ type fakeLiveKit struct {
 	beforeUpdateRoomMetadata map[string]func()
 	failingUpdates           map[string]int
 	roomsFinishedOnList      map[string]func()
+}
+
+func openedRoom(roomID uuid.UUID, metadata string) *livekit.Room {
+	return &livekit.Room{
+		Sid:          "RM_" + uuid.Must(uuid.NewV4()).String(),
+		Name:         roomID.String(),
+		Metadata:     metadata,
+		CreationTime: time.Now().Unix(),
+	}
 }
 
 func newFakeLiveKit() (*fakeLiveKit, *httptest.Server) {
@@ -104,9 +115,20 @@ func (f *fakeLiveKit) CreateRoom(_ context.Context, req *livekit.CreateRoomReque
 		}
 		return proto.Clone(r).(*livekit.Room), nil
 	}
-	r := &livekit.Room{Name: req.Name, Metadata: req.Metadata}
+	r := openedRoom(uuid.FromStringOrNil(req.Name), req.Metadata)
 	f.rooms[req.Name] = r
 	return proto.Clone(r).(*livekit.Room), nil
+}
+
+func (f *fakeLiveKit) DeleteRoom(_ context.Context, req *livekit.DeleteRoomRequest) (*livekit.DeleteRoomResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.rooms[req.Room]; !ok {
+		return nil, twirp.NotFoundError("room not found")
+	}
+	delete(f.rooms, req.Room)
+	delete(f.participants, req.Room)
+	return &livekit.DeleteRoomResponse{}, nil
 }
 
 func (f *fakeLiveKit) ListRooms(_ context.Context, req *livekit.ListRoomsRequest) (*livekit.ListRoomsResponse, error) {

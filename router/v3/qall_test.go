@@ -318,9 +318,9 @@ func TestHandlers_PatchRoomParticipants(t *testing.T) {
 	listenerSession := env.S(t, listener.GetID())
 
 	webinarID := uuid.Must(uuid.NewV4())
-	env.QallRepo.AddRoomState(qall.RoomStateFromLiveKit(webinarID, `{"isWebinar":true,"publishers":["`+owner.GetID().String()+`"]}`))
+	env.QallRepo.AddRoomState(qall.RoomStateFromLiveKit(webinarID, openedRoom(webinarID, webinarMetadata(t, owner.GetID()))))
 	normalID := uuid.Must(uuid.NewV4())
-	env.QallRepo.AddRoomState(qall.RoomStateFromLiveKit(normalID, `{"isWebinar":false}`))
+	env.QallRepo.AddRoomState(qall.RoomStateFromLiveKit(normalID, openedRoom(normalID, `{"isWebinar":false}`)))
 
 	path := func(roomID uuid.UUID) string { return "/api/v3/qall/rooms/" + roomID.String() + "/participants" }
 	body := func(userID uuid.UUID, canPublish bool) any {
@@ -616,6 +616,108 @@ func TestHandlers_GetLiveKitToken_ForgetsAFinishedWebinar(t *testing.T) {
 	assert.False(t, env.QallRepo.GetRoomState(ch.ID.String()).IsWebinar)
 }
 
+func TestHandlers_GetLiveKitToken_AfterACallEnded(t *testing.T) {
+	t.Parallel()
+
+	env := Setup(t, common1)
+	owner := env.CreateUser(t, rand)
+	user := env.CreateUser(t, rand)
+
+	// join はトークンを受け取り、話せるかどうかを返す
+	join := func(t *testing.T, userID uuid.UUID, roomID uuid.UUID, isWebinar bool) bool {
+		t.Helper()
+		return tokenCanPublish(t, env.R(t).GET("/api/v3/qall/token").
+			WithCookie(session.CookieName, env.S(t, userID)).
+			WithQuery("roomId", roomID.String()).
+			WithQuery("isWebinar", isWebinar).
+			Expect().
+			Status(http.StatusOK).
+			JSON().Object().Value("token").String().Raw())
+	}
+	setParticipants := func(roomID uuid.UUID, participants ...*livekit.ParticipantInfo) {
+		env.LiveKit.mu.Lock()
+		defer env.LiveKit.mu.Unlock()
+		env.LiveKit.participants[roomID.String()] = participants
+	}
+	// call はownerが1人で通話して抜けた後の、LiveKitに残っているルームを返す
+	call := func(t *testing.T, roomID uuid.UUID, isWebinar bool) *livekit.Room {
+		t.Helper()
+		require.True(t, join(t, owner.GetID(), roomID, isWebinar))
+		room, info := env.LiveKit.room(roomID.String()), participantInfo(owner.GetID(), true)
+		setParticipants(roomID, info)
+		postWebhook(t, env, &livekit.WebhookEvent{Event: webhook.EventParticipantJoined, Room: room, Participant: info})
+		setParticipants(roomID)
+		postWebhook(t, env, &livekit.WebhookEvent{Event: webhook.EventParticipantLeft, Room: room, Participant: info})
+		return room
+	}
+
+	t.Run("a normal call after a webinar", func(t *testing.T) {
+		t.Parallel()
+		ch := env.CreateChannel(t, rand)
+		before := call(t, ch.ID, true)
+
+		assert.True(t, join(t, user.GetID(), ch.ID, false))
+		after := env.LiveKit.room(ch.ID.String())
+		assert.NotEqual(t, before.Sid, after.Sid)
+		assert.False(t, qall.ParseMetadata(after.Metadata).IsWebinar)
+
+		// 前のルームの終了が後から届いても、新しいルームは残る
+		postWebhook(t, env, &livekit.WebhookEvent{Event: webhook.EventRoomFinished, Room: before})
+		state := env.QallRepo.GetRoomState(ch.ID.String())
+		require.NotNil(t, state)
+		assert.False(t, state.IsWebinar)
+	})
+
+	t.Run("a webinar after a normal call", func(t *testing.T) {
+		t.Parallel()
+		ch := env.CreateChannel(t, rand)
+		call(t, ch.ID, false)
+
+		assert.True(t, join(t, user.GetID(), ch.ID, true))
+		opened := env.LiveKit.room(ch.ID.String())
+		assert.False(t, join(t, owner.GetID(), ch.ID, true), "the one who started the new webinar is about to join")
+		assert.Equal(t, opened.Sid, env.LiveKit.room(ch.ID.String()).Sid)
+		assert.Equal(t, []uuid.UUID{user.GetID()}, qall.ParseMetadata(opened.Metadata).Publishers)
+	})
+
+	t.Run("a webinar nobody joined", func(t *testing.T) {
+		t.Parallel()
+		ch := env.CreateChannel(t, rand)
+		room := openedRoom(ch.ID, webinarMetadata(t, owner.GetID()))
+		room.CreationTime -= 60
+		env.LiveKit.mu.Lock()
+		env.LiveKit.rooms[room.Name] = room
+		env.LiveKit.mu.Unlock()
+		env.QallRepo.AddRoomState(qall.RoomStateFromLiveKit(ch.ID, room))
+
+		assert.True(t, join(t, user.GetID(), ch.ID, false))
+		assert.False(t, env.QallRepo.GetRoomState(ch.ID.String()).IsWebinar)
+	})
+
+	t.Run("a webinar someone joined without traQ knowing", func(t *testing.T) {
+		t.Parallel()
+		ch := env.CreateChannel(t, rand)
+		before := call(t, ch.ID, true)
+		setParticipants(ch.ID, participantInfo(owner.GetID(), true))
+
+		assert.False(t, join(t, user.GetID(), ch.ID, false))
+		assert.Equal(t, before.Sid, env.LiveKit.room(ch.ID.String()).Sid)
+		assert.Len(t, env.QallRepo.GetRoomState(ch.ID.String()).Participants, 1)
+	})
+
+	t.Run("a listener of the webinar joins the normal call after it", func(t *testing.T) {
+		t.Parallel()
+		ch := env.CreateChannel(t, rand)
+		call(t, ch.ID, true)
+		require.True(t, join(t, user.GetID(), ch.ID, false))
+
+		listener := participantInfo(user.GetID(), false)
+		setParticipants(ch.ID, listener)
+		postWebhook(t, env, &livekit.WebhookEvent{Event: webhook.EventParticipantJoined, Room: env.LiveKit.room(ch.ID.String()), Participant: listener})
+		assert.True(t, env.LiveKit.canPublish(ch.ID.String(), listener.Identity))
+	})
+}
+
 func TestHandlers_PatchRoomParticipants_Success(t *testing.T) {
 	t.Parallel()
 
@@ -888,7 +990,7 @@ func TestHandlers_LiveKitWebhook_EnforcesSpeakingPermission(t *testing.T) {
 	metadata := webinarMetadata(t, owner.GetID())
 	stale := participantInfo(removed.GetID(), true)
 	env.LiveKit.addRoom(roomID.String(), metadata, participantInfo(owner.GetID(), true), stale)
-	env.QallRepo.AddRoomState(qall.RoomStateFromLiveKit(roomID, metadata))
+	env.QallRepo.AddRoomState(qall.RoomStateFromLiveKit(roomID, openedRoom(roomID, metadata)))
 
 	body, err := protojson.Marshal(&livekit.WebhookEvent{
 		Event:       webhook.EventParticipantJoined,
@@ -926,11 +1028,16 @@ func TestHandlers_LiveKitWebhook_EnforcesSpeakingPermission(t *testing.T) {
 
 func postParticipantJoined(t *testing.T, env *Env, roomID uuid.UUID, metadata string, participant *livekit.ParticipantInfo) {
 	t.Helper()
-	body, err := protojson.Marshal(&livekit.WebhookEvent{
+	postWebhook(t, env, &livekit.WebhookEvent{
 		Event:       webhook.EventParticipantJoined,
 		Room:        &livekit.Room{Name: roomID.String(), Metadata: metadata},
 		Participant: participant,
 	})
+}
+
+func postWebhook(t *testing.T, env *Env, event *livekit.WebhookEvent) {
+	t.Helper()
+	body, err := protojson.Marshal(event)
 	require.NoError(t, err)
 	sum := sha256.Sum256(body)
 	token, err := auth.NewAccessToken("key", "secret-secret-secret-secret-secret").

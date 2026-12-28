@@ -4567,6 +4567,8 @@ paths:
       summary: LiveKitトークンを取得
       description: >
         指定したルームに参加するためのLiveKitトークンを取得します。
+
+        誰も参加していないルームでは、新しい通話を始めます。前の通話の設定は引き継ぎません。
       operationId: getLiveKitToken
       tags:
         - qall
@@ -8373,7 +8375,7 @@ components:
       schema:
         type: boolean
       required: false
-      description: ウェビナールームかどうか(デフォルト false)
+      description: 新しい通話をウェビナーにするかどうか(デフォルト false)。進行中の通話に参加するときは使われない
     excludeDeletedMessagesInQuery:
       in: query
       name: exclude-deleted-messages

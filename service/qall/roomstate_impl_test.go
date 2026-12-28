@@ -240,7 +240,7 @@ func TestRoomStateFromLiveKit(t *testing.T) {
 
 	roomID := uuid.Must(uuid.NewV4())
 	owner := uuid.Must(uuid.NewV4())
-	room := RoomStateFromLiveKit(roomID, `{"status":"hi","isWebinar":true,"publishers":["`+owner.String()+`"]}`)
+	room := RoomStateFromLiveKit(roomID, &livekit.Room{Metadata: `{"status":"hi","isWebinar":true,"publishers":["` + owner.String() + `"]}`})
 
 	assert.Equal(t, roomID, room.RoomID)
 	assert.True(t, room.IsWebinar)
@@ -256,7 +256,7 @@ func TestRepository_UpdateRoomMetadataKeepsPublishers(t *testing.T) {
 	r := newTestRepository()
 	roomID := uuid.Must(uuid.NewV4())
 	owner := uuid.Must(uuid.NewV4())
-	r.AddRoomState(RoomStateFromLiveKit(roomID, `{"isWebinar":true,"publishers":["`+owner.String()+`"]}`))
+	r.AddRoomState(RoomStateFromLiveKit(roomID, &livekit.Room{Metadata: `{"isWebinar":true,"publishers":["` + owner.String() + `"]}`}))
 
 	other := uuid.Must(uuid.NewV4())
 	r.UpdateRoomMetadata(roomID.String(), Metadata{Status: "s", IsWebinar: true, Publishers: []uuid.UUID{owner, other}})
@@ -380,7 +380,7 @@ func TestRepository_AddLoadedRoomStateCompletesRoomsKnownOnlyFromWebhooks(t *tes
 		metadata := Metadata{Status: status, IsWebinar: true, Publishers: []uuid.UUID{publisher}}
 		raw, err := json.Marshal(metadata)
 		require.NoError(t, err)
-		room := RoomStateFromLiveKit(roomID, string(raw))
+		room := RoomStateFromLiveKit(roomID, &livekit.Room{Metadata: string(raw)})
 		room.Participants = []Participant{{Identity: "joined"}, {Identity: "connected"}}
 		r.AddLoadedRoomState(room, time.Now())
 	}
@@ -475,4 +475,72 @@ func TestRepository_RoomIDsAreCaseInsensitive(t *testing.T) {
 
 	r.RemoveRoomState(upper)
 	assert.Empty(t, r.GetState())
+}
+
+func TestRoomWithParticipants_IsVacant(t *testing.T) {
+	t.Parallel()
+
+	now := time.Now()
+	roomID := uuid.Must(uuid.NewV4())
+	alice, bob := uuid.Must(uuid.NewV4()).String()+"_a", uuid.Must(uuid.NewV4()).String()+"_b"
+	open := func(age time.Duration) (*Repository, *livekit.Room) {
+		r := newTestRepository()
+		room := &livekit.Room{Sid: "RM_a", Name: roomID.String(), CreationTime: now.Add(-age).Unix()}
+		r.AddRoomState(RoomStateFromLiveKit(roomID, room))
+		return r, room
+	}
+	isVacant := func(r *Repository) bool { return r.GetRoomState(roomID.String()).IsVacant(now) }
+
+	t.Run("waits for the one who opened the room", func(t *testing.T) {
+		t.Parallel()
+		r, _ := open(5 * time.Second)
+		assert.False(t, isVacant(r))
+	})
+
+	t.Run("does not wait for long", func(t *testing.T) {
+		t.Parallel()
+		r, room := open(time.Minute)
+		assert.True(t, isVacant(r))
+		r.AddParticipantToRoomState(room, &livekit.ParticipantInfo{Identity: alice})
+		assert.False(t, isVacant(r))
+	})
+
+	t.Run("becomes vacant when the last user leaves", func(t *testing.T) {
+		t.Parallel()
+		r, room := open(5 * time.Second)
+		for _, identity := range []string{alice, bob, "soundboard-a"} {
+			r.AddParticipantToRoomState(room, &livekit.ParticipantInfo{Identity: identity})
+		}
+		r.RemoveParticipant(room.Name, alice)
+		assert.False(t, isVacant(r))
+		r.RemoveParticipant(room.Name, bob)
+		assert.True(t, isVacant(r))
+	})
+
+	t.Run("keeps waiting when a sound ends", func(t *testing.T) {
+		t.Parallel()
+		r, room := open(5 * time.Second)
+		r.AddParticipantToRoomState(room, &livekit.ParticipantInfo{Identity: "soundboard-a"})
+		r.RemoveParticipant(room.Name, "soundboard-a")
+		assert.False(t, isVacant(r))
+	})
+}
+
+func TestRepository_FinishRoomState(t *testing.T) {
+	t.Parallel()
+
+	roomID := uuid.Must(uuid.NewV4())
+	before, after := &livekit.Room{Sid: "RM_before", Name: roomID.String()}, &livekit.Room{Sid: "RM_after", Name: roomID.String()}
+	r := newTestRepository()
+	r.AddRoomState(RoomStateFromLiveKit(roomID, after))
+
+	r.FinishRoomState(before)
+	assert.NotNil(t, r.GetRoomState(roomID.String()), "the end of the room before must not remove the one opened after it")
+	r.FinishRoomState(after)
+	assert.Nil(t, r.GetRoomState(roomID.String()))
+
+	r.AddRoomState(RoomStateFromLiveKit(roomID, before))
+	r.AddParticipantToRoomState(after, &livekit.ParticipantInfo{Identity: "a"})
+	r.FinishRoomState(after)
+	assert.Nil(t, r.GetRoomState(roomID.String()), "the room someone joined last is the current one")
 }

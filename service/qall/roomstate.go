@@ -86,6 +86,21 @@ func (r RoomWithParticipants) CanPublish(userID uuid.UUID) bool {
 	})
 }
 
+// joinGracePeriod はルームを開いてから、最初の参加者の接続を待つ時間
+const joinGracePeriod = 30 * time.Second
+
+// IsVacant は参加者も、接続を待っている人もいないかどうかを返す。前の通話が終わっても、LiveKitはしばらくルームを残す
+func (r RoomWithParticipants) IsVacant(now time.Time) bool {
+	return !r.hasUsers() && !now.Before(r.ReservedUntil)
+}
+
+func (r RoomWithParticipants) hasUsers() bool {
+	return slices.ContainsFunc(r.Participants, func(p Participant) bool {
+		_, ok := UserIDFromIdentity(p.Identity)
+		return ok
+	})
+}
+
 // RoomWithParticipants defines model for RoomWithParticipants.
 type RoomWithParticipants struct {
 	// IsWebinar ウェビナールームかどうか
@@ -103,8 +118,14 @@ type RoomWithParticipants struct {
 	// LastJoinedAt 参加のWebhookを最後に受け取った時刻
 	LastJoinedAt time.Time `json:"-"`
 
+	// ReservedUntil ルームを開いた人の接続を待つ期限
+	ReservedUntil time.Time `json:"-"`
+
 	// RoomID ルームのID
 	RoomID uuid.UUID `json:"roomId"`
+
+	// SID LiveKitがルームを作るたびに振るID
+	SID string `json:"-"`
 }
 
 // RoomStateManager はQallルーム状態を管理するインターフェース
@@ -141,6 +162,9 @@ type RoomStateManager interface {
 
 	// RemoveRoomState ルーム状態を削除
 	RemoveRoomState(roomID string)
+
+	// FinishRoomState 終了したルームの状態を削除。同じIDで作り直したルームは残す
+	FinishRoomState(room *livekit.Room)
 
 	// RemoveMissingRoomState startedAt以降の問い合わせでLiveKitになかったルームを削除。その間に参加者が入っていれば、削除せずにfalseを返す
 	RemoveMissingRoomState(roomID string, startedAt time.Time) bool

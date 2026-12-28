@@ -370,9 +370,10 @@ func (k *keyedMutex) lock(ctx context.Context, key string) (func(), error) {
 
 var qallRoomLocks keyedMutex
 
+// loadRoomState はルームの状態を返す。参加者がそろっていない可能性があるか、誰もいないときは、LiveKitに確かめる
 func (h *Handlers) loadRoomState(ctx context.Context, roomID uuid.UUID) (*qall.RoomWithParticipants, error) {
 	cached := h.QallRepo.GetRoomState(roomID.String())
-	if cached != nil && !cached.Partial {
+	if cached != nil && !cached.Partial && !cached.IsVacant(time.Now()) {
 		return cached, nil
 	}
 	if h.LiveKitHost == "" {
@@ -419,7 +420,7 @@ func (h *Handlers) fetchRoomState(ctx context.Context, roomID uuid.UUID) (*qall.
 		}
 		return nil, err
 	}
-	room := qall.RoomStateFromLiveKit(roomID, rooms.Rooms[0].Metadata)
+	room := qall.RoomStateFromLiveKit(roomID, rooms.Rooms[0])
 	for _, p := range participants.Participants {
 		room.Participants = append(room.Participants, qall.ParticipantFromLiveKit(p))
 	}
@@ -669,6 +670,33 @@ func (h *Handlers) PatchRoomParticipants(c *echo.Context) error {
 	return c.JSON(http.StatusOK, map[string]any{"results": results})
 }
 
+// openRoom は新しい通話のルームを開く。前の通話のルームがLiveKitに残っていれば、設定を引き継がないよう作り直す
+func (h *Handlers) openRoom(ctx context.Context, roomID uuid.UUID, metadata qall.Metadata, remains bool) (*qall.RoomWithParticipants, error) {
+	raw, err := json.Marshal(metadata)
+	if err != nil {
+		return nil, err
+	}
+	client := lksdk.NewRoomServiceClient(h.LiveKitHost, h.LiveKitAPIKey, h.LiveKitAPISecret)
+	if remains {
+		_, err := client.DeleteRoom(ctx, &livekit.DeleteRoomRequest{Room: roomID.String()})
+		var twErr twirp.Error
+		if err != nil && (!errors.As(err, &twErr) || twErr.Code() != twirp.NotFound) {
+			return nil, err
+		}
+		h.QallRepo.RemoveRoomState(roomID.String())
+	}
+	created, err := client.CreateRoom(ctx, &livekit.CreateRoomRequest{
+		Name:     roomID.String(),
+		Metadata: string(raw),
+	})
+	if err != nil {
+		return nil, err
+	}
+	room := qall.RoomStateFromLiveKit(roomID, created)
+	h.QallRepo.AddRoomState(room)
+	return &room, nil
+}
+
 // GetLiveKitToken GET /qall/token
 func (h *Handlers) GetLiveKitToken(c *echo.Context) error {
 	ctx := c.Request().Context()
@@ -700,27 +728,14 @@ func (h *Handlers) GetLiveKitToken(c *echo.Context) error {
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
-	if roomState == nil {
+	if roomState == nil || roomState.IsVacant(time.Now()) {
 		metadata := qall.Metadata{IsWebinar: isWebinar}
 		if isWebinar {
 			metadata.Publishers = []uuid.UUID{userID}
 		}
-		metadataStr, err := json.Marshal(metadata)
+		roomState, err = h.openRoom(ctx, roomID, metadata, roomState != nil)
 		if err != nil {
 			return herror.InternalServerError(err)
-		}
-		lkclient := lksdk.NewRoomServiceClient(h.LiveKitHost, h.LiveKitAPIKey, h.LiveKitAPISecret)
-		created, err := lkclient.CreateRoom(ctx, &livekit.CreateRoomRequest{
-			Name:     roomID.String(),
-			Metadata: string(metadataStr),
-		})
-		if err != nil {
-			return herror.InternalServerError(err)
-		}
-		h.QallRepo.AddRoomState(qall.RoomStateFromLiveKit(roomID, created.Metadata))
-		roomState = h.QallRepo.GetRoomState(roomID.String())
-		if roomState == nil {
-			return herror.InternalServerError(errors.New("failed to create the room state"))
 		}
 	}
 
@@ -825,7 +840,7 @@ func (h *Handlers) correctSpeakingPermission(ctx context.Context, roomName strin
 		return nil
 	}
 	roomState := h.QallRepo.GetRoomState(roomName)
-	if roomState == nil || !roomState.IsWebinar || len(roomState.Publishers) == 0 {
+	if roomState == nil || roomState.IsWebinar && len(roomState.Publishers) == 0 {
 		return nil
 	}
 	i := slices.IndexFunc(roomState.Participants, func(p qall.Participant) bool { return p.Identity == identity })
@@ -871,7 +886,7 @@ func (h *Handlers) LiveKitWebhook(c *echo.Context) error {
 	case webhook.EventRoomFinished:
 		h.Logger.Info("Room finished", zap.String("room", event.Room.Name))
 		// ルーム状態を削除
-		h.QallRepo.RemoveRoomState(event.Room.Name)
+		h.QallRepo.FinishRoomState(event.Room)
 
 	case webhook.EventParticipantJoined:
 		h.Logger.Info("Participant joined",
