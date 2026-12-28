@@ -169,20 +169,14 @@ func (repo *Repository) CreateThread(ctx context.Context, ch model.Channel, th m
 		return nil, err
 	}
 
-	repo.hub.Publish(hub.Message{
-		Name: event.ThreadCreated,
-		Fields: hub.Fields{
-			"channel_id": ch.ID,
-			"thread":     &ch,
-		},
-	})
-	repo.hub.Publish(hub.Message{
-		Name: event.MessageUpdated,
-		Fields: hub.Fields{
-			"message_id":  th.MessageID,
-			"old_message": &oldMes,
-			"message":     &newMes,
-		},
+	th.Channel = &ch
+	// 呼び出し元が戻り値の Message を設定するため、イベントにはコピーを渡す。
+	created := th
+	event.Publish(repo.hub, event.ThreadCreatedPayload{ChannelID: ch.ID, Thread: &created})
+	event.Publish(repo.hub, event.MessageUpdatedPayload{
+		MessageID:  th.MessageID,
+		OldMessage: &oldMes,
+		Message:    &newMes,
 	})
 	if len(changed) > 0 {
 		repo.hub.Publish(hub.Message{
@@ -191,7 +185,6 @@ func (repo *Repository) CreateThread(ctx context.Context, ch model.Channel, th m
 		})
 	}
 
-	th.Channel = &ch
 	return &th, nil
 }
 
@@ -250,14 +243,23 @@ func (repo *Repository) UpdateChannel(ctx context.Context, channelID uuid.UUID, 
 	return &ch, nil
 }
 
+func getThreadWithChannel(tx *gorm.DB, channelID uuid.UUID) (*model.Thread, error) {
+	var th model.Thread
+	if err := tx.InnerJoins("Channel").First(&th, &model.Thread{ChannelID: channelID}).Error; err != nil {
+		return nil, convertError(err)
+	}
+	return &th, nil
+}
+
 // UpdateThread implements ChannelRepository interface.
 func (repo *Repository) UpdateThread(ctx context.Context, channelID uuid.UUID, args repository.UpdateThreadArgs) (*model.Channel, error) {
 	if channelID == uuid.Nil {
 		return nil, repository.ErrNilID
 	}
 
-	var ch model.Channel
+	var thread *model.Thread
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var ch model.Channel
 		if err := tx.First(&ch, &model.Channel{ID: channelID}).Error; err != nil {
 			return convertError(err)
 		}
@@ -273,7 +275,9 @@ func (repo *Repository) UpdateThread(ctx context.Context, channelID uuid.UUID, a
 		if err := tx.Model(&ch).Updates(data).Error; err != nil {
 			return err
 		}
-		return tx.First(&ch, &model.Channel{ID: channelID}).Error
+		var err error
+		thread, err = getThreadWithChannel(tx, channelID)
+		return err
 	})
 	if err != nil {
 		if gormutil.IsMySQLDuplicatedRecordErr(err) {
@@ -282,18 +286,14 @@ func (repo *Repository) UpdateThread(ctx context.Context, channelID uuid.UUID, a
 		return nil, err
 	}
 
-	repo.hub.Publish(hub.Message{
-		Name: event.ThreadUpdated,
-		Fields: hub.Fields{
-			"channel_id": channelID,
-		},
-	})
-	return &ch, nil
+	event.Publish(repo.hub, event.ThreadUpdatedPayload{ChannelID: channelID, Thread: thread})
+	return thread.Channel, nil
 }
 
 // ArchiveChannels implements ChannelRepository interface.
 func (repo *Repository) ArchiveChannels(ctx context.Context, ids []uuid.UUID) ([]*model.Channel, error) {
 	var changed []*model.Channel
+	var updates []event.Payload
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var threadIDs []uuid.UUID
 		if err := forUpdate(tx).Model(&model.Channel{}).
@@ -326,8 +326,18 @@ func (repo *Repository) ArchiveChannels(ctx context.Context, ids []uuid.UUID) ([
 			if err := tx.Model(ch).Update("is_visible", false).Error; err != nil {
 				return err
 			}
-			if err := tx.First(ch).Error; err != nil {
-				return err
+			if ch.IsThread() {
+				thread, err := getThreadWithChannel(tx, ch.ID)
+				if err != nil {
+					return err
+				}
+				ch = thread.Channel
+				updates = append(updates, event.ThreadUpdatedPayload{ChannelID: ch.ID, Thread: thread})
+			} else {
+				if err := tx.First(ch).Error; err != nil {
+					return err
+				}
+				updates = append(updates, event.ChannelUpdatedPayload{ChannelID: ch.ID, Private: ch.IsDMChannel()})
 			}
 			changed = append(changed, ch)
 		}
@@ -336,18 +346,8 @@ func (repo *Repository) ArchiveChannels(ctx context.Context, ids []uuid.UUID) ([
 	if err != nil {
 		return nil, err
 	}
-	for _, ch := range changed {
-		if ch.IsThread() {
-			repo.hub.Publish(hub.Message{
-				Name:   event.ThreadUpdated,
-				Fields: hub.Fields{"channel_id": ch.ID},
-			})
-			continue
-		}
-		event.Publish(repo.hub, event.ChannelUpdatedPayload{
-			ChannelID: ch.ID,
-			Private:   ch.IsDMChannel(),
-		})
+	for _, update := range updates {
+		event.Publish(repo.hub, update)
 	}
 	return changed, nil
 }

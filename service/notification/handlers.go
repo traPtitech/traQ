@@ -246,8 +246,8 @@ func messageCreatedHandler(ns *Service, ev hub.Message) {
 		}
 		// スレッドの最初の投稿は、親メッセージへの引用と同じ通知対象にする。
 		citationIDs := parsed.Citation
-		if parentID := p.ThreadParentMessageID; isThread && parentID != uuid.Nil && !slices.Contains(citationIDs, parentID) {
-			citationIDs = append(slices.Clone(citationIDs), parentID)
+		if p.Thread != nil && p.IsFirstThreadMessage && !slices.Contains(citationIDs, p.Thread.MessageID) {
+			citationIDs = append(slices.Clone(citationIDs), p.Thread.MessageID)
 		}
 		// メッセージを引用されたユーザーへの通知
 		for _, mid := range citationIDs {

@@ -23,9 +23,15 @@ func MessageCreated(ctx Context, datetime time.Time, _ string, fields hub.Fields
 	m := p.Message
 	parsed := p.ParseResult
 
-	ch, err := ctx.CM().GetChannel(context.Background(), m.ChannelID)
-	if err != nil {
-		return fmt.Errorf("failed to GetChannel: %w", err)
+	var ch *model.Channel
+	if p.Thread != nil {
+		ch = p.Thread.Channel
+	} else {
+		var err error
+		ch, err = ctx.CM().GetChannel(context.Background(), m.ChannelID)
+		if err != nil {
+			return fmt.Errorf("failed to GetChannel: %w", err)
+		}
 	}
 
 	user, err := ctx.R().GetUser(context.Background(), m.UserID, false)
@@ -64,7 +70,11 @@ func MessageCreated(ctx Context, datetime time.Time, _ string, fields hub.Fields
 		}
 	} else {
 		// 購読BOT
-		bots, err := ctx.GetChannelBots(m.ChannelID, botevent.MessageCreated)
+		ev := botevent.MessageCreated
+		if p.Thread != nil {
+			ev = botevent.ThreadMessageCreated
+		}
+		bots, err := ctx.GetChannelBots(m.ChannelID, ev)
 		if err != nil {
 			return fmt.Errorf("failed to GetChannelBots: %w", err)
 		}
@@ -98,11 +108,16 @@ func MessageCreated(ctx Context, datetime time.Time, _ string, fields hub.Fields
 			return nil
 		}
 
-		if err := ctx.Multicast(
-			botevent.MessageCreated,
-			payload.MakeMessageCreated(datetime, m, user, parsed),
-			bots,
-		); err != nil {
+		if p.Thread != nil {
+			thread, loadErr := makeThreadPayload(ctx, p.Thread)
+			if loadErr != nil {
+				return loadErr
+			}
+			err = ctx.Multicast(ev, payload.MakeThreadMessageCreated(datetime, thread, m, user, parsed), bots)
+		} else {
+			err = ctx.Multicast(ev, payload.MakeMessageCreated(datetime, m, user, parsed), bots)
+		}
+		if err != nil {
 			return fmt.Errorf("failed to multicast: %w", err)
 		}
 	}

@@ -23,10 +23,29 @@ func BotJoined(ctx Context, datetime time.Time, _ string, fields hub.Fields) err
 		return fmt.Errorf("failed to GetBot: %w", err)
 	}
 
+	if bot == nil {
+		return nil
+	}
+
 	ch, err := ctx.CM().GetChannel(context.Background(), channelID)
 	if err != nil {
 		return fmt.Errorf("failed to GetChannel: %w", err)
 	}
+	if ch.IsThread() {
+		thread, err := loadThread(ctx, ch)
+		if err != nil {
+			return err
+		}
+		if err := ctx.Unicast(
+			botevent.ThreadJoined,
+			payload.MakeThreadJoined(datetime, thread),
+			bot,
+		); err != nil {
+			return fmt.Errorf("failed to unicast: %w", err)
+		}
+		return nil
+	}
+
 	user, err := ctx.R().GetUser(context.Background(), ch.CreatorID, false)
 	if err != nil && err != repository.ErrNotFound {
 		return fmt.Errorf("failed to GetUser: %w", err)

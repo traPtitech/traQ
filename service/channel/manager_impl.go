@@ -304,7 +304,7 @@ func (m *managerImpl) UpdateThread(ctx context.Context, id uuid.UUID, args repos
 		}
 	}
 
-	if args.Name.Valid {
+	if args.Name.Valid && args.Name.V != ch.Name {
 		eventRecords[model.ChannelEventNameChanged] = model.ChannelEventDetail{
 			"userId": args.UpdaterID,
 			"before": ch.Name,
@@ -312,11 +312,11 @@ func (m *managerImpl) UpdateThread(ctx context.Context, id uuid.UUID, args repos
 		}
 	}
 
-	updatedThread, err := m.R.UpdateThread(ctx, id, repository.UpdateThreadArgs{
-		UpdaterID:  args.UpdaterID,
-		Name:       args.Name,
-		Visibility: args.Visibility,
-	})
+	if len(eventRecords) == 0 {
+		return nil
+	}
+
+	updatedThread, err := m.R.UpdateThread(ctx, id, args)
 	if err != nil {
 		if errors.Is(err, repository.ErrAlreadyExists) {
 			return ErrChannelNameConflicts

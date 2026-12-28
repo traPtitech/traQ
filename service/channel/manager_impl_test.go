@@ -1757,6 +1757,23 @@ func TestManagerImpl_UpdateChannel(t *testing.T) {
 func TestManagerImpl_UpdateThread(t *testing.T) {
 	t.Parallel()
 
+	t.Run("unchanged thread skips update and history", func(t *testing.T) {
+		t.Parallel()
+		repo := mock_repository.NewMockChannelRepository(gomock.NewController(t))
+		cm := initCM(t, repo)
+		thread := &model.Channel{ID: cEKL, ParentID: cEK, Type: model.ChannelTypeThread, Name: "thread", IsVisible: true}
+		for _, args := range []repository.UpdateThreadArgs{
+			{},
+			{Name: optional.From(thread.Name)},
+			{Visibility: optional.From(thread.IsVisible)},
+			{Name: optional.From(thread.Name), Visibility: optional.From(thread.IsVisible)},
+		} {
+			repo.EXPECT().GetChannel(gomock.Any(), cEKL).Return(thread, nil)
+			require.NoError(t, cm.UpdateThread(t.Context(), cEKL, args))
+		}
+		cm.Wait()
+	})
+
 	t.Run("thread not found", func(t *testing.T) {
 		t.Parallel()
 		repo := mock_repository.NewMockChannelRepository(gomock.NewController(t))
@@ -2052,8 +2069,7 @@ func TestManagerImpl_UpdateThread(t *testing.T) {
 				thread.IsVisible = false
 				current := thread
 				return &current, nil
-			}).
-			Times(2)
+			})
 		repo.EXPECT().
 			RecordChannelEvent(gomock.Any(), cEKL, model.ChannelEventVisibilityChanged, gomock.Any(), gomock.Any()).
 			Return(nil).

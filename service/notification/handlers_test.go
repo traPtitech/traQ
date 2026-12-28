@@ -39,12 +39,11 @@ const testOrigin = "https://example.com"
 // ---- 入力イベントの組み立て ----
 
 func messageCreatedEvent(m *model.Message, parsed *message.ParseResult) hub.Message {
-	return hub.Message{Name: event.MessageCreated, Fields: hub.Fields{
-		"message_id":               m.ID,
-		"message":                  m,
-		"parse_result":             parsed,
-		"thread_parent_message_id": uuid.Nil,
-	}}
+	return hub.Message{Name: event.MessageCreated, Fields: event.FieldsOf(event.MessageCreatedPayload{
+		MessageID:   m.ID,
+		Message:     m,
+		ParseResult: parsed,
+	})}
 }
 
 func messageUpdatedEvent(oldM, newM *model.Message) hub.Message {
@@ -1259,9 +1258,8 @@ func TestMessageCreatedThread(t *testing.T) {
 		cm.EXPECT().PublicChannelTree(gomock.Any()).Return(tree)
 		tree.EXPECT().IsForceChannel(thread).Return(false)
 		tree.EXPECT().GetChannelPath(parent).Return("general/sub")
-		repo.MockChannelRepository.EXPECT().GetChannel(gomock.Any(), thread).Return(&model.Channel{
-			ID: thread, ParentID: parent, Name: "discussion", Type: model.ChannelTypeThread,
-		}, nil)
+		ch := &model.Channel{ID: thread, ParentID: parent, Name: "discussion", Type: model.ChannelTypeThread}
+		repo.MockChannelRepository.EXPECT().GetChannel(gomock.Any(), thread).Return(ch, nil)
 		repo.MockUserRepository.EXPECT().GetUser(gomock.Any(), author, false).Return(&model.User{ID: author, Name: "author", Status: model.UserAccountStatusActive}, nil)
 
 		q := repository.UsersQuery{}.Active().NotBot()
@@ -1287,7 +1285,9 @@ func TestMessageCreatedThread(t *testing.T) {
 		push := &captureFCM{}
 		ns := &Service{repo: repo, cm: cm, logger: zap.NewNop(), fcm: push, vm: vm, messageWriter: &recordingWriter{}}
 
-		messageCreatedHandler(ns, messageCreatedEvent(m, &message.ParseResult{}))
+		ev := messageCreatedEvent(m, &message.ParseResult{})
+		ev.Fields["thread"] = &model.Thread{ChannelID: thread, Channel: ch, MessageID: uuid.NewV3(uuid.Nil, "parentMessage")}
+		messageCreatedHandler(ns, ev)
 
 		if notifyExpected {
 			assert.Equal(t, set.UUIDSetFromArray([]uuid.UUID{userID}), push.targets)
@@ -1354,9 +1354,8 @@ func TestMessageCreatedThreadParentNotification(t *testing.T) {
 		cm.EXPECT().PublicChannelTree(gomock.Any()).Return(tree)
 		tree.EXPECT().IsForceChannel(thread).Return(false)
 		tree.EXPECT().GetChannelPath(parent).Return("general")
-		repo.MockChannelRepository.EXPECT().GetChannel(gomock.Any(), thread).Return(&model.Channel{
-			ID: thread, ParentID: parent, Name: "discussion", Type: model.ChannelTypeThread,
-		}, nil)
+		ch := &model.Channel{ID: thread, ParentID: parent, Name: "discussion", Type: model.ChannelTypeThread}
+		repo.MockChannelRepository.EXPECT().GetChannel(gomock.Any(), thread).Return(ch, nil)
 
 		authorCalls := 1
 		if parentUser.ID == author {
@@ -1377,7 +1376,8 @@ func TestMessageCreatedThreadParentNotification(t *testing.T) {
 		push := &captureFCM{}
 		ns := &Service{repo: repo, cm: cm, logger: zap.NewNop(), fcm: push, vm: vm, messageWriter: &recordingWriter{}}
 		ev := messageCreatedEvent(m, &message.ParseResult{})
-		ev.Fields["thread_parent_message_id"] = parentMessageID
+		ev.Fields["thread"] = &model.Thread{ChannelID: thread, Channel: ch, MessageID: parentMessageID}
+		ev.Fields["is_first_thread_message"] = true
 
 		return ns, repo, push, ev
 	}

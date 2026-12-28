@@ -59,7 +59,11 @@ func MessageUpdated(ctx Context, datetime time.Time, _ string, fields hub.Fields
 		}
 	} else {
 		// 購読BOT
-		bots, err := ctx.GetChannelBots(m.ChannelID, botevent.MessageUpdated)
+		ev := botevent.MessageUpdated
+		if ch.IsThread() {
+			ev = botevent.ThreadMessageUpdated
+		}
+		bots, err := ctx.GetChannelBots(m.ChannelID, ev)
 		if err != nil {
 			return fmt.Errorf("failed to GetChannelBots: %w", err)
 		}
@@ -70,11 +74,16 @@ func MessageUpdated(ctx Context, datetime time.Time, _ string, fields hub.Fields
 			return nil
 		}
 
-		if err := ctx.Multicast(
-			botevent.MessageUpdated,
-			payload.MakeMessageUpdated(datetime, m, user, parsed),
-			bots,
-		); err != nil {
+		if ev == botevent.ThreadMessageUpdated {
+			thread, loadErr := loadThread(ctx, ch)
+			if loadErr != nil {
+				return loadErr
+			}
+			err = ctx.Multicast(ev, payload.MakeThreadMessageUpdated(datetime, thread, m, user, parsed), bots)
+		} else {
+			err = ctx.Multicast(ev, payload.MakeMessageUpdated(datetime, m, user, parsed), bots)
+		}
+		if err != nil {
 			return fmt.Errorf("failed to multicast: %w", err)
 		}
 	}
