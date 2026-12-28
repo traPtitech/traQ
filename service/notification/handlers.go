@@ -533,17 +533,11 @@ func subscriptionChangeTarget(ns *Service, channelID uuid.UUID, userIDs []uuid.U
 	changedUsers := set.UUIDSetFromArray(userIDs)
 
 	if includeThreads {
-		threads, err := ns.cm.GetThreadChannels(context.Background(), repository.GetThreadChannelQuery{
-			ChannelID: channelID,
-			Archived:  true,
-			Limit:     -1,
-		})
+		ids, err := ns.repo.GetThreadIDs(context.Background(), channelID)
 		if err != nil {
-			ns.logger.Error("failed to GetThreadChannels", zap.Error(err), zap.Stringer("channel_id", channelID))
+			ns.logger.Error("failed to GetThreadIDs", zap.Error(err), zap.Stringer("channel_id", channelID))
 		} else {
-			for _, thread := range threads {
-				channelIDs.Add(thread.ChannelID)
-			}
+			channelIDs.Add(ids...)
 		}
 	}
 

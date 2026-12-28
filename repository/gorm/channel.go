@@ -416,6 +416,15 @@ func (repo *Repository) GetThreadChannels(ctx context.Context, query repository.
 	return threads, err
 }
 
+// GetThreadIDs implements ChannelRepository interface.
+func (repo *Repository) GetThreadIDs(ctx context.Context, parentID uuid.UUID) ([]uuid.UUID, error) {
+	var ids []uuid.UUID
+	err := repo.db.WithContext(ctx).Model(&model.Channel{}).
+		Where("parent_id = ? AND type = ?", parentID, model.ChannelTypeThread).
+		Pluck("id", &ids).Error
+	return ids, err
+}
+
 // GetPublicChannels implements ChannelRepository interface.
 func (repo *Repository) GetPublicChannels(ctx context.Context) ([]*model.Channel, error) {
 	db := repo.db.WithContext(ctx)
