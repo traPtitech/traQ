@@ -310,6 +310,8 @@ var definedPayloads = []Payload{
 	ChannelStaredPayload{},
 	ChannelUnstaredPayload{},
 	ChannelSubscribersChangedPayload{},
+	ThreadSubscribersChangedPayload{},
+	ThreadDefaultSubscribersChangedPayload{},
 	StampPaletteCreatedPayload{},
 	StampPaletteUpdatedPayload{},
 	StampPaletteDeletedPayload{},

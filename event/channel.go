@@ -98,6 +98,18 @@ type ChannelSubscribersChangedPayload struct {
 
 func (ChannelSubscribersChangedPayload) TopicName() string { return ChannelSubscribersChanged }
 
+// ThreadSubscribersChangedPayload ThreadSubscribersChanged のペイロード
+type ThreadSubscribersChangedPayload ChannelSubscribersChangedPayload
+
+func (ThreadSubscribersChangedPayload) TopicName() string { return ThreadSubscribersChanged }
+
+// ThreadDefaultSubscribersChangedPayload ThreadDefaultSubscribersChanged のペイロード。ChannelID は親チャンネルの ID。
+type ThreadDefaultSubscribersChangedPayload ChannelSubscribersChangedPayload
+
+func (ThreadDefaultSubscribersChangedPayload) TopicName() string {
+	return ThreadDefaultSubscribersChanged
+}
+
 var (
 	_ Payload = ChannelCreatedPayload{}
 	_ Payload = ThreadCreatedPayload{}
@@ -109,4 +121,6 @@ var (
 	_ Payload = ChannelStaredPayload{}
 	_ Payload = ChannelUnstaredPayload{}
 	_ Payload = ChannelSubscribersChangedPayload{}
+	_ Payload = ThreadSubscribersChangedPayload{}
+	_ Payload = ThreadDefaultSubscribersChangedPayload{}
 )

@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/gofrs/uuid"
-	"github.com/leandro-lugaresi/hub"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
@@ -179,9 +178,9 @@ func (repo *Repository) CreateThread(ctx context.Context, ch model.Channel, th m
 		Message:    &newMes,
 	})
 	if len(changed) > 0 {
-		repo.hub.Publish(hub.Message{
-			Name:   event.ThreadSubscribersChanged,
-			Fields: hub.Fields{"channel_id": ch.ID, "subscriber_ids": changed},
+		event.Publish(repo.hub, event.ThreadSubscribersChangedPayload{
+			ChannelID:     ch.ID,
+			SubscriberIDs: changed,
 		})
 	}
 
@@ -712,9 +711,9 @@ func (repo *Repository) SetThreadSubscriptionDefault(ctx context.Context, userID
 	}
 
 	if changed {
-		repo.hub.Publish(hub.Message{
-			Name:   event.ThreadDefaultSubscribersChanged,
-			Fields: hub.Fields{"channel_id": channelID, "subscriber_ids": []uuid.UUID{userID}},
+		event.Publish(repo.hub, event.ThreadDefaultSubscribersChangedPayload{
+			ChannelID:     channelID,
+			SubscriberIDs: []uuid.UUID{userID},
 		})
 	}
 	return nil
@@ -788,9 +787,9 @@ func (repo *Repository) SetThreadSubscription(ctx context.Context, userID, chann
 	}
 
 	if changed {
-		repo.hub.Publish(hub.Message{
-			Name:   event.ThreadSubscribersChanged,
-			Fields: hub.Fields{"channel_id": channelID, "subscriber_ids": []uuid.UUID{userID}},
+		event.Publish(repo.hub, event.ThreadSubscribersChangedPayload{
+			ChannelID:     channelID,
+			SubscriberIDs: []uuid.UUID{userID},
 		})
 	}
 	return nil
@@ -1014,9 +1013,9 @@ func (repo *Repository) ChangeThreadSubscription(ctx context.Context, threadID u
 	}
 
 	if len(changed) > 0 {
-		repo.hub.Publish(hub.Message{
-			Name:   event.ThreadSubscribersChanged,
-			Fields: hub.Fields{"channel_id": threadID, "subscriber_ids": changed},
+		event.Publish(repo.hub, event.ThreadSubscribersChangedPayload{
+			ChannelID:     threadID,
+			SubscriberIDs: changed,
 		})
 	}
 
