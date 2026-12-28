@@ -38,7 +38,8 @@ func (t ChannelType) String() string {
 // Channel チャンネルの構造体
 type Channel struct {
 	ID        uuid.UUID      `gorm:"type:char(36);not null;primaryKey;index:idx_channel_channels_id_type_is_forced,priority:1"`
-	Name      string         `gorm:"type:TEXT COLLATE utf8mb4_bin NOT NULL;uniqueIndex:name_parent,length:191"`
+	Name      string         `gorm:"type:TEXT COLLATE utf8mb4_bin NOT NULL"`
+	NameLower string         `gorm:"->:false;type:TEXT COLLATE utf8mb4_bin GENERATED ALWAYS AS (LOWER(name)) VIRTUAL;uniqueIndex:name_parent,length:191" json:"-"`
 	ParentID  uuid.UUID      `gorm:"type:char(36);not null;uniqueIndex:name_parent;index:idx_channels_parent_id_type,priority:1"`
 	Topic     string         `gorm:"type:TEXT COLLATE utf8mb4_bin NOT NULL"`
 	IsForced  bool           `gorm:"type:boolean;not null;default:false;index:idx_channel_channels_id_type_is_forced,priority:3"`
