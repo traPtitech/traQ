@@ -19,6 +19,7 @@ import (
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 
+	"github.com/traPtitech/traQ/event"
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/repository/mock_repository"
@@ -64,7 +65,9 @@ func initCM(t *testing.T, repo repository.ChannelRepository) *managerImpl {
 	h := hub.New()
 	t.Cleanup(h.Close)
 	return &managerImpl{
-		tx: &testutils.TransactionManager{}, hub: h, cache: testMessageCache{},
+		tx:              &testutils.TransactionManager{},
+		hub:             h,
+		cache:           testMessageCache{},
 		R:               fullRepo,
 		L:               zap.NewNop(),
 		T:               makeTestChannelTree(t),
@@ -909,7 +912,8 @@ func TestManagerImpl_CreateThreadChannel(t *testing.T) {
 
 				channels.EXPECT().
 					CreateThread(gomock.Any(), args, model.Thread{MessageID: mid}).
-					Return(&model.Thread{ChannelID: created.ID, MessageID: mid, Channel: created}, nil)
+					Return(&repository.ThreadCreation{Thread: &model.Thread{ChannelID: created.ID, MessageID: mid, Channel: created}, Before: parentMessage, After: &model.Message{ID: mid}}, nil)
+				channels.EXPECT().GetThreadSubscriptionDefault(gomock.Any(), uid, cA).Return(model.ChannelSubscribeLevelMark, nil)
 
 				channels.EXPECT().
 					RecordChannelEvent(gomock.Any(), cA, model.ChannelEventChildCreated,
@@ -967,9 +971,9 @@ func TestManagerImpl_CreateThreadChannelArchiveFirst(t *testing.T) {
 		GetChannel(gomock.Any(), cA).
 		DoAndReturn(func(context.Context, uuid.UUID) (*model.Channel, error) {
 			// The parent must be read while archiving is excluded, without a nested Tree lock.
-			if cm.T.TryRLock() {
-				cm.T.RUnlock()
-				t.Error("parent lookup did not hold the Tree write lock")
+			if cm.writer.TryLock() {
+				cm.writer.Unlock()
+				t.Error("parent lookup did not exclude competing writers")
 			}
 			close(parentRead)
 			return &model.Channel{ID: cA, Type: model.ChannelTypePublic, IsVisible: !archived.Load()}, nil
@@ -1066,9 +1070,9 @@ func TestManagerImpl_CreateThreadChannelCreateFirst(t *testing.T) {
 		GetChannel(gomock.Any(), cA).
 		DoAndReturn(func(context.Context, uuid.UUID) (*model.Channel, error) {
 			// The parent must be read while archiving is excluded, without a nested Tree lock.
-			if cm.T.TryRLock() {
-				cm.T.RUnlock()
-				t.Error("parent lookup did not hold the Tree write lock")
+			if cm.writer.TryLock() {
+				cm.writer.Unlock()
+				t.Error("parent lookup did not exclude competing writers")
 			}
 
 			return &model.Channel{ID: cA, Type: model.ChannelTypePublic, IsVisible: true}, nil
@@ -1095,18 +1099,19 @@ func TestManagerImpl_CreateThreadChannelCreateFirst(t *testing.T) {
 
 	channels.EXPECT().
 		CreateThread(gomock.Any(), gomock.Any(), model.Thread{MessageID: mid}).
-		DoAndReturn(func(_ context.Context, ch model.Channel, th model.Thread) (*model.Thread, error) {
-			if cm.T.TryRLock() {
-				cm.T.RUnlock()
-				t.Error("thread insert did not hold the Tree write lock")
+		DoAndReturn(func(_ context.Context, ch model.Channel, th model.Thread) (*repository.ThreadCreation, error) {
+			if cm.writer.TryLock() {
+				cm.writer.Unlock()
+				t.Error("thread insert did not exclude competing writers")
 			}
 			close(inserting)
 			<-proceed
 			ch.ID = threadID
 			ch.Type = model.ChannelTypeThread
 			th.ChannelID, th.Channel = ch.ID, &ch
-			return &th, nil
+			return &repository.ThreadCreation{Thread: &th, Before: &model.Message{ID: mid}, After: &model.Message{ID: mid}}, nil
 		})
+	channels.EXPECT().GetThreadSubscriptionDefault(gomock.Any(), uid, cA).Return(model.ChannelSubscribeLevelMark, nil)
 
 	wait := func(signal <-chan struct{}) {
 		t.Helper()
@@ -1127,6 +1132,13 @@ func TestManagerImpl_CreateThreadChannelCreateFirst(t *testing.T) {
 
 	go create()
 	wait(inserting)
+	// INSERT 中も読み手にはコミット済みのツリーが見える。
+	if cm.T.TryRLock() {
+		cm.T.RUnlock()
+		assertCachedThreadCounts(t, cm.T, cA, 0, 0)
+	} else {
+		t.Error("thread insert blocked readers")
+	}
 	go archive()
 	select {
 	case <-archiving:
@@ -3006,4 +3018,39 @@ func TestManagerImpl_IsArchivedChannel(t *testing.T) {
 		_, err := cm.IsArchivedChannel(context.Background(), cNotFound)
 		assert.ErrorIs(t, err, repoErr)
 	})
+}
+
+func TestTreeWriteCommitFailure(t *testing.T) {
+	t.Parallel()
+	repo := mock_repository.NewMockChannelRepository(gomock.NewController(t))
+	cm := initCM(t, repo)
+	tx := &testutils.TransactionManager{CommitErr: assert.AnError}
+	cm.tx = tx
+	id := mustGenerateUUID()
+	repo.EXPECT().CreateChannel(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+		Return(&model.Channel{ID: id, Name: "retry", IsVisible: true}, nil).Times(2)
+	events := cm.hub.Subscribe(2, event.ChannelCreated).Receiver
+	ctx := t.Context()
+	ch, err := cm.CreatePublicChannel(ctx, "retry", uuid.Nil, uuid.Nil)
+	require.ErrorIs(t, err, assert.AnError)
+	require.Nil(t, ch)
+	require.False(t, cm.T.IsChannelPresent(id))
+	require.Empty(t, events)
+	tx.CommitErr = nil
+	_, err = cm.CreatePublicChannel(ctx, "retry", uuid.Nil, uuid.Nil)
+	require.NoError(t, err)
+	require.True(t, cm.T.IsChannelPresent(id))
+	require.Len(t, events, 1)
+}
+
+func TestTreeWritePanicUnlocksWriter(t *testing.T) {
+	t.Parallel()
+	cm := initCM(t, nil)
+	require.PanicsWithValue(t, "failed", func() {
+		_ = cm.writeTree(t.Context(), func(context.Context, *treeUpdate) error {
+			panic("failed")
+		})
+	})
+	require.True(t, cm.writer.TryLock())
+	cm.writer.Unlock()
 }

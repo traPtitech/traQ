@@ -100,6 +100,12 @@ type ChannelStats struct {
 	DateTime time.Time `json:"datetime"`
 }
 
+// ThreadCreation はスレッド作成時の親メッセージの変化も返す。
+type ThreadCreation struct {
+	Thread        *model.Thread
+	Before, After *model.Message
+}
+
 // ChannelRepository チャンネルリポジトリ
 type ChannelRepository interface {
 	// GetPublicChannels 全ての公開チャンネルを返します
@@ -111,7 +117,7 @@ type ChannelRepository interface {
 	// CreateThread スレッドを作成します
 	//
 	// チャンネル名または親メッセージが重複する場合、ErrAlreadyExistsを返します
-	CreateThread(ctx context.Context, ch model.Channel, th model.Thread) (*model.Thread, error)
+	CreateThread(ctx context.Context, ch model.Channel, th model.Thread) (*ThreadCreation, error)
 	// UpdateChannel 指定したチャンネルの情報を変更します
 	//
 	// 存在しないチャンネルを指定した場合、ErrNotFoundを返します。
@@ -158,6 +164,8 @@ type ChannelRepository interface {
 	// Replaceの場合は指定外の通知購読者も0にします。存在しないユーザーは無視します。
 	// changed は継承から明示設定への変更を含む。通知対象の増減とは別に返す。
 	ChangeThreadSubscription(ctx context.Context, threadID uuid.UUID, args ChangeChannelSubscriptionArgs) (on, off, changed []uuid.UUID, err error)
+	// GetThreadSubscriptionDefault は未設定の場合 -1 を返します。
+	GetThreadSubscriptionDefault(ctx context.Context, userID, channelID uuid.UUID) (model.ChannelSubscribeLevel, error)
 	// GetThreadSubscriptionDefaults ユーザーの明示的なスレッドのデフォルト購読設定を取得します。
 	GetThreadSubscriptionDefaults(ctx context.Context, userID uuid.UUID) ([]*model.UserThreadSubscriptionDefault, error)
 	// SetThreadSubscriptionDefault デフォルト購読レベルを設定して変更前のレベル（未設定なら -1）を返します。-1 は設定を削除します。

@@ -43,7 +43,7 @@ func TestMessageService_ThreadParentNotification(t *testing.T) {
 		parent := mustMakeChannel(t, &repo, rand)
 		user := mustMakeUser(t, &repo, rand, false)
 		message := mustMakeMessage(t, &repo, user.GetID(), parent.ID)
-		thread, err := repo.CreateThread(ctx, model.Channel{
+		thread, err := createThreadInTx(ctx, &repo, model.Channel{
 			Name: "notification", ParentID: parent.ID, CreatorID: user.GetID(), UpdaterID: user.GetID(),
 		}, model.Thread{MessageID: message.ID})
 		require.NoError(t, err)
@@ -176,7 +176,7 @@ func TestMessageService_ThreadParentNotification(t *testing.T) {
 		t.Parallel()
 
 		repo, user, _, _ := setupThread(t)
-		dm, err := repo.CreateChannel(ctx, model.Channel{Name: user.GetID().String()}, set.UUID{user.GetID(): struct{}{}}, model.ChannelTypeDM)
+		dm, err := createChannelInTx(ctx, repo, model.Channel{Name: user.GetID().String()}, set.UUID{user.GetID(): struct{}{}}, model.ChannelTypeDM)
 		require.NoError(t, err)
 
 		checkPostWithoutThreadLock(t, repo, user.GetID(), dm.ID)

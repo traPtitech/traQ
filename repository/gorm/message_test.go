@@ -283,7 +283,7 @@ func TestRepositoryImpl_GetMessages(t *testing.T) {
 			t.Helper()
 
 			root := mustMakeMessage(t, repo, id, parent.ID)
-			thread, err := repo.CreateThread(ctx, model.Channel{
+			thread, err := createThreadInTx(ctx, repo, model.Channel{
 				Name: name, ParentID: parent.ID,
 				CreatorID: id, UpdaterID: id,
 			}, model.Thread{MessageID: root.ID})
@@ -410,14 +410,14 @@ func TestRepositoryImpl_GetUserUnreadChannels(t *testing.T) {
 	t.Parallel()
 	repo, _, _, user, channel := setupWithUserAndChannel(t, common3, false)
 
-	subchannel, err := repo.CreateChannel(context.TODO(), model.Channel{
+	subchannel, err := createChannelInTx(context.TODO(), repo, model.Channel{
 		Name:      channel.Name + "-child",
 		ParentID:  channel.ID,
 		IsVisible: true,
 	}, nil, model.ChannelTypePublic)
 	require.NoError(t, err)
 	otherUser := mustMakeUser(t, repo, rand, false)
-	dm, err := repo.CreateChannel(context.TODO(), model.Channel{
+	dm, err := createChannelInTx(context.TODO(), repo, model.Channel{
 		Name:      "dm_" + channel.Name,
 		IsVisible: true,
 	}, set.UUIDSetFromArray([]uuid.UUID{user.GetID(), otherUser.GetID()}), model.ChannelTypeDM)
@@ -582,7 +582,7 @@ func TestRepositoryImpl_GetChannelLatestMessages(t *testing.T) {
 			t.Helper()
 
 			root := mustMakeMessage(t, repo, id, parent.ID)
-			thread, err := repo.CreateThread(ctx, model.Channel{
+			thread, err := createThreadInTx(ctx, repo, model.Channel{
 				Name: name, ParentID: parent.ID,
 				CreatorID: id, UpdaterID: id,
 			}, model.Thread{MessageID: root.ID})

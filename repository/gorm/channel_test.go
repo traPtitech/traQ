@@ -6,11 +6,9 @@ import (
 	"testing"
 
 	"github.com/gofrs/uuid"
-	"github.com/leandro-lugaresi/hub"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/traPtitech/traQ/event"
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/utils/optional"
@@ -23,13 +21,13 @@ func TestGormRepository_CreateChannel(t *testing.T) {
 		t.Parallel()
 		repo, _, _ := setup(t, common)
 		parent := mustMakeChannel(t, repo, rand)
-		_, err := repo.CreateChannel(context.TODO(), model.Channel{
+		_, err := createChannelInTx(context.TODO(), repo, model.Channel{
 			Name:     "conflict",
 			ParentID: parent.ID,
 		}, nil, model.ChannelTypePublic)
 		require.NoError(t, err)
 
-		_, err = repo.CreateChannel(context.TODO(), model.Channel{
+		_, err = createChannelInTx(context.TODO(), repo, model.Channel{
 			Name:     "conflict",
 			ParentID: parent.ID,
 		}, nil, model.ChannelTypePublic)
@@ -41,7 +39,7 @@ func TestGormRepository_CreateChannel(t *testing.T) {
 		repo, _, _, user := setupWithUser(t, common, false)
 		parent := mustMakeChannel(t, repo, rand)
 		message := mustMakeMessage(t, repo, user.GetID(), parent.ID)
-		_, err := repo.CreateThread(context.TODO(), model.Channel{
+		_, err := createThreadInTx(context.TODO(), repo, model.Channel{
 			Name:      "conflict",
 			ParentID:  parent.ID,
 			CreatorID: user.GetID(),
@@ -49,7 +47,7 @@ func TestGormRepository_CreateChannel(t *testing.T) {
 		}, model.Thread{MessageID: message.ID})
 		require.NoError(t, err)
 
-		_, err = repo.CreateChannel(context.TODO(), model.Channel{
+		_, err = createChannelInTx(context.TODO(), repo, model.Channel{
 			Name:     "conflict",
 			ParentID: parent.ID,
 		}, nil, model.ChannelTypePublic)
@@ -98,7 +96,7 @@ func TestGormRepository_UpdateChannel(t *testing.T) {
 		t.Run(fmt.Sprintf("Case%d", i), func(t *testing.T) {
 			t.Parallel()
 			ch := mustMakeChannel(t, repo, rand)
-			changed, err := repo.UpdateChannel(context.TODO(), ch.ID, v)
+			changed, err := updateChannelInTx(context.TODO(), repo, ch.ID, v)
 			if assert.NoError(t, err) {
 				ch, err := repo.GetChannel(context.TODO(), ch.ID)
 				require.NoError(t, err)
@@ -115,21 +113,21 @@ func TestGormRepository_UpdateChannel_NameConflict(t *testing.T) {
 		t.Parallel()
 		repo, _, _, user := setupWithUser(t, common, false)
 		parent := mustMakeChannel(t, repo, rand)
-		_, err := repo.CreateChannel(context.TODO(), model.Channel{
+		_, err := createChannelInTx(context.TODO(), repo, model.Channel{
 			Name:      "conflict",
 			ParentID:  parent.ID,
 			IsVisible: true,
 		}, nil, model.ChannelTypePublic)
 		require.NoError(t, err)
 
-		ch, err := repo.CreateChannel(context.TODO(), model.Channel{
+		ch, err := createChannelInTx(context.TODO(), repo, model.Channel{
 			Name:      "original",
 			ParentID:  parent.ID,
 			IsVisible: true,
 		}, nil, model.ChannelTypePublic)
 		require.NoError(t, err)
 
-		_, err = repo.UpdateChannel(context.TODO(), ch.ID, repository.UpdateChannelArgs{
+		_, err = updateChannelInTx(context.TODO(), repo, ch.ID, repository.UpdateChannelArgs{
 			UpdaterID: user.GetID(),
 			Name:      optional.From("conflict"),
 		})
@@ -145,21 +143,21 @@ func TestGormRepository_UpdateChannel_NameConflict(t *testing.T) {
 		repo, _, _, user := setupWithUser(t, common, false)
 		parent := mustMakeChannel(t, repo, rand)
 		message := mustMakeMessage(t, repo, user.GetID(), parent.ID)
-		_, err := repo.CreateThread(context.TODO(), model.Channel{
+		_, err := createThreadInTx(context.TODO(), repo, model.Channel{
 			Name:      "conflict",
 			ParentID:  parent.ID,
 			IsVisible: true,
 		}, model.Thread{MessageID: message.ID})
 		require.NoError(t, err)
 
-		ch, err := repo.CreateChannel(context.TODO(), model.Channel{
+		ch, err := createChannelInTx(context.TODO(), repo, model.Channel{
 			Name:      "original",
 			ParentID:  parent.ID,
 			IsVisible: true,
 		}, nil, model.ChannelTypePublic)
 		require.NoError(t, err)
 
-		_, err = repo.UpdateChannel(context.TODO(), ch.ID, repository.UpdateChannelArgs{
+		_, err = updateChannelInTx(context.TODO(), repo, ch.ID, repository.UpdateChannelArgs{
 			UpdaterID: user.GetID(),
 			Name:      optional.From("conflict"),
 		})
@@ -174,7 +172,7 @@ func TestGormRepository_UpdateChannel_NameConflict(t *testing.T) {
 		t.Parallel()
 		repo, _, _, user := setupWithUser(t, common, false)
 		parent := mustMakeChannel(t, repo, rand)
-		_, err := repo.CreateChannel(context.TODO(), model.Channel{
+		_, err := createChannelInTx(context.TODO(), repo, model.Channel{
 			Name:      "conflict",
 			ParentID:  parent.ID,
 			IsVisible: true,
@@ -182,14 +180,14 @@ func TestGormRepository_UpdateChannel_NameConflict(t *testing.T) {
 		require.NoError(t, err)
 
 		originalParent := mustMakeChannel(t, repo, rand)
-		ch, err := repo.CreateChannel(context.TODO(), model.Channel{
+		ch, err := createChannelInTx(context.TODO(), repo, model.Channel{
 			Name:      "conflict",
 			ParentID:  originalParent.ID,
 			IsVisible: true,
 		}, nil, model.ChannelTypePublic)
 		require.NoError(t, err)
 
-		_, err = repo.UpdateChannel(context.TODO(), ch.ID, repository.UpdateChannelArgs{
+		_, err = updateChannelInTx(context.TODO(), repo, ch.ID, repository.UpdateChannelArgs{
 			UpdaterID: user.GetID(),
 			Parent:    optional.From(parent.ID),
 		})
@@ -205,7 +203,7 @@ func TestGormRepository_UpdateChannel_NameConflict(t *testing.T) {
 		repo, _, _, user := setupWithUser(t, common, false)
 		parent := mustMakeChannel(t, repo, rand)
 		message := mustMakeMessage(t, repo, user.GetID(), parent.ID)
-		_, err := repo.CreateThread(context.TODO(), model.Channel{
+		_, err := createThreadInTx(context.TODO(), repo, model.Channel{
 			Name:      "conflict",
 			ParentID:  parent.ID,
 			IsVisible: true,
@@ -213,14 +211,14 @@ func TestGormRepository_UpdateChannel_NameConflict(t *testing.T) {
 		require.NoError(t, err)
 
 		originalParent := mustMakeChannel(t, repo, rand)
-		ch, err := repo.CreateChannel(context.TODO(), model.Channel{
+		ch, err := createChannelInTx(context.TODO(), repo, model.Channel{
 			Name:      "conflict",
 			ParentID:  originalParent.ID,
 			IsVisible: true,
 		}, nil, model.ChannelTypePublic)
 		require.NoError(t, err)
 
-		_, err = repo.UpdateChannel(context.TODO(), ch.ID, repository.UpdateChannelArgs{
+		_, err = updateChannelInTx(context.TODO(), repo, ch.ID, repository.UpdateChannelArgs{
 			UpdaterID: user.GetID(),
 			Parent:    optional.From(parent.ID),
 		})
@@ -237,15 +235,11 @@ func TestGormRepository_UpdateThread(t *testing.T) {
 
 	t.Run("success rename", func(t *testing.T) {
 		t.Parallel()
-		base, _, _, user := setupWithUser(t, common, false)
-		// 並列テストで発行されるイベントと混ざらないようにHubを分離する。
-		repo := *base.(*Repository)
-		repo.hub = hub.New()
-		defer repo.hub.Close()
+		repo, _, _, user := setupWithUser(t, common, false)
 		ctx := context.Background()
-		parent := mustMakeChannel(t, &repo, rand)
-		message := mustMakeMessage(t, &repo, user.GetID(), parent.ID)
-		thread, err := repo.CreateThread(ctx, model.Channel{
+		parent := mustMakeChannel(t, repo, rand)
+		message := mustMakeMessage(t, repo, user.GetID(), parent.ID)
+		thread, err := createThreadInTx(ctx, repo, model.Channel{
 			Name:      "thread",
 			ParentID:  parent.ID,
 			CreatorID: user.GetID(),
@@ -254,8 +248,7 @@ func TestGormRepository_UpdateThread(t *testing.T) {
 		}, model.Thread{MessageID: message.ID})
 		require.NoError(t, err)
 
-		sub := repo.hub.Subscribe(8, event.ThreadUpdated, event.ChannelUpdated)
-		updated, err := repo.UpdateThread(ctx, thread.ChannelID, repository.UpdateThreadArgs{
+		updated, err := updateThreadInTx(ctx, repo, thread.ChannelID, repository.UpdateThreadArgs{
 			UpdaterID: user.GetID(),
 			Name:      optional.From("renamed"),
 		})
@@ -264,33 +257,15 @@ func TestGormRepository_UpdateThread(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, stored, updated)
 		assert.Equal(t, "renamed", stored.Name)
-
-		// Hub.Publishは同期的に配信するため、待機せずに確認できる。
-		select {
-		case ev := <-sub.Receiver:
-			assert.Equal(t, event.ThreadUpdated, ev.Name)
-			assert.Equal(t, hub.Fields{"channel_id": thread.ChannelID}, ev.Fields)
-		default:
-			t.Fatal("THREAD_UPDATED was not published")
-		}
-		select {
-		case ev := <-sub.Receiver:
-			t.Fatalf("unexpected event: %+v", ev)
-		default:
-		}
 	})
 
 	t.Run("success archive", func(t *testing.T) {
 		t.Parallel()
-		base, _, _, user := setupWithUser(t, common, false)
-		// 並列テストで発行されるイベントと混ざらないようにHubを分離する。
-		repo := *base.(*Repository)
-		repo.hub = hub.New()
-		defer repo.hub.Close()
+		repo, _, _, user := setupWithUser(t, common, false)
 		ctx := context.Background()
-		parent := mustMakeChannel(t, &repo, rand)
-		message := mustMakeMessage(t, &repo, user.GetID(), parent.ID)
-		thread, err := repo.CreateThread(ctx, model.Channel{
+		parent := mustMakeChannel(t, repo, rand)
+		message := mustMakeMessage(t, repo, user.GetID(), parent.ID)
+		thread, err := createThreadInTx(ctx, repo, model.Channel{
 			Name:      "thread",
 			ParentID:  parent.ID,
 			CreatorID: user.GetID(),
@@ -299,8 +274,7 @@ func TestGormRepository_UpdateThread(t *testing.T) {
 		}, model.Thread{MessageID: message.ID})
 		require.NoError(t, err)
 
-		sub := repo.hub.Subscribe(8, event.ThreadUpdated, event.ChannelUpdated)
-		updated, err := repo.UpdateThread(ctx, thread.ChannelID, repository.UpdateThreadArgs{
+		updated, err := updateThreadInTx(ctx, repo, thread.ChannelID, repository.UpdateThreadArgs{
 			UpdaterID:  user.GetID(),
 			Visibility: optional.From(false),
 		})
@@ -309,33 +283,15 @@ func TestGormRepository_UpdateThread(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, stored, updated)
 		assert.False(t, stored.IsVisible)
-
-		// Hub.Publishは同期的に配信するため、待機せずに確認できる。
-		select {
-		case ev := <-sub.Receiver:
-			assert.Equal(t, event.ThreadUpdated, ev.Name)
-			assert.Equal(t, hub.Fields{"channel_id": thread.ChannelID}, ev.Fields)
-		default:
-			t.Fatal("THREAD_UPDATED was not published")
-		}
-		select {
-		case ev := <-sub.Receiver:
-			t.Fatalf("unexpected event: %+v", ev)
-		default:
-		}
 	})
 
 	t.Run("success unarchive", func(t *testing.T) {
 		t.Parallel()
-		base, _, _, user := setupWithUser(t, common, false)
-		// 並列テストで発行されるイベントと混ざらないようにHubを分離する。
-		repo := *base.(*Repository)
-		repo.hub = hub.New()
-		defer repo.hub.Close()
+		repo, _, _, user := setupWithUser(t, common, false)
 		ctx := context.Background()
-		parent := mustMakeChannel(t, &repo, rand)
-		message := mustMakeMessage(t, &repo, user.GetID(), parent.ID)
-		thread, err := repo.CreateThread(ctx, model.Channel{
+		parent := mustMakeChannel(t, repo, rand)
+		message := mustMakeMessage(t, repo, user.GetID(), parent.ID)
+		thread, err := createThreadInTx(ctx, repo, model.Channel{
 			Name:      "thread",
 			ParentID:  parent.ID,
 			CreatorID: user.GetID(),
@@ -344,8 +300,7 @@ func TestGormRepository_UpdateThread(t *testing.T) {
 		}, model.Thread{MessageID: message.ID})
 		require.NoError(t, err)
 
-		sub := repo.hub.Subscribe(8, event.ThreadUpdated, event.ChannelUpdated)
-		updated, err := repo.UpdateThread(ctx, thread.ChannelID, repository.UpdateThreadArgs{
+		updated, err := updateThreadInTx(ctx, repo, thread.ChannelID, repository.UpdateThreadArgs{
 			UpdaterID:  user.GetID(),
 			Visibility: optional.From(true),
 		})
@@ -354,33 +309,15 @@ func TestGormRepository_UpdateThread(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, stored, updated)
 		assert.True(t, stored.IsVisible)
-
-		// Hub.Publishは同期的に配信するため、待機せずに確認できる。
-		select {
-		case ev := <-sub.Receiver:
-			assert.Equal(t, event.ThreadUpdated, ev.Name)
-			assert.Equal(t, hub.Fields{"channel_id": thread.ChannelID}, ev.Fields)
-		default:
-			t.Fatal("THREAD_UPDATED was not published")
-		}
-		select {
-		case ev := <-sub.Receiver:
-			t.Fatalf("unexpected event: %+v", ev)
-		default:
-		}
 	})
 
 	t.Run("duplicate sibling channel name", func(t *testing.T) {
 		t.Parallel()
-		base, _, _, user := setupWithUser(t, common, false)
-		// 並列テストで発行されるイベントと混ざらないようにHubを分離する。
-		repo := *base.(*Repository)
-		repo.hub = hub.New()
-		defer repo.hub.Close()
+		repo, _, _, user := setupWithUser(t, common, false)
 		ctx := context.Background()
-		parent := mustMakeChannel(t, &repo, rand)
-		message := mustMakeMessage(t, &repo, user.GetID(), parent.ID)
-		thread, err := repo.CreateThread(ctx, model.Channel{
+		parent := mustMakeChannel(t, repo, rand)
+		message := mustMakeMessage(t, repo, user.GetID(), parent.ID)
+		thread, err := createThreadInTx(ctx, repo, model.Channel{
 			Name:      "thread",
 			ParentID:  parent.ID,
 			CreatorID: user.GetID(),
@@ -388,13 +325,12 @@ func TestGormRepository_UpdateThread(t *testing.T) {
 			IsVisible: true,
 		}, model.Thread{MessageID: message.ID})
 		require.NoError(t, err)
-		_, err = repo.CreateChannel(ctx, model.Channel{
+		_, err = createChannelInTx(ctx, repo, model.Channel{
 			Name: "sibling", ParentID: parent.ID, IsVisible: true,
 		}, nil, model.ChannelTypePublic)
 		require.NoError(t, err)
 
-		sub := repo.hub.Subscribe(8, event.ThreadUpdated, event.ChannelUpdated)
-		_, err = repo.UpdateThread(ctx, thread.ChannelID, repository.UpdateThreadArgs{
+		_, err = updateThreadInTx(ctx, repo, thread.ChannelID, repository.UpdateThreadArgs{
 			UpdaterID: user.GetID(),
 			Name:      optional.From("sibling"),
 		})
@@ -403,28 +339,14 @@ func TestGormRepository_UpdateThread(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "thread", stored.Name)
 		assert.True(t, stored.IsVisible)
-		select {
-		case ev := <-sub.Receiver:
-			t.Fatalf("unexpected event: %+v", ev)
-		default:
-		}
 	})
 
 	t.Run("channel not found", func(t *testing.T) {
 		t.Parallel()
-		base, _, _ := setup(t, common)
-		repo := *base.(*Repository)
-		repo.hub = hub.New()
-		defer repo.hub.Close()
+		repo, _, _ := setup(t, common)
 
-		sub := repo.hub.Subscribe(8, event.ThreadUpdated, event.ChannelUpdated)
-		_, err := repo.UpdateThread(context.Background(), mustGenerateUUID(false), repository.UpdateThreadArgs{})
+		_, err := updateThreadInTx(context.Background(), repo, mustGenerateUUID(false), repository.UpdateThreadArgs{})
 		require.ErrorIs(t, err, repository.ErrNotFound)
-		select {
-		case ev := <-sub.Receiver:
-			t.Fatalf("unexpected event: %+v", ev)
-		default:
-		}
 	})
 }
 
@@ -436,7 +358,7 @@ func TestRepositoryImpl_ArchiveChannelsConcurrently(t *testing.T) {
 	orders := [][]uuid.UUID{{a.ID, b.ID}, {b.ID, a.ID}}
 	changed := make([][]uuid.UUID, len(orders))
 	runConcurrently(len(orders), func(i int) {
-		chs, err := repo.ArchiveChannels(t.Context(), orders[i])
+		chs, err := archiveChannelsInTx(t.Context(), repo, orders[i])
 		assert.NoError(err)
 		for _, ch := range chs {
 			assert.False(ch.IsVisible)
@@ -485,7 +407,7 @@ func TestRepositoryImpl_GetPublicChannels(t *testing.T) {
 		createThread := func(parentID uuid.UUID, name string, visible bool) *model.Thread {
 			t.Helper()
 			message := mustMakeMessage(t, repo, user.GetID(), parentID)
-			thread, err := repo.CreateThread(ctx, model.Channel{
+			thread, err := createThreadInTx(ctx, repo, model.Channel{
 				Name:      name,
 				ParentID:  parentID,
 				CreatorID: user.GetID(),
@@ -887,182 +809,6 @@ func TestGormRepository_GetChannelStats(t *testing.T) {
 	})
 }
 
-func TestGormRepository_CreateThreadSubscriptions(t *testing.T) {
-	t.Parallel()
-
-	checkSubscription := func(t *testing.T, creatorDefault, authorDefault, parentLevel int, forced, sameUser, creatorMarked, authorMarked bool) {
-		t.Helper()
-
-		base, _, _, creator, parent := setupWithUserAndChannel(t, common, false)
-		repo := *base.(*Repository)
-		repo.hub = hub.New()
-		defer repo.hub.Close()
-
-		ctx := context.Background()
-
-		author := creator
-		if !sameUser {
-			author = mustMakeUser(t, &repo, rand, false)
-		}
-		require.NoError(t, getDB(&repo).Model(parent).Update("is_forced", forced).Error)
-
-		wantChanged := make([]uuid.UUID, 0, 2)
-		users := []uuid.UUID{creator.GetID()}
-		defaults := []int{creatorDefault}
-		marked := []bool{creatorMarked}
-		if !sameUser {
-			users = append(users, author.GetID())
-			defaults = append(defaults, authorDefault)
-			marked = append(marked, authorMarked)
-		}
-
-		for i, id := range users {
-			_, _, err := changeChannelSubscriptionInTx(ctx, &repo, parent.ID, repository.ChangeChannelSubscriptionArgs{
-				Subscription: map[uuid.UUID]model.ChannelSubscribeLevel{id: model.ChannelSubscribeLevel(parentLevel)},
-			})
-			require.NoError(t, err)
-
-			// -2 は未設定、-1 は明示的な継承レコードも検証する。
-			if defaults[i] >= -1 {
-				require.NoError(t, getDB(&repo).Create(&model.UserThreadSubscriptionDefault{
-					UserID: id, ChannelID: parent.ID, Level: model.ChannelSubscribeLevel(defaults[i]),
-				}).Error)
-			}
-			if marked[i] {
-				wantChanged = append(wantChanged, id)
-			}
-		}
-
-		message := mustMakeMessage(t, &repo, author.GetID(), parent.ID)
-		sub := repo.hub.Subscribe(8, event.ThreadCreated, event.ThreadSubscribersChanged,
-			event.ThreadDefaultSubscribersChanged, event.ChannelSubscribersChanged)
-
-		thread, err := repo.CreateThread(ctx, model.Channel{
-			Name: "thread", ParentID: parent.ID, CreatorID: creator.GetID(), UpdaterID: creator.GetID(),
-		}, model.Thread{MessageID: message.ID})
-		require.NoError(t, err)
-
-		for i, id := range users {
-			setting, err := repo.GetThreadSubscription(ctx, id, thread.ChannelID)
-			if marked[i] {
-				require.NoError(t, err)
-				assert.Equal(t, model.ChannelSubscribeLevelMark, setting.Level)
-			} else {
-				assert.ErrorIs(t, err, repository.ErrNotFound)
-			}
-		}
-
-		select {
-		case ev := <-sub.Receiver:
-			assert.Equal(t, event.ThreadCreated, ev.Name)
-		default:
-			t.Fatal("thread creation event was not published")
-		}
-
-		if len(wantChanged) > 0 {
-			select {
-			case ev := <-sub.Receiver:
-				assert.Equal(t, event.ThreadSubscribersChanged, ev.Name)
-				assert.Equal(t, thread.ChannelID, ev.Fields["channel_id"])
-				assert.ElementsMatch(t, wantChanged, ev.Fields["subscriber_ids"])
-			default:
-				t.Fatal("subscription event was not published")
-			}
-		}
-
-		select {
-		case ev := <-sub.Receiver:
-			t.Fatalf("unexpected event: %+v", ev)
-		default:
-		}
-	}
-
-	t.Run("No subscription", func(t *testing.T) {
-		t.Parallel()
-		checkSubscription(t, -2, -2, 0, false, false, true, true)
-	})
-
-	t.Run("Inherit parent none", func(t *testing.T) {
-		t.Parallel()
-		checkSubscription(t, -1, -1, 0, false, false, true, true)
-	})
-
-	t.Run("Inherit parent mark", func(t *testing.T) {
-		t.Parallel()
-		checkSubscription(t, -1, -1, 1, false, false, false, false)
-	})
-
-	t.Run("Inherit parent notify", func(t *testing.T) {
-		t.Parallel()
-		checkSubscription(t, -1, -1, 2, false, false, false, false)
-	})
-
-	t.Run("Inherit default mark", func(t *testing.T) {
-		t.Parallel()
-		checkSubscription(t, 1, 1, 0, false, false, false, false)
-	})
-
-	t.Run("Inherit default notify", func(t *testing.T) {
-		t.Parallel()
-		checkSubscription(t, 2, 2, 0, false, false, false, false)
-	})
-
-	t.Run("Default none overrides parent mark", func(t *testing.T) {
-		t.Parallel()
-		checkSubscription(t, 0, 0, 1, false, false, true, true)
-	})
-
-	t.Run("Default none overrides parent notification", func(t *testing.T) {
-		t.Parallel()
-		checkSubscription(t, 0, 0, 2, false, false, true, true)
-	})
-
-	t.Run("Default mark overrides parent notification", func(t *testing.T) {
-		t.Parallel()
-		checkSubscription(t, 1, 1, 2, false, false, false, false)
-	})
-
-	t.Run("Inherit forced notification", func(t *testing.T) {
-		t.Parallel()
-		checkSubscription(t, -1, -1, 0, true, false, false, false)
-	})
-
-	t.Run("No default inherits forced notification", func(t *testing.T) {
-		t.Parallel()
-		checkSubscription(t, -2, -2, 0, true, false, false, false)
-	})
-
-	t.Run("Default none overrides forced notification", func(t *testing.T) {
-		t.Parallel()
-		checkSubscription(t, 0, 0, 0, true, false, true, true)
-	})
-
-	t.Run("Default mark overrides forced notification", func(t *testing.T) {
-		t.Parallel()
-		checkSubscription(t, 1, 1, 0, true, false, false, false)
-	})
-
-	t.Run("Default notify preserves forced notification", func(t *testing.T) {
-		t.Parallel()
-		checkSubscription(t, 2, 2, 0, true, false, false, false)
-	})
-
-	t.Run("Only creator needs mark", func(t *testing.T) {
-		t.Parallel()
-		checkSubscription(t, 0, 2, 2, false, false, true, false)
-	})
-
-	t.Run("Only author needs mark", func(t *testing.T) {
-		t.Parallel()
-		checkSubscription(t, 1, 0, 2, false, false, false, true)
-	})
-
-	t.Run("Creator is author", func(t *testing.T) {
-		t.Parallel()
-		checkSubscription(t, -2, -2, 0, false, true, true, true)
-	})
-}
-
 func TestGormRepository_CreateThread(t *testing.T) {
 	t.Parallel()
 
@@ -1084,7 +830,7 @@ func TestGormRepository_CreateThread(t *testing.T) {
 		name := "thread"
 		messageID := message.ID
 
-		th, err := repo.CreateThread(ctx, channelArgs(name), model.Thread{MessageID: messageID})
+		th, err := createThreadInTx(ctx, repo, channelArgs(name), model.Thread{MessageID: messageID})
 		require.NoError(t, err)
 		require.NotNil(t, th)
 		require.NotNil(t, th.Channel)
@@ -1143,10 +889,10 @@ func TestGormRepository_CreateThread(t *testing.T) {
 		}
 		name := "thread"
 		messageID := message.ID
-		_, err := repo.CreateChannel(ctx, channelArgs(name), nil, model.ChannelTypePublic)
+		_, err := createChannelInTx(ctx, repo, channelArgs(name), nil, model.ChannelTypePublic)
 		require.NoError(t, err)
 
-		th, err := repo.CreateThread(ctx, channelArgs(name), model.Thread{MessageID: messageID})
+		th, err := createThreadInTx(ctx, repo, channelArgs(name), model.Thread{MessageID: messageID})
 		require.ErrorIs(t, err, repository.ErrAlreadyExists)
 		assert.Nil(t, th)
 
@@ -1177,11 +923,11 @@ func TestGormRepository_CreateThread(t *testing.T) {
 		}
 		name := "thread"
 		messageID := message.ID
-		_, err := repo.CreateThread(ctx, channelArgs(name), model.Thread{MessageID: messageID})
+		_, err := createThreadInTx(ctx, repo, channelArgs(name), model.Thread{MessageID: messageID})
 		require.NoError(t, err)
 		messageID = mustMakeMessage(t, repo, user.GetID(), parent.ID).ID
 
-		th, err := repo.CreateThread(ctx, channelArgs(name), model.Thread{MessageID: messageID})
+		th, err := createThreadInTx(ctx, repo, channelArgs(name), model.Thread{MessageID: messageID})
 		require.ErrorIs(t, err, repository.ErrAlreadyExists)
 		assert.Nil(t, th)
 
@@ -1212,11 +958,11 @@ func TestGormRepository_CreateThread(t *testing.T) {
 		}
 		name := "thread"
 		messageID := message.ID
-		_, err := repo.CreateThread(ctx, channelArgs(name), model.Thread{MessageID: messageID})
+		_, err := createThreadInTx(ctx, repo, channelArgs(name), model.Thread{MessageID: messageID})
 		require.NoError(t, err)
 		name = "different-thread"
 
-		th, err := repo.CreateThread(ctx, channelArgs(name), model.Thread{MessageID: messageID})
+		th, err := createThreadInTx(ctx, repo, channelArgs(name), model.Thread{MessageID: messageID})
 		require.ErrorIs(t, err, repository.ErrAlreadyExists)
 		assert.Nil(t, th)
 
@@ -1247,7 +993,7 @@ func TestGormRepository_CreateThread(t *testing.T) {
 		name := "thread"
 		messageID := uuid.Must(uuid.NewV7())
 
-		th, err := repo.CreateThread(ctx, channelArgs(name), model.Thread{MessageID: messageID})
+		th, err := createThreadInTx(ctx, repo, channelArgs(name), model.Thread{MessageID: messageID})
 		require.Error(t, err)
 		assert.NotErrorIs(t, err, repository.ErrAlreadyExists)
 
@@ -1285,7 +1031,7 @@ func TestGormRepository_CreateThread(t *testing.T) {
 		for i := range 2 {
 			go func() {
 				<-start
-				_, err := repo.CreateThread(ctx, channelArgs(fmt.Sprintf("thread-%d", i)), model.Thread{MessageID: messageID})
+				_, err := createThreadInTx(ctx, repo, channelArgs(fmt.Sprintf("thread-%d", i)), model.Thread{MessageID: messageID})
 				results <- err
 			}()
 		}
@@ -1313,54 +1059,6 @@ func TestGormRepository_CreateThread(t *testing.T) {
 		assert.EqualValues(t, 1, threadCount)
 	})
 
-	t.Run("parent message update event", func(t *testing.T) {
-		t.Parallel()
-
-		base, _, _, user, parent := setupWithUserAndChannel(t, common, false)
-		repo := *base.(*Repository)
-		repo.hub = hub.New()
-		defer repo.hub.Close()
-
-		ctx := context.Background()
-		message := mustMakeMessage(t, &repo, user.GetID(), parent.ID)
-		oldMessage, err := repo.GetMessageByID(ctx, message.ID)
-		require.NoError(t, err)
-		sub := repo.hub.Subscribe(2, event.MessageUpdated)
-		args := model.Channel{
-			Name:      "thread",
-			ParentID:  parent.ID,
-			CreatorID: user.GetID(),
-			UpdaterID: user.GetID(),
-		}
-		thread, err := repo.CreateThread(ctx, args, model.Thread{MessageID: message.ID})
-		require.NoError(t, err)
-
-		newMessage, err := repo.GetMessageByID(ctx, message.ID)
-		require.NoError(t, err)
-
-		select {
-		case ev := <-sub.Receiver:
-			assert.Equal(t, event.MessageUpdated, ev.Name)
-			assert.Equal(t, message.ID, ev.Fields["message_id"])
-			assert.Equal(t, newMessage, ev.Fields["message"])
-			assert.Equal(t, oldMessage, ev.Fields["old_message"])
-			assert.Nil(t, ev.Fields["old_message"].(*model.Message).Thread)
-
-			updated := ev.Fields["message"].(*model.Message)
-			require.NotNil(t, updated.Thread)
-			assert.Equal(t, thread.ChannelID, updated.Thread.ChannelID)
-		default:
-			t.Fatal("parent message update event was not published")
-		}
-
-		_, err = repo.CreateThread(ctx, args, model.Thread{MessageID: message.ID})
-		require.ErrorIs(t, err, repository.ErrAlreadyExists)
-		select {
-		case ev := <-sub.Receiver:
-			t.Fatalf("unexpected event after failed thread creation: %+v", ev)
-		default:
-		}
-	})
 }
 
 func TestGormRepository_GetThreadSubscribers(t *testing.T) {
@@ -1401,7 +1099,7 @@ func TestGormRepository_GetThreadSubscribers(t *testing.T) {
 		user := mustMakeUser(t, repo, rand, false)
 		id := user.GetID()
 		message := mustMakeMessage(t, repo, id, parent.ID)
-		thread, err := repo.CreateThread(ctx, model.Channel{
+		thread, err := createThreadInTx(ctx, repo, model.Channel{
 			Name: "subscribers", ParentID: parent.ID,
 			CreatorID: id, UpdaterID: id,
 		}, model.Thread{MessageID: message.ID})
@@ -1512,7 +1210,7 @@ func TestGormRepository_ChangeThreadSubscription(t *testing.T) {
 		parent := mustMakeChannel(t, repo, rand)
 		creator := mustMakeUser(t, repo, rand, false)
 		message := mustMakeMessage(t, repo, creator.GetID(), parent.ID)
-		thread, err := repo.CreateThread(ctx, model.Channel{Name: "subscribers", ParentID: parent.ID,
+		thread, err := createThreadInTx(ctx, repo, model.Channel{Name: "subscribers", ParentID: parent.ID,
 			CreatorID: creator.GetID(), UpdaterID: creator.GetID()}, model.Thread{MessageID: message.ID})
 		require.NoError(t, err)
 
@@ -1720,7 +1418,7 @@ func TestGormRepository_SubscribedChannelsScope(t *testing.T) {
 		id := user.GetID()
 		parent := mustMakeChannel(t, repo, rand)
 		root := mustMakeMessage(t, repo, id, parent.ID)
-		thread, err := repo.CreateThread(ctx, model.Channel{
+		thread, err := createThreadInTx(ctx, repo, model.Channel{
 			Name: "activity", ParentID: parent.ID,
 			CreatorID: id, UpdaterID: id,
 		}, model.Thread{MessageID: root.ID})

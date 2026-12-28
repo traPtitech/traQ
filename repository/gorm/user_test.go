@@ -386,7 +386,7 @@ func TestRepositoryImpl_GetUserIDs_ThreadSubscribers(t *testing.T) {
 		}).Error)
 
 		message := mustMakeMessage(t, repo, id, parent.ID)
-		thread, err := repo.CreateThread(ctx, model.Channel{
+		thread, err := createThreadInTx(ctx, repo, model.Channel{
 			Name: "notification", ParentID: parent.ID, CreatorID: id, UpdaterID: id,
 		}, model.Thread{MessageID: message.ID})
 		require.NoError(t, err)

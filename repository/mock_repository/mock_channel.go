@@ -103,10 +103,10 @@ func (mr *MockChannelRepositoryMockRecorder) CreateChannel(ctx, ch, privateMembe
 }
 
 // CreateThread mocks base method.
-func (m *MockChannelRepository) CreateThread(ctx context.Context, ch model.Channel, th model.Thread) (*model.Thread, error) {
+func (m *MockChannelRepository) CreateThread(ctx context.Context, ch model.Channel, th model.Thread) (*repository.ThreadCreation, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "CreateThread", ctx, ch, th)
-	ret0, _ := ret[0].(*model.Thread)
+	ret0, _ := ret[0].(*repository.ThreadCreation)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
@@ -311,6 +311,21 @@ func (m *MockChannelRepository) GetThreadSubscription(ctx context.Context, userI
 func (mr *MockChannelRepositoryMockRecorder) GetThreadSubscription(ctx, userID, channelID interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetThreadSubscription", reflect.TypeOf((*MockChannelRepository)(nil).GetThreadSubscription), ctx, userID, channelID)
+}
+
+// GetThreadSubscriptionDefault mocks base method.
+func (m *MockChannelRepository) GetThreadSubscriptionDefault(ctx context.Context, userID, channelID uuid.UUID) (model.ChannelSubscribeLevel, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetThreadSubscriptionDefault", ctx, userID, channelID)
+	ret0, _ := ret[0].(model.ChannelSubscribeLevel)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetThreadSubscriptionDefault indicates an expected call of GetThreadSubscriptionDefault.
+func (mr *MockChannelRepositoryMockRecorder) GetThreadSubscriptionDefault(ctx, userID, channelID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetThreadSubscriptionDefault", reflect.TypeOf((*MockChannelRepository)(nil).GetThreadSubscriptionDefault), ctx, userID, channelID)
 }
 
 // GetThreadSubscriptionDefaults mocks base method.

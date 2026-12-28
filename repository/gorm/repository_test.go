@@ -177,7 +177,7 @@ func mustMakeChannel(t *testing.T, repo repository.Repository, name string) *mod
 	if name == rand {
 		name = random.AlphaNumeric(20)
 	}
-	ch, err := repo.CreateChannel(context.TODO(), model.Channel{
+	ch, err := createChannelInTx(context.TODO(), repo, model.Channel{
 		Name:      name,
 		IsForced:  false,
 		IsVisible: true,

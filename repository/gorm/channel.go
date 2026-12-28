@@ -7,11 +7,9 @@ import (
 	"time"
 
 	"github.com/gofrs/uuid"
-	"github.com/leandro-lugaresi/hub"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	"github.com/traPtitech/traQ/event"
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/utils/gormutil"
@@ -70,129 +68,50 @@ func (repo *Repository) CreateChannel(ctx context.Context, ch model.Channel, pri
 		arr = append(arr, m)
 	}
 
-	err := repo.DB(ctx).Transaction(func(tx *gorm.DB) error {
-		for _, v := range arr {
-			if err := tx.Create(v).Error; err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+	tx, err := repo.RequireTx(ctx)
 	if err != nil {
-		if gormutil.IsMySQLDuplicatedRecordErr(err) {
-			return nil, repository.ErrAlreadyExists
-		}
 		return nil, err
 	}
-	event.Publish(repo.hub, event.ChannelCreatedPayload{
-		ChannelID: ch.ID,
-		Channel:   &ch,
-		Private:   ch.IsDMChannel(),
-	})
+	for _, v := range arr {
+		if err := tx.Create(v).Error; err != nil {
+			return nil, channelWriteError(err)
+		}
+	}
 	return &ch, nil
 }
 
-// CreateThread implements ChannelRepository interface.
-func (repo *Repository) CreateThread(ctx context.Context, ch model.Channel, th model.Thread) (*model.Thread, error) {
-	arr := []interface{}{&ch, &th}
-	var changed []uuid.UUID
-	var oldMes, newMes model.Message
+func channelWriteError(err error) error {
+	if gormutil.IsMySQLDuplicatedRecordErr(err) {
+		return repository.ErrAlreadyExists
+	}
+	return err
+}
 
+// CreateThread implements ChannelRepository interface.
+func (repo *Repository) CreateThread(ctx context.Context, ch model.Channel, th model.Thread) (*repository.ThreadCreation, error) {
+	tx, err := repo.RequireTx(ctx)
+	if err != nil {
+		return nil, err
+	}
 	ch.ID = uuid.Must(uuid.NewV7())
 	th.ChannelID = ch.ID
 	ch.Type = model.ChannelTypeThread
 	ch.DeletedAt = gorm.DeletedAt{}
-
-	err := repo.DB(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Scopes(messagePreloads).First(&oldMes, "id = ?", th.MessageID).Error; err != nil {
-			return err
-		}
-		for _, v := range arr {
-			if err := tx.Create(v).Error; err != nil {
-				return err
-			}
-		}
-
-		var parent model.Channel
-		if err := tx.First(&parent, "id = ?", ch.ParentID).Error; err != nil {
-			return err
-		}
-
-		users := set.UUID{}
-		users.Add(ch.CreatorID, oldMes.UserID)
-		users.Remove(uuid.Nil)
-		for userID := range users {
-			var defaults []model.UserThreadSubscriptionDefault
-			if err := tx.Where("user_id = ? AND channel_id = ?", userID, parent.ID).Find(&defaults).Error; err != nil {
-				return err
-			}
-
-			level := model.ChannelSubscribeLevel(-1)
-			if len(defaults) > 0 {
-				level = defaults[0].Level
-			}
-
-			if level == -1 {
-				if parent.IsForced {
-					continue
-				}
-
-				var subscriptions []model.UserSubscribeChannel
-				if err := tx.Where("user_id = ? AND channel_id = ?", userID, parent.ID).Find(&subscriptions).Error; err != nil {
-					return err
-				}
-
-				level = model.ChannelSubscribeLevelNone
-				if len(subscriptions) > 0 {
-					level = subscriptions[0].GetLevel()
-				}
-			}
-
-			if level != model.ChannelSubscribeLevelNone {
-				continue
-			}
-
-			if err := tx.Create(&model.UserThreadSubscription{
-				UserID: userID, ChannelID: ch.ID, Level: model.ChannelSubscribeLevelMark,
-			}).Error; err != nil {
-				return err
-			}
-			changed = append(changed, userID)
-		}
-		return tx.Scopes(messagePreloads).First(&newMes, "id = ?", th.MessageID).Error
-	})
-
-	if err != nil {
-		if gormutil.IsMySQLDuplicatedRecordErr(err) {
-			return nil, repository.ErrAlreadyExists
-		}
+	var before, after model.Message
+	if err := tx.Scopes(messagePreloads).First(&before, "id = ?", th.MessageID).Error; err != nil {
 		return nil, err
 	}
-
-	repo.hub.Publish(hub.Message{
-		Name: event.ThreadCreated,
-		Fields: hub.Fields{
-			"channel_id": ch.ID,
-			"thread":     &ch,
-		},
-	})
-	repo.hub.Publish(hub.Message{
-		Name: event.MessageUpdated,
-		Fields: hub.Fields{
-			"message_id":  th.MessageID,
-			"old_message": &oldMes,
-			"message":     &newMes,
-		},
-	})
-	if len(changed) > 0 {
-		repo.hub.Publish(hub.Message{
-			Name:   event.ThreadSubscribersChanged,
-			Fields: hub.Fields{"channel_id": ch.ID, "subscriber_ids": changed},
-		})
+	if err := tx.Create(&ch).Error; err != nil {
+		return nil, channelWriteError(err)
 	}
-
+	if err := tx.Create(&th).Error; err != nil {
+		return nil, channelWriteError(err)
+	}
+	if err := tx.Scopes(messagePreloads).First(&after, "id = ?", th.MessageID).Error; err != nil {
+		return nil, err
+	}
 	th.Channel = &ch
-	return &th, nil
+	return &repository.ThreadCreation{Thread: &th, Before: &before, After: &after}, nil
 }
 
 // UpdateChannel implements ChannelRepository interface.
@@ -202,50 +121,37 @@ func (repo *Repository) UpdateChannel(ctx context.Context, channelID uuid.UUID, 
 	}
 
 	var ch model.Channel
-	err := repo.DB(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := forUpdate(tx).First(&ch, &model.Channel{ID: channelID}).Error; err != nil {
-			return convertError(err)
-		}
-
-		data := map[string]interface{}{"updater_id": args.UpdaterID}
-		if args.Topic.Valid {
-			data["topic"] = args.Topic.V
-		}
-		if args.Visibility.Valid {
-			data["is_visible"] = args.Visibility.V
-		}
-		if args.ForcedNotification.Valid {
-			data["is_forced"] = args.ForcedNotification.V
-		}
-		if args.Name.Valid {
-			data["name"] = args.Name.V
-		}
-		if args.Parent.Valid {
-			data["parent_id"] = args.Parent.V
-		}
-
-		if err := tx.Model(&ch).Updates(data).Error; err != nil {
-			return err
-		}
-		return tx.First(&ch, &model.Channel{ID: channelID}).Error
-	})
+	tx, err := repo.RequireTx(ctx)
 	if err != nil {
-		if gormutil.IsMySQLDuplicatedRecordErr(err) {
-			return nil, repository.ErrAlreadyExists
-		}
 		return nil, err
 	}
 
-	event.Publish(repo.hub, event.ChannelUpdatedPayload{
-		ChannelID: channelID,
-		Private:   ch.IsDMChannel(),
-	})
+	if err := forUpdate(tx).First(&ch, &model.Channel{ID: channelID}).Error; err != nil {
+		return nil, convertError(err)
+	}
+
+	data := map[string]interface{}{"updater_id": args.UpdaterID}
 	if args.Topic.Valid {
-		event.Publish(repo.hub, event.ChannelTopicUpdatedPayload{
-			ChannelID: channelID,
-			Topic:     args.Topic.V,
-			UpdaterID: args.UpdaterID,
-		})
+		data["topic"] = args.Topic.V
+	}
+	if args.Visibility.Valid {
+		data["is_visible"] = args.Visibility.V
+	}
+	if args.ForcedNotification.Valid {
+		data["is_forced"] = args.ForcedNotification.V
+	}
+	if args.Name.Valid {
+		data["name"] = args.Name.V
+	}
+	if args.Parent.Valid {
+		data["parent_id"] = args.Parent.V
+	}
+
+	if err := tx.Model(&ch).Updates(data).Error; err != nil {
+		return nil, channelWriteError(err)
+	}
+	if err := tx.First(&ch, &model.Channel{ID: channelID}).Error; err != nil {
+		return nil, err
 	}
 	return &ch, nil
 }
@@ -257,97 +163,75 @@ func (repo *Repository) UpdateThread(ctx context.Context, channelID uuid.UUID, a
 	}
 
 	var ch model.Channel
-	err := repo.DB(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.First(&ch, &model.Channel{ID: channelID}).Error; err != nil {
-			return convertError(err)
-		}
-
-		data := map[string]interface{}{"updater_id": args.UpdaterID}
-		if args.Visibility.Valid {
-			data["is_visible"] = args.Visibility.V
-		}
-		if args.Name.Valid {
-			data["name"] = args.Name.V
-		}
-
-		if err := tx.Model(&ch).Updates(data).Error; err != nil {
-			return err
-		}
-		return tx.First(&ch, &model.Channel{ID: channelID}).Error
-	})
+	tx, err := repo.RequireTx(ctx)
 	if err != nil {
-		if gormutil.IsMySQLDuplicatedRecordErr(err) {
-			return nil, repository.ErrAlreadyExists
-		}
 		return nil, err
 	}
 
-	repo.hub.Publish(hub.Message{
-		Name: event.ThreadUpdated,
-		Fields: hub.Fields{
-			"channel_id": channelID,
-		},
-	})
+	if err := tx.First(&ch, &model.Channel{ID: channelID}).Error; err != nil {
+		return nil, convertError(err)
+	}
+
+	data := map[string]interface{}{"updater_id": args.UpdaterID}
+	if args.Visibility.Valid {
+		data["is_visible"] = args.Visibility.V
+	}
+	if args.Name.Valid {
+		data["name"] = args.Name.V
+	}
+
+	if err := tx.Model(&ch).Updates(data).Error; err != nil {
+		return nil, channelWriteError(err)
+	}
+	if err := tx.First(&ch, &model.Channel{ID: channelID}).Error; err != nil {
+		return nil, err
+	}
 	return &ch, nil
 }
 
 // ArchiveChannels implements ChannelRepository interface.
 func (repo *Repository) ArchiveChannels(ctx context.Context, ids []uuid.UUID) ([]*model.Channel, error) {
 	var changed []*model.Channel
-	err := repo.DB(ctx).Transaction(func(tx *gorm.DB) error {
-		var threadIDs []uuid.UUID
-		if err := forUpdate(tx).Model(&model.Channel{}).
-			Where("type = ? AND is_visible = ? AND parent_id IN ?", model.ChannelTypeThread, true, ids).
-			Pluck("id", &threadIDs).Error; err != nil {
-			return err
-		}
-		ids = append(slices.Clone(ids), threadIDs...)
-
-		// 対象が重なる一括更新でもロック順を揃え、結果は指定順で返す。
-		var channels []*model.Channel
-		if err := forUpdate(tx).Where("id IN ?", ids).Order("id").Find(&channels).Error; err != nil {
-			return err
-		}
-		byID := make(map[uuid.UUID]*model.Channel, len(channels))
-		for _, ch := range channels {
-			byID[ch.ID] = ch
-		}
-		for _, id := range ids {
-			if id == uuid.Nil {
-				continue
-			}
-			ch := byID[id]
-			if ch == nil {
-				return gorm.ErrRecordNotFound
-			}
-			if !ch.IsVisible {
-				continue
-			}
-			if err := tx.Model(ch).Update("is_visible", false).Error; err != nil {
-				return err
-			}
-			if err := tx.First(ch).Error; err != nil {
-				return err
-			}
-			changed = append(changed, ch)
-		}
-		return nil
-	})
+	tx, err := repo.RequireTx(ctx)
 	if err != nil {
 		return nil, err
 	}
-	for _, ch := range changed {
-		if ch.IsThread() {
-			repo.hub.Publish(hub.Message{
-				Name:   event.ThreadUpdated,
-				Fields: hub.Fields{"channel_id": ch.ID},
-			})
+
+	var threadIDs []uuid.UUID
+	if err := forUpdate(tx).Model(&model.Channel{}).
+		Where("type = ? AND is_visible = ? AND parent_id IN ?", model.ChannelTypeThread, true, ids).
+		Pluck("id", &threadIDs).Error; err != nil {
+		return nil, err
+	}
+	ids = append(slices.Clone(ids), threadIDs...)
+
+	// 対象が重なる一括更新でもロック順を揃え、結果は指定順で返す。
+	var channels []*model.Channel
+	if err := forUpdate(tx).Where("id IN ?", ids).Order("id").Find(&channels).Error; err != nil {
+		return nil, err
+	}
+	byID := make(map[uuid.UUID]*model.Channel, len(channels))
+	for _, ch := range channels {
+		byID[ch.ID] = ch
+	}
+	for _, id := range ids {
+		if id == uuid.Nil {
 			continue
 		}
-		event.Publish(repo.hub, event.ChannelUpdatedPayload{
-			ChannelID: ch.ID,
-			Private:   ch.IsDMChannel(),
-		})
+		ch := byID[id]
+		if ch == nil {
+			return nil, gorm.ErrRecordNotFound
+		}
+		if !ch.IsVisible {
+			continue
+		}
+		if err := tx.Model(ch).Update("is_visible", false).Error; err != nil {
+			return nil, err
+		}
+		if err := tx.First(ch).Error; err != nil {
+			return nil, err
+		}
+		changed = append(changed, ch)
 	}
 	return changed, nil
 }
@@ -643,6 +527,17 @@ func (repo *Repository) GetChannelSubscriptions(ctx context.Context, query repos
 	result := make([]*model.UserSubscribeChannel, 0)
 	err := tx.Find(&result).Error
 	return result, err
+}
+
+func (repo *Repository) GetThreadSubscriptionDefault(ctx context.Context, userID, channelID uuid.UUID) (model.ChannelSubscribeLevel, error) {
+	var levels []model.ChannelSubscribeLevel
+	if err := repo.DB(ctx).Model(&model.UserThreadSubscriptionDefault{}).Where("user_id = ? AND channel_id = ?", userID, channelID).Pluck("level", &levels).Error; err != nil {
+		return 0, err
+	}
+	if len(levels) == 0 {
+		return -1, nil
+	}
+	return levels[0], nil
 }
 
 // GetThreadSubscriptionDefaults implements ChannelRepository interface.

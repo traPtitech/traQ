@@ -13,6 +13,7 @@ import (
 	"github.com/traPtitech/traQ/event"
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
+	"github.com/traPtitech/traQ/utils/set"
 )
 
 func (m *managerImpl) GetChannelSubscribers(ctx context.Context, channelID uuid.UUID) ([]uuid.UUID, error) {
@@ -198,4 +199,38 @@ func subscriptionClass(level int) int {
 
 func (m *managerImpl) publishThreadSubscribers(topic string, channelID uuid.UUID, ids []uuid.UUID) {
 	m.hub.Publish(hub.Message{Name: topic, Fields: hub.Fields{"channel_id": channelID, "subscriber_ids": ids}})
+}
+
+// スレッド作成者と親メッセージの投稿者が継承後に未読管理されない場合だけ追加する。
+// 個別設定のイベントは作成イベントと親メッセージ更新の後に一括で発行する。
+func (m *managerImpl) subscribeThreadParticipants(ctx context.Context, parent *model.Channel, threadID, creator, author uuid.UUID) ([]uuid.UUID, error) {
+	users := set.UUID{}
+	users.Add(creator, author)
+	users.Remove(uuid.Nil)
+	var changed []uuid.UUID
+	for userID := range users {
+		level, err := m.R.GetThreadSubscriptionDefault(ctx, userID, parent.ID)
+		if err != nil {
+			return nil, err
+		}
+		if level == -1 {
+			if parent.IsForced {
+				continue
+			}
+			subs, err := m.R.GetChannelSubscriptions(ctx, repository.ChannelSubscriptionQuery{}.SetUser(userID).SetChannel(parent.ID))
+			if err != nil {
+				return nil, err
+			}
+			if len(subs) > 0 {
+				continue
+			}
+		} else if level != model.ChannelSubscribeLevelNone {
+			continue
+		}
+		if _, err := m.R.SetThreadSubscription(ctx, userID, threadID, model.ChannelSubscribeLevelMark.Int()); err != nil {
+			return nil, err
+		}
+		changed = append(changed, userID)
+	}
+	return changed, nil
 }

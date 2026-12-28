@@ -13,6 +13,7 @@ import (
 )
 
 var (
+	ErrNestedTreeUpdate      = errors.New("channel tree updates require an outermost transaction")
 	ErrChannelNotFound       = errors.New("channel not found")
 	ErrChannelNameConflicts  = errors.New("channel name conflicts")
 	ErrInvalidChannelName    = errors.New("invalid channel name")
@@ -81,6 +82,9 @@ type Stats struct {
 	DateTime time.Time `json:"datetime"`
 }
 
+// Manager はチャンネル操作を提供する。公開ツリーを更新する CreatePublicChannel、
+// UpdateChannel、ArchiveChannel、UnarchiveChannel、CreateThreadChannel、
+// UpdateThread は既存の TX 内から呼ぶと ErrNestedTreeUpdate を返す。
 type Manager interface {
 	GetChannel(ctx context.Context, id uuid.UUID) (*model.Channel, error)
 	GetChannelPathFromID(ctx context.Context, id uuid.UUID) string
