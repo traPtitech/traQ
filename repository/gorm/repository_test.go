@@ -79,7 +79,11 @@ func TestMain(m *testing.M) {
 		dbConfig.DBName = fmt.Sprintf("%s%s", dbPrefix, key)
 		engine, err := gorm.Open(mysql.New(mysql.Config{
 			DSNConfig: &dbConfig,
-		}))
+		}), &gorm.Config{
+			NowFunc: func() time.Time {
+				return time.Now().Truncate(time.Microsecond)
+			},
+		})
 		if err != nil {
 			panic(err)
 		}
