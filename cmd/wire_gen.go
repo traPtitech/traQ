@@ -64,7 +64,8 @@ func newServer(hub2 *hub.Hub, db *gorm.DB, repo repository.Repository, fs storag
 	if err != nil {
 		return nil, err
 	}
-	messageManager, err := message.NewMessageManager(repo, manager, logger)
+	transactionManager := gorm2.NewTransactionManager(db)
+	messageManager, err := message.NewMessageManager(repo, manager, logger, transactionManager, hub2)
 	if err != nil {
 		return nil, err
 	}
@@ -130,7 +131,6 @@ func newServer(hub2 *hub.Hub, db *gorm.DB, repo repository.Repository, fs storag
 		QallRoomStateManager: roomStateManager,
 		QallSoundBoard:       soundboard,
 	}
-	transactionManager := gorm2.NewTransactionManager(db)
 	sessionRepository := gorm2.NewSessionRepository(db)
 	sessionService := session.NewService(sessionRepository, transactionManager)
 	routerConfig := provideRouterConfig(c2)

@@ -362,7 +362,7 @@ func (h *Handlers) EditChannelTopic(c *echo.Context) error {
 func (h *Handlers) GetChannelPins(c *echo.Context) error {
 	channelID := getParamAsUUID(c, consts.ParamChannelID)
 
-	pins, err := h.Repo.GetPinnedMessageByChannelID(c.Request().Context(), channelID)
+	pins, err := h.MessageManager.ListPins(c.Request().Context(), channelID)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}

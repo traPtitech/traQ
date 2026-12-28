@@ -1,3 +1,4 @@
+//go:generate mockgen -source=$GOFILE -destination=mock_$GOPACKAGE/mock_$GOFILE
 package message
 
 import (
@@ -78,6 +79,8 @@ type Manager interface {
 	// 存在しないメッセージを指定した場合、ErrNotFoundを返します。
 	// DBによるエラーを返すことがあります。
 	Delete(ctx context.Context, id uuid.UUID) error
+	// ListPins 指定したチャンネルのピン留めを全て取得します。
+	ListPins(ctx context.Context, channelID uuid.UUID) ([]*model.Pin, error)
 	// Pin 指定したユーザーによって指定したメッセージをピン留めします
 	//
 	// 成功した場合は、ピンとnilを返します。

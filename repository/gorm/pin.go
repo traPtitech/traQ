@@ -6,7 +6,6 @@ import (
 	"github.com/gofrs/uuid"
 	"gorm.io/gorm"
 
-	"github.com/traPtitech/traQ/event"
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/utils/gormutil"
@@ -17,33 +16,24 @@ func (repo *Repository) PinMessage(ctx context.Context, messageID, userID uuid.U
 	if messageID == uuid.Nil || userID == uuid.Nil {
 		return nil, repository.ErrNilID
 	}
-	var (
-		p model.Pin
-		m model.Message
-	)
-	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := forUpdate(tx).First(&m, &model.Message{ID: messageID}).Error; err != nil {
-			return convertError(err)
-		}
-
-		p = model.Pin{ID: uuid.Must(uuid.NewV7()), MessageID: messageID, UserID: userID}
-		if err := tx.Create(&p).Error; err != nil {
-			if gormutil.IsMySQLDuplicatedRecordErr(err) {
-				return repository.ErrAlreadyExists
-			}
-			return err
-		}
-		p.Message = m
-		return nil
-	})
+	tx, err := repo.RequireTx(ctx)
 	if err != nil {
 		return nil, err
 	}
-	event.Publish(repo.hub, event.MessagePinnedPayload{
-		MessageID: messageID,
-		ChannelID: m.ChannelID,
-	})
-	return &p, err
+	var msg model.Message
+	if err := forUpdate(tx).First(&msg, &model.Message{ID: messageID}).Error; err != nil {
+		return nil, convertError(err)
+	}
+
+	pin := model.Pin{ID: uuid.Must(uuid.NewV7()), MessageID: messageID, UserID: userID}
+	if err := tx.Create(&pin).Error; err != nil {
+		if gormutil.IsMySQLDuplicatedRecordErr(err) {
+			return nil, repository.ErrAlreadyExists
+		}
+		return nil, err
+	}
+	pin.Message = msg
+	return &pin, nil
 }
 
 // UnpinMessage implements PinRepository interface.
@@ -51,20 +41,17 @@ func (repo *Repository) UnpinMessage(ctx context.Context, messageID uuid.UUID) (
 	if messageID == uuid.Nil {
 		return nil, repository.ErrNilID
 	}
-	var pin model.Pin
-	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := forUpdate(tx).Preload("Message").Where(&model.Pin{MessageID: messageID}).First(&pin).Error; err != nil {
-			return convertError(err)
-		}
-		return tx.Delete(model.Pin{}, &model.Pin{MessageID: messageID}).Error
-	})
+	tx, err := repo.RequireTx(ctx)
 	if err != nil {
 		return nil, err
 	}
-	event.Publish(repo.hub, event.MessageUnpinnedPayload{
-		ChannelID: pin.Message.ChannelID,
-		MessageID: messageID,
-	})
+	var pin model.Pin
+	if err := forUpdate(tx).Preload("Message").Where(&model.Pin{MessageID: messageID}).First(&pin).Error; err != nil {
+		return nil, convertError(err)
+	}
+	if err := tx.Delete(&pin).Error; err != nil {
+		return nil, err
+	}
 	return &pin, nil
 }
 
@@ -74,7 +61,7 @@ func (repo *Repository) GetPinnedMessageByChannelID(ctx context.Context, channel
 	if channelID == uuid.Nil {
 		return pins, nil
 	}
-	err = repo.db.WithContext(ctx).
+	err = repo.DB(ctx).
 		Scopes(pinPreloads).
 		Joins("INNER JOIN messages ON messages.id = pins.message_id AND messages.channel_id = ?", channelID).
 		Find(&pins).

@@ -205,7 +205,7 @@ func (repo *Repository) GetMessageByID(ctx context.Context, messageID uuid.UUID)
 		return nil, repository.ErrNotFound
 	}
 	message := &model.Message{}
-	if err := repo.db.WithContext(ctx).Scopes(messagePreloads).Where(&model.Message{ID: messageID}).Take(message).Error; err != nil {
+	if err := repo.DB(ctx).Scopes(messagePreloads).Where(&model.Message{ID: messageID}).Take(message).Error; err != nil {
 		return nil, convertError(err)
 	}
 	return message, nil

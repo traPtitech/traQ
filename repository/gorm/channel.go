@@ -358,7 +358,7 @@ func (repo *Repository) GetChannel(ctx context.Context, channelID uuid.UUID) (*m
 		return nil, repository.ErrNotFound
 	}
 	var ch model.Channel
-	if err := repo.db.WithContext(ctx).First(&ch, &model.Channel{ID: channelID}).Error; err != nil {
+	if err := repo.DB(ctx).First(&ch, &model.Channel{ID: channelID}).Error; err != nil {
 		return nil, convertError(err)
 	}
 	return &ch, nil

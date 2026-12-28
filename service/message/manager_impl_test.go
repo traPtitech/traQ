@@ -7,12 +7,14 @@ import (
 
 	"github.com/gofrs/uuid"
 	"github.com/golang/mock/gomock"
+	"github.com/leandro-lugaresi/hub"
 	"github.com/stretchr/testify/assert"
 	"go.uber.org/zap"
 
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/service/channel/mock_channel"
+	"github.com/traPtitech/traQ/testutils"
 	"github.com/traPtitech/traQ/utils/optional"
 )
 
@@ -21,7 +23,7 @@ func setupM(ctrl *gomock.Controller) (Manager, *mock_channel.MockManager, *Repo,
 	tree := mock_channel.NewMockTree(ctrl)
 	cm.EXPECT().PublicChannelTree(gomock.Any()).Return(tree).AnyTimes()
 	repo := NewMockRepo(ctrl)
-	m, _ := NewMessageManager(repo, cm, zap.NewNop())
+	m, _ := NewMessageManager(repo, cm, zap.NewNop(), &testutils.TransactionManager{}, hub.New())
 	return m, cm, repo, tree
 }
 
@@ -599,7 +601,7 @@ func TestManager_RemoveStamps(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			cm := mock_channel.NewMockManager(ctrl)
 			repo := NewMockRepo(ctrl)
-			m, err := NewMessageManager(repo, cm, zap.NewNop())
+			m, err := NewMessageManager(repo, cm, zap.NewNop(), &testutils.TransactionManager{}, hub.New())
 			assert.NoError(t, err)
 			ctx := context.Background()
 

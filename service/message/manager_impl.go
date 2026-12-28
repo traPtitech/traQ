@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/gofrs/uuid"
+	"github.com/leandro-lugaresi/hub"
 	"github.com/motoki317/sc"
 	"github.com/samber/lo"
 	"go.uber.org/zap"
@@ -22,33 +23,41 @@ const (
 	cacheTTL  = time.Minute
 )
 
-const PinLimit = 100 // ピン留めの上限数
-
 type manager struct {
 	CM channel.Manager
 	R  repository.Repository
 	L  *zap.Logger
 	P  sync.WaitGroup
 
+	tx    repository.TransactionManager
+	hub   *hub.Hub
 	cache *sc.Cache[uuid.UUID, *message]
 }
 
-func NewMessageManager(repo repository.Repository, cm channel.Manager, logger *zap.Logger) (Manager, error) {
-	return &manager{
-		CM: cm,
-		R:  repo,
-		L:  logger.Named("message_manager"),
-		cache: sc.NewMust(func(ctx context.Context, key uuid.UUID) (*message, error) {
-			m, err := repo.GetMessageByID(ctx, key)
-			if err != nil {
-				if err == repository.ErrNotFound {
-					return nil, ErrNotFound
-				}
-				return nil, fmt.Errorf("failed to GetMessageByID: %w", err)
-			}
-			return &message{Model: m}, nil
-		}, cacheTTL, cacheTTL*2, sc.With2QBackend(cacheSize)),
-	}, nil
+func NewMessageManager(repo repository.Repository, cm channel.Manager, logger *zap.Logger, tx repository.TransactionManager, h *hub.Hub) (Manager, error) {
+	m := &manager{
+		CM:  cm,
+		R:   repo,
+		L:   logger.Named("message_manager"),
+		tx:  tx,
+		hub: h,
+	}
+	m.cache = sc.NewMust(m.loadMessage, cacheTTL, cacheTTL*2, sc.With2QBackend(cacheSize))
+	return m, nil
+}
+
+func (m *manager) loadMessage(ctx context.Context, id uuid.UUID) (*message, error) {
+	if id == uuid.Nil {
+		return nil, ErrNotFound
+	}
+	msg, err := m.R.GetMessageByID(ctx, id)
+	if err != nil {
+		if err == repository.ErrNotFound {
+			return nil, ErrNotFound
+		}
+		return nil, fmt.Errorf("failed to GetMessageByID: %w", err)
+	}
+	return &message{Model: msg}, nil
 }
 
 func (m *manager) InvalidateCache(id uuid.UUID) {
@@ -209,95 +218,6 @@ func (m *manager) Delete(ctx context.Context, id uuid.UUID) error {
 	}
 	m.cache.Forget(id)
 
-	return nil
-}
-
-func (m *manager) Pin(ctx context.Context, id uuid.UUID, userID uuid.UUID) (*model.Pin, error) {
-	// メッセージ取得
-	msg, err := m.Get(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-
-	// すでにピンされているか
-	if msg.GetPin() != nil {
-		return nil, ErrAlreadyExists
-	}
-
-	// チャンネルがアーカイブされているかどうか確認
-	if archived, err := m.CM.IsArchivedChannel(ctx, msg.GetChannelID()); err != nil {
-		return nil, err
-	} else if archived {
-		return nil, ErrChannelArchived
-	}
-
-	// チャンネルに上限数以上のメッセージがピン留めされていないか確認
-	pins, err := m.R.GetPinnedMessageByChannelID(ctx, msg.GetChannelID())
-	if err != nil {
-		return nil, err
-	}
-	if len(pins) >= PinLimit {
-		return nil, ErrPinLimitExceeded
-	}
-
-	// ピン
-	pin, err := m.R.PinMessage(ctx, id, userID)
-	if err != nil {
-		switch err {
-		case repository.ErrNotFound:
-			return nil, ErrNotFound
-		case repository.ErrAlreadyExists:
-			return nil, ErrAlreadyExists
-		default:
-			return nil, fmt.Errorf("failed to PinMessage: %w", err)
-		}
-	}
-	m.cache.Forget(id)
-
-	// ロギング
-	m.recordChannelEvent(pin.Message.ChannelID, model.ChannelEventPinAdded, model.ChannelEventDetail{
-		"userId":    userID,
-		"messageId": pin.MessageID,
-	}, pin.CreatedAt)
-	return pin, nil
-}
-
-func (m *manager) Unpin(ctx context.Context, id uuid.UUID, userID uuid.UUID) error {
-	// メッセージ取得
-	msg, err := m.Get(ctx, id)
-	if err != nil {
-		return err
-	}
-
-	// ピンがあるかどうか
-	if msg.GetPin() == nil {
-		return ErrNotFound
-	}
-
-	// チャンネルがアーカイブされているかどうか確認
-	if archived, err := m.CM.IsArchivedChannel(ctx, msg.GetChannelID()); err != nil {
-		return err
-	} else if archived {
-		return ErrChannelArchived
-	}
-
-	// ピン外し
-	pin, err := m.R.UnpinMessage(ctx, id)
-	if err != nil {
-		switch err {
-		case repository.ErrNotFound:
-			return ErrNotFound
-		default:
-			return fmt.Errorf("failed to UnpinMessage: %w", err)
-		}
-	}
-	m.cache.Forget(id)
-
-	// ロギング
-	m.recordChannelEvent(pin.Message.ChannelID, model.ChannelEventPinRemoved, model.ChannelEventDetail{
-		"userId":    userID,
-		"messageId": pin.MessageID,
-	}, time.Now())
 	return nil
 }
 

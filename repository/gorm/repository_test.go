@@ -228,7 +228,10 @@ func mustAddTagToUser(t *testing.T, repo repository.Repository, userID, tagID uu
 
 func mustMakePin(t *testing.T, repo repository.Repository, messageID, userID uuid.UUID) {
 	t.Helper()
-	_, err := repo.PinMessage(context.TODO(), messageID, userID)
+	err := NewTransactionManager(getDB(repo)).WithinTransaction(t.Context(), func(ctx context.Context) error {
+		_, err := repo.PinMessage(ctx, messageID, userID)
+		return err
+	})
 	require.NoError(t, err)
 }
 

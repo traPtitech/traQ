@@ -32,6 +32,7 @@ import (
 
 func newServer(hub *hub.Hub, db *gorm.DB, repo repository.Repository, fs storage.FileStorage, logger *zap.Logger, c *Config) (*Server, error) {
 	wire.Build(
+		gormrepo.NewTransactionManager,
 		bot.NewService,
 		channel.InitChannelManager,
 		file.InitFileManager,
@@ -52,7 +53,6 @@ func newServer(hub *hub.Hub, db *gorm.DB, repo repository.Repository, fs storage
 		webrtcv3.NewManager,
 		ws.NewStreamer,
 		botWS.NewStreamer,
-		gormrepo.NewTransactionManager,
 		gormrepo.NewSessionRepository,
 		wire.Bind(new(session.Repository), new(*gormrepo.SessionRepository)),
 		session.NewService,
