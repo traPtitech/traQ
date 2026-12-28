@@ -232,6 +232,21 @@ func TestGormRepository_UpdateChannel_NameConflict(t *testing.T) {
 	})
 }
 
+func assertThreadUpdated(t *testing.T, events <-chan hub.Message, ch *model.Channel, parentMessageID uuid.UUID) {
+	t.Helper()
+	// Hub.Publish は同期的に配信するため、待機せずに確認できる。
+	select {
+	case ev := <-events:
+		require.Equal(t, event.ThreadUpdated, ev.Name)
+		assert.Equal(t, event.ThreadUpdatedPayload{
+			ChannelID: ch.ID,
+			Thread:    &model.Thread{ChannelID: ch.ID, MessageID: parentMessageID, Channel: ch},
+		}, event.MustPayload[event.ThreadUpdatedPayload](ev.Fields))
+	default:
+		t.Fatal("THREAD_UPDATED was not published")
+	}
+}
+
 func TestGormRepository_UpdateThread(t *testing.T) {
 	t.Parallel()
 
@@ -265,19 +280,8 @@ func TestGormRepository_UpdateThread(t *testing.T) {
 		assert.Equal(t, stored, updated)
 		assert.Equal(t, "renamed", stored.Name)
 
-		// Hub.Publishは同期的に配信するため、待機せずに確認できる。
-		select {
-		case ev := <-sub.Receiver:
-			assert.Equal(t, event.ThreadUpdated, ev.Name)
-			assert.Equal(t, hub.Fields{"channel_id": thread.ChannelID}, ev.Fields)
-		default:
-			t.Fatal("THREAD_UPDATED was not published")
-		}
-		select {
-		case ev := <-sub.Receiver:
-			t.Fatalf("unexpected event: %+v", ev)
-		default:
-		}
+		assertThreadUpdated(t, sub.Receiver, stored, message.ID)
+		assert.Empty(t, sub.Receiver)
 	})
 
 	t.Run("success archive", func(t *testing.T) {
@@ -310,19 +314,8 @@ func TestGormRepository_UpdateThread(t *testing.T) {
 		assert.Equal(t, stored, updated)
 		assert.False(t, stored.IsVisible)
 
-		// Hub.Publishは同期的に配信するため、待機せずに確認できる。
-		select {
-		case ev := <-sub.Receiver:
-			assert.Equal(t, event.ThreadUpdated, ev.Name)
-			assert.Equal(t, hub.Fields{"channel_id": thread.ChannelID}, ev.Fields)
-		default:
-			t.Fatal("THREAD_UPDATED was not published")
-		}
-		select {
-		case ev := <-sub.Receiver:
-			t.Fatalf("unexpected event: %+v", ev)
-		default:
-		}
+		assertThreadUpdated(t, sub.Receiver, stored, message.ID)
+		assert.Empty(t, sub.Receiver)
 	})
 
 	t.Run("success unarchive", func(t *testing.T) {
@@ -355,19 +348,8 @@ func TestGormRepository_UpdateThread(t *testing.T) {
 		assert.Equal(t, stored, updated)
 		assert.True(t, stored.IsVisible)
 
-		// Hub.Publishは同期的に配信するため、待機せずに確認できる。
-		select {
-		case ev := <-sub.Receiver:
-			assert.Equal(t, event.ThreadUpdated, ev.Name)
-			assert.Equal(t, hub.Fields{"channel_id": thread.ChannelID}, ev.Fields)
-		default:
-			t.Fatal("THREAD_UPDATED was not published")
-		}
-		select {
-		case ev := <-sub.Receiver:
-			t.Fatalf("unexpected event: %+v", ev)
-		default:
-		}
+		assertThreadUpdated(t, sub.Receiver, stored, message.ID)
+		assert.Empty(t, sub.Receiver)
 	})
 
 	t.Run("duplicate sibling channel name", func(t *testing.T) {
@@ -426,6 +408,35 @@ func TestGormRepository_UpdateThread(t *testing.T) {
 		default:
 		}
 	})
+}
+
+func TestRepositoryImpl_ArchiveChannels_ThreadUpdated(t *testing.T) {
+	t.Parallel()
+	base, _, _, user := setupWithUser(t, common, false)
+	repo := *base.(*Repository)
+	repo.hub = hub.New()
+	t.Cleanup(repo.hub.Close)
+
+	parent := mustMakeChannel(t, &repo, rand)
+	message := mustMakeMessage(t, &repo, user.GetID(), parent.ID)
+	thread, err := repo.CreateThread(t.Context(), model.Channel{
+		Name: "thread", ParentID: parent.ID, CreatorID: user.GetID(), UpdaterID: user.GetID(), IsVisible: true,
+	}, model.Thread{MessageID: message.ID})
+	require.NoError(t, err)
+
+	sub := repo.hub.Subscribe(8, event.ThreadUpdated, event.ChannelUpdated)
+	changed, err := repo.ArchiveChannels(t.Context(), []uuid.UUID{parent.ID})
+	require.NoError(t, err)
+	require.Len(t, changed, 2)
+	require.Len(t, sub.Receiver, 2)
+	ev := <-sub.Receiver
+	require.Equal(t, event.ChannelUpdated, ev.Name)
+	assert.Equal(t, parent.ID, event.MustPayload[event.ChannelUpdatedPayload](ev.Fields).ChannelID)
+	stored, err := repo.GetChannel(t.Context(), thread.ChannelID)
+	require.NoError(t, err)
+	assert.False(t, stored.IsVisible)
+	assert.Equal(t, stored, changed[1])
+	assertThreadUpdated(t, sub.Receiver, stored, message.ID)
 }
 
 func TestRepositoryImpl_ArchiveChannelsConcurrently(t *testing.T) {
@@ -955,6 +966,12 @@ func TestGormRepository_CreateThreadSubscriptions(t *testing.T) {
 		select {
 		case ev := <-sub.Receiver:
 			assert.Equal(t, event.ThreadCreated, ev.Name)
+			created := event.MustPayload[event.ThreadCreatedPayload](ev.Fields)
+			assert.Equal(t, thread.ChannelID, created.ChannelID)
+			require.NotNil(t, created.Thread)
+			assert.NotSame(t, thread, created.Thread)
+			assert.Equal(t, message.ID, created.Thread.MessageID)
+			assert.Equal(t, thread.Channel, created.Thread.Channel)
 		default:
 			t.Fatal("thread creation event was not published")
 		}

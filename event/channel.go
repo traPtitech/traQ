@@ -18,6 +18,22 @@ type ChannelCreatedPayload struct {
 
 func (ChannelCreatedPayload) TopicName() string { return ChannelCreated }
 
+// ThreadCreatedPayload ThreadCreated のペイロード
+type ThreadCreatedPayload struct {
+	ChannelID uuid.UUID     `hub:"channel_id"`
+	Thread    *model.Thread `hub:"thread"` // Channel は設定済み
+}
+
+func (ThreadCreatedPayload) TopicName() string { return ThreadCreated }
+
+// ThreadUpdatedPayload ThreadUpdated のペイロード
+type ThreadUpdatedPayload struct {
+	ChannelID uuid.UUID     `hub:"channel_id"`
+	Thread    *model.Thread `hub:"thread"` // Channel は設定済み
+}
+
+func (ThreadUpdatedPayload) TopicName() string { return ThreadUpdated }
+
 // ChannelUpdatedPayload ChannelUpdated のペイロード
 type ChannelUpdatedPayload struct {
 	ChannelID uuid.UUID `hub:"channel_id"`
@@ -84,6 +100,8 @@ func (ChannelSubscribersChangedPayload) TopicName() string { return ChannelSubsc
 
 var (
 	_ Payload = ChannelCreatedPayload{}
+	_ Payload = ThreadCreatedPayload{}
+	_ Payload = ThreadUpdatedPayload{}
 	_ Payload = ChannelUpdatedPayload{}
 	_ Payload = ChannelTopicUpdatedPayload{}
 	_ Payload = ChannelDeletedPayload{}

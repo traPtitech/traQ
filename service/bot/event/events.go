@@ -31,6 +31,18 @@ const (
 	ChannelTopicChanged model.BotEventType = "CHANNEL_TOPIC_CHANGED"
 	// ThreadCreated スレッド作成イベント
 	ThreadCreated model.BotEventType = "THREAD_CREATED"
+	// ThreadUpdated スレッド更新イベント
+	ThreadUpdated model.BotEventType = "THREAD_UPDATED"
+	// ThreadJoined スレッド参加イベント
+	ThreadJoined model.BotEventType = "THREAD_JOINED"
+	// ThreadLeft スレッド退出イベント
+	ThreadLeft model.BotEventType = "THREAD_LEFT"
+	// ThreadMessageCreated スレッド内メッセージ作成イベント
+	ThreadMessageCreated model.BotEventType = "THREAD_MESSAGE_CREATED"
+	// ThreadMessageUpdated スレッド内メッセージ編集イベント
+	ThreadMessageUpdated model.BotEventType = "THREAD_MESSAGE_UPDATED"
+	// ThreadMessageDeleted スレッド内メッセージ削除イベント
+	ThreadMessageDeleted model.BotEventType = "THREAD_MESSAGE_DELETED"
 	// UserCreated ユーザー作成イベント
 	UserCreated model.BotEventType = "USER_CREATED"
 	// UserActivated ユーザー凍結解除イベント
@@ -83,6 +95,12 @@ func init() {
 		ChannelCreated,
 		ChannelTopicChanged,
 		ThreadCreated,
+		ThreadUpdated,
+		ThreadJoined,
+		ThreadLeft,
+		ThreadMessageCreated,
+		ThreadMessageUpdated,
+		ThreadMessageDeleted,
 		UserCreated,
 		UserActivated,
 		StampCreated,
