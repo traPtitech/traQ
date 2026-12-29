@@ -120,7 +120,7 @@ func (repo *Repository) IsFileAccessible(ctx context.Context, fileID, userID uui
 	}
 	err := repo.db.WithContext(ctx).
 		Model(&model.FileACLEntry{}).
-		Select("COUNT(allow = TRUE OR NULL) AS allow, COUNT(allow = FALSE OR NULL) AS deny").
+		Select("COUNT(allow = TRUE OR NULL) AS allow, COUNT(allow = FALSE OR NULL) AS `deny`").
 		Where("file_id = ? AND user_id IN (?)", fileID, []uuid.UUID{userID, uuid.Nil}).
 		Scan(&result).
 		Error
