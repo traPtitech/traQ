@@ -1241,14 +1241,30 @@ func TestManagerImpl_GetThreadChannels(t *testing.T) {
 
 	repo := mock_repository.NewMockChannelRepository(gomock.NewController(t))
 	cm := initCM(t, repo)
-	query := repository.ThreadChannelsQuery{ParentID: mustGenerateUUID(), Limit: 20, Sort: repository.ThreadChannelSortCreatedAtDesc}
+	query := ThreadChannelsQuery{
+		ParentID:        mustGenerateUUID(),
+		IncludeArchived: true,
+		Limit:           10,
+		Offset:          5,
+		Sort:            ThreadChannelSortCreatedAtAsc,
+	}
 	_, err := cm.GetThreadChannels(t.Context(), query)
 	require.ErrorIs(t, err, ErrInvalidParentChannel)
 
 	query.ParentID = cEK
-	repo.EXPECT().GetThreadChannels(gomock.Any(), query).Return(nil, context.Canceled)
+	repo.EXPECT().GetThreadChannels(gomock.Any(), repository.ThreadChannelsQuery{
+		ParentID:        cEK,
+		IncludeArchived: true,
+		Limit:           10,
+		Offset:          5,
+		CreatedAtOrder:  repository.SortOrderAsc,
+	}).Return(nil, context.Canceled)
 	_, err = cm.GetThreadChannels(t.Context(), query)
 	require.ErrorIs(t, err, context.Canceled)
+
+	query.Sort = 0
+	_, err = cm.GetThreadChannels(t.Context(), query)
+	require.ErrorIs(t, err, ErrInvalidThreadSort)
 }
 
 func TestManagerImpl_UpdateChannel(t *testing.T) {
@@ -1265,7 +1281,7 @@ func TestManagerImpl_UpdateChannel(t *testing.T) {
 			Return(nil, repository.ErrNotFound).
 			AnyTimes()
 
-		err := cm.UpdateChannel(context.TODO(), cNotFound, repository.UpdateChannelArgs{Topic: optional.From("test")})
+		err := cm.UpdateChannel(context.TODO(), cNotFound, UpdateChannelArgs{Topic: optional.From("test")})
 		assert.EqualError(t, err, ErrChannelNotFound.Error())
 	})
 
@@ -1275,7 +1291,7 @@ func TestManagerImpl_UpdateChannel(t *testing.T) {
 		repo := mock_repository.NewMockChannelRepository(ctrl)
 		cm := initCM(t, repo)
 
-		err := cm.UpdateChannel(context.TODO(), cA, repository.UpdateChannelArgs{Name: optional.From("e")})
+		err := cm.UpdateChannel(context.TODO(), cA, UpdateChannelArgs{Name: optional.From("e")})
 		assert.EqualError(t, err, ErrChannelNameConflicts.Error())
 	})
 
@@ -1289,7 +1305,7 @@ func TestManagerImpl_UpdateChannel(t *testing.T) {
 			UpdateChannel(gomock.Any(), cA, gomock.Any()).
 			Return(nil, fmt.Errorf("duplicate: %w", repository.ErrAlreadyExists))
 
-		err := cm.UpdateChannel(context.TODO(), cA, repository.UpdateChannelArgs{Name: optional.From("new-name")})
+		err := cm.UpdateChannel(context.TODO(), cA, UpdateChannelArgs{Name: optional.From("new-name")})
 		assert.EqualError(t, err, ErrChannelNameConflicts.Error())
 	})
 
@@ -1299,7 +1315,7 @@ func TestManagerImpl_UpdateChannel(t *testing.T) {
 		repo := mock_repository.NewMockChannelRepository(ctrl)
 		cm := initCM(t, repo)
 
-		err := cm.UpdateChannel(context.TODO(), cA, repository.UpdateChannelArgs{Name: optional.From("あああ")})
+		err := cm.UpdateChannel(context.TODO(), cA, UpdateChannelArgs{Name: optional.From("あああ")})
 		assert.EqualError(t, err, ErrInvalidChannelName.Error())
 	})
 
@@ -1309,7 +1325,7 @@ func TestManagerImpl_UpdateChannel(t *testing.T) {
 		repo := mock_repository.NewMockChannelRepository(ctrl)
 		cm := initCM(t, repo)
 
-		err := cm.UpdateChannel(context.TODO(), cA, repository.UpdateChannelArgs{Parent: optional.From(cNotFound)})
+		err := cm.UpdateChannel(context.TODO(), cA, UpdateChannelArgs{Parent: optional.From(cNotFound)})
 		assert.EqualError(t, err, ErrInvalidParentChannel.Error())
 	})
 
@@ -1319,7 +1335,7 @@ func TestManagerImpl_UpdateChannel(t *testing.T) {
 		repo := mock_repository.NewMockChannelRepository(ctrl)
 		cm := initCM(t, repo)
 
-		err := cm.UpdateChannel(context.TODO(), cA, repository.UpdateChannelArgs{Parent: optional.From(cABBC)})
+		err := cm.UpdateChannel(context.TODO(), cA, UpdateChannelArgs{Parent: optional.From(cABBC)})
 		assert.EqualError(t, err, ErrInvalidParentChannel.Error())
 	})
 
@@ -1329,7 +1345,7 @@ func TestManagerImpl_UpdateChannel(t *testing.T) {
 		repo := mock_repository.NewMockChannelRepository(ctrl)
 		cm := initCM(t, repo)
 
-		err := cm.UpdateChannel(context.TODO(), cA, repository.UpdateChannelArgs{Parent: optional.From(cABCE)})
+		err := cm.UpdateChannel(context.TODO(), cA, UpdateChannelArgs{Parent: optional.From(cABCE)})
 		assert.EqualError(t, err, ErrTooDeepChannel.Error())
 	})
 
@@ -1339,7 +1355,7 @@ func TestManagerImpl_UpdateChannel(t *testing.T) {
 		repo := mock_repository.NewMockChannelRepository(ctrl)
 		cm := initCM(t, repo)
 
-		err := cm.UpdateChannel(context.TODO(), cA, repository.UpdateChannelArgs{Parent: optional.From(cEF)})
+		err := cm.UpdateChannel(context.TODO(), cA, UpdateChannelArgs{Parent: optional.From(cEF)})
 		assert.EqualError(t, err, ErrTooDeepChannel.Error())
 	})
 
@@ -1355,7 +1371,7 @@ func TestManagerImpl_UpdateChannel(t *testing.T) {
 			Return(nil, mockErr).
 			AnyTimes()
 
-		err := cm.UpdateChannel(context.TODO(), cA, repository.UpdateChannelArgs{Topic: optional.From("test")})
+		err := cm.UpdateChannel(context.TODO(), cA, UpdateChannelArgs{Topic: optional.From("test")})
 		if assert.Error(t, err) {
 			assert.Equal(t, mockErr, errors.Unwrap(err))
 		}
@@ -1366,12 +1382,12 @@ func TestManagerImpl_UpdateChannel(t *testing.T) {
 
 		cases := []struct {
 			ID   uuid.UUID
-			Args func(uuidVersion int) repository.UpdateChannelArgs
+			Args func(uuidVersion int) UpdateChannelArgs
 		}{
 			{
 				ID: cA,
-				Args: func(uuidVersion int) repository.UpdateChannelArgs {
-					return repository.UpdateChannelArgs{
+				Args: func(uuidVersion int) UpdateChannelArgs {
+					return UpdateChannelArgs{
 						UpdaterID: mustGenerateUUID(uuidVersion),
 						Topic:     optional.From(""),
 					}
@@ -1379,8 +1395,8 @@ func TestManagerImpl_UpdateChannel(t *testing.T) {
 			},
 			{
 				ID: cA,
-				Args: func(uuidVersion int) repository.UpdateChannelArgs {
-					return repository.UpdateChannelArgs{
+				Args: func(uuidVersion int) UpdateChannelArgs {
+					return UpdateChannelArgs{
 						UpdaterID:  mustGenerateUUID(uuidVersion),
 						Visibility: optional.From(true),
 					}
@@ -1388,8 +1404,8 @@ func TestManagerImpl_UpdateChannel(t *testing.T) {
 			},
 			{
 				ID: cA,
-				Args: func(uuidVersion int) repository.UpdateChannelArgs {
-					return repository.UpdateChannelArgs{
+				Args: func(uuidVersion int) UpdateChannelArgs {
+					return UpdateChannelArgs{
 						UpdaterID:          mustGenerateUUID(uuidVersion),
 						ForcedNotification: optional.From(true),
 					}
@@ -1397,8 +1413,8 @@ func TestManagerImpl_UpdateChannel(t *testing.T) {
 			},
 			{
 				ID: cABBC,
-				Args: func(uuidVersion int) repository.UpdateChannelArgs {
-					return repository.UpdateChannelArgs{
+				Args: func(uuidVersion int) UpdateChannelArgs {
+					return UpdateChannelArgs{
 						UpdaterID: mustGenerateUUID(uuidVersion),
 						Parent:    optional.From(pubChannelRootUUID),
 					}
@@ -1406,8 +1422,8 @@ func TestManagerImpl_UpdateChannel(t *testing.T) {
 			},
 			{
 				ID: cABCE,
-				Args: func(uuidVersion int) repository.UpdateChannelArgs {
-					return repository.UpdateChannelArgs{
+				Args: func(uuidVersion int) UpdateChannelArgs {
+					return UpdateChannelArgs{
 						UpdaterID: mustGenerateUUID(uuidVersion),
 						Parent:    optional.From(cABCD),
 					}
@@ -1415,8 +1431,8 @@ func TestManagerImpl_UpdateChannel(t *testing.T) {
 			},
 			{
 				ID: cEFGHI,
-				Args: func(uuidVersion int) repository.UpdateChannelArgs {
-					return repository.UpdateChannelArgs{
+				Args: func(uuidVersion int) UpdateChannelArgs {
+					return UpdateChannelArgs{
 						UpdaterID:          mustGenerateUUID(uuidVersion),
 						Name:               optional.From("test"),
 						Topic:              optional.From("test"),
@@ -1505,7 +1521,7 @@ func TestManagerImpl_UpdateChannel(t *testing.T) {
 						}
 
 						repo.EXPECT().
-							UpdateChannel(gomock.Any(), c.ID, args).
+							UpdateChannel(gomock.Any(), c.ID, repository.UpdateChannelArgs(args)).
 							Return(&newChan, nil).
 							Times(1)
 
@@ -1536,9 +1552,9 @@ func TestManagerImpl_UpdateChannel(t *testing.T) {
 		cm.T.nodes[cA].visibleThreadCount = 1
 		cm.T.nodes[cA].totalThreadCount = 2
 
-		args := repository.UpdateChannelArgs{Topic: optional.From("updated topic")}
+		args := UpdateChannelArgs{Topic: optional.From("updated topic")}
 		repo.EXPECT().
-			UpdateChannel(gomock.Any(), cA, args).
+			UpdateChannel(gomock.Any(), cA, repository.UpdateChannelArgs(args)).
 			Return(&model.Channel{
 				ID:        cA,
 				Name:      "a",
@@ -1570,7 +1586,7 @@ func TestManagerImpl_UpdateThread(t *testing.T) {
 		repo := mock_repository.NewMockChannelRepository(gomock.NewController(t))
 		cm := initCM(t, repo)
 		thread := &model.Channel{ID: cEKL, ParentID: cEK, Type: model.ChannelTypeThread, Name: "thread", IsVisible: true}
-		for _, args := range []repository.UpdateThreadArgs{
+		for _, args := range []UpdateThreadArgs{
 			{},
 			{Name: optional.From(thread.Name)},
 			{Visibility: optional.From(thread.IsVisible)},
@@ -1588,7 +1604,7 @@ func TestManagerImpl_UpdateThread(t *testing.T) {
 		cm := initCM(t, repo)
 		repo.EXPECT().GetChannel(gomock.Any(), cEKL).Return(nil, fmt.Errorf("lookup: %w", repository.ErrNotFound))
 
-		err := cm.UpdateThread(t.Context(), cEKL, repository.UpdateThreadArgs{})
+		err := cm.UpdateThread(t.Context(), cEKL, UpdateThreadArgs{})
 		require.ErrorIs(t, err, ErrChannelNotFound)
 	})
 
@@ -1599,7 +1615,7 @@ func TestManagerImpl_UpdateThread(t *testing.T) {
 		dbErr := errors.New("database unavailable")
 		repo.EXPECT().GetChannel(gomock.Any(), cEKL).Return(nil, dbErr)
 
-		err := cm.UpdateThread(t.Context(), cEKL, repository.UpdateThreadArgs{})
+		err := cm.UpdateThread(t.Context(), cEKL, UpdateThreadArgs{})
 		require.ErrorIs(t, err, dbErr)
 		require.EqualError(t, err, "failed to GetChannel: database unavailable")
 	})
@@ -1609,7 +1625,7 @@ func TestManagerImpl_UpdateThread(t *testing.T) {
 		ctrl := gomock.NewController(t)
 		repo := mock_repository.NewMockChannelRepository(ctrl)
 		cm := initCM(t, repo)
-		args := repository.UpdateThreadArgs{Name: optional.From("a/b")}
+		args := UpdateThreadArgs{Name: optional.From("a/b")}
 
 		err := cm.UpdateThread(context.Background(), cEKL, args)
 		require.ErrorIs(t, err, ErrInvalidChannelName)
@@ -1620,8 +1636,8 @@ func TestManagerImpl_UpdateThread(t *testing.T) {
 		ctrl := gomock.NewController(t)
 		repo := mock_repository.NewMockChannelRepository(ctrl)
 		cm := initCM(t, repo)
-		args := repository.UpdateThreadArgs{Name: optional.From("duplicate")}
-		repo.EXPECT().UpdateThread(gomock.Any(), cEKL, args).
+		args := UpdateThreadArgs{Name: optional.From("duplicate")}
+		repo.EXPECT().UpdateThread(gomock.Any(), cEKL, repository.UpdateThreadArgs(args)).
 			Return(nil, repository.ErrAlreadyExists)
 
 		repo.EXPECT().
@@ -1652,7 +1668,7 @@ func TestManagerImpl_UpdateThread(t *testing.T) {
 		cm.T.updateSingle(thread.ID, thread)
 		cm.T.Unlock()
 
-		args := repository.UpdateThreadArgs{
+		args := UpdateThreadArgs{
 			UpdaterID:  mustGenerateUUID(),
 			Name:       optional.From("renamed"),
 			Visibility: optional.From(true),
@@ -1683,7 +1699,7 @@ func TestManagerImpl_UpdateThread(t *testing.T) {
 		cm.T.nodes[cEK].totalThreadCount = 2
 		cm.T.Unlock()
 
-		args := repository.UpdateThreadArgs{
+		args := UpdateThreadArgs{
 			UpdaterID:  mustGenerateUUID(),
 			Name:       optional.From("renamed"),
 			Visibility: optional.From(true),
@@ -1694,7 +1710,7 @@ func TestManagerImpl_UpdateThread(t *testing.T) {
 			GetChannel(gomock.Any(), cEKL).
 			Return(thread, nil)
 		repo.EXPECT().
-			UpdateThread(gomock.Any(), cEKL, args).
+			UpdateThread(gomock.Any(), cEKL, repository.UpdateThreadArgs(args)).
 			Return(&updated, nil)
 		repo.EXPECT().
 			RecordChannelEvent(gomock.Any(), cEKL, gomock.Any(), gomock.Any(), gomock.Any()).
@@ -1723,7 +1739,7 @@ func TestManagerImpl_UpdateThread(t *testing.T) {
 		cm.T.updateSingle(thread.ID, thread)
 		cm.T.Unlock()
 
-		args := repository.UpdateThreadArgs{
+		args := UpdateThreadArgs{
 			UpdaterID:  mustGenerateUUID(),
 			Name:       optional.From("renamed"),
 			Visibility: optional.From(false),
@@ -1754,7 +1770,7 @@ func TestManagerImpl_UpdateThread(t *testing.T) {
 		cm.T.nodes[cEK].totalThreadCount = 2
 		cm.T.Unlock()
 
-		args := repository.UpdateThreadArgs{
+		args := UpdateThreadArgs{
 			UpdaterID:  mustGenerateUUID(),
 			Name:       optional.From("renamed"),
 			Visibility: optional.From(false),
@@ -1765,7 +1781,7 @@ func TestManagerImpl_UpdateThread(t *testing.T) {
 			GetChannel(gomock.Any(), cEKL).
 			Return(thread, nil)
 		repo.EXPECT().
-			UpdateThread(gomock.Any(), cEKL, args).
+			UpdateThread(gomock.Any(), cEKL, repository.UpdateThreadArgs(args)).
 			Return(&updated, nil)
 		repo.EXPECT().
 			RecordChannelEvent(gomock.Any(), cEKL, gomock.Any(), gomock.Any(), gomock.Any()).
@@ -1794,7 +1810,7 @@ func TestManagerImpl_UpdateThread(t *testing.T) {
 		cm.T.updateSingle(thread.ID, thread)
 		cm.T.Unlock()
 
-		args := repository.UpdateThreadArgs{
+		args := UpdateThreadArgs{
 			UpdaterID:  mustGenerateUUID(),
 			Name:       optional.From("renamed"),
 			Visibility: optional.Of[bool]{},
@@ -1825,7 +1841,7 @@ func TestManagerImpl_UpdateThread(t *testing.T) {
 		cm.T.nodes[cEK].totalThreadCount = 2
 		cm.T.Unlock()
 
-		args := repository.UpdateThreadArgs{
+		args := UpdateThreadArgs{
 			UpdaterID:  mustGenerateUUID(),
 			Name:       optional.From("renamed"),
 			Visibility: optional.Of[bool]{},
@@ -1836,7 +1852,7 @@ func TestManagerImpl_UpdateThread(t *testing.T) {
 			GetChannel(gomock.Any(), cEKL).
 			Return(thread, nil)
 		repo.EXPECT().
-			UpdateThread(gomock.Any(), cEKL, args).
+			UpdateThread(gomock.Any(), cEKL, repository.UpdateThreadArgs(args)).
 			Return(&updated, nil)
 		repo.EXPECT().
 			RecordChannelEvent(gomock.Any(), cEKL, gomock.Any(), gomock.Any(), gomock.Any()).
@@ -1863,7 +1879,7 @@ func TestManagerImpl_UpdateThread(t *testing.T) {
 			Type:      model.ChannelTypeThread,
 			IsVisible: true,
 		}
-		args := repository.UpdateThreadArgs{Visibility: optional.From(false)}
+		args := UpdateThreadArgs{Visibility: optional.From(false)}
 		repo.EXPECT().
 			GetChannel(gomock.Any(), cEKL).
 			DoAndReturn(func(context.Context, uuid.UUID) (*model.Channel, error) {
@@ -1872,7 +1888,7 @@ func TestManagerImpl_UpdateThread(t *testing.T) {
 			}).
 			Times(2)
 		repo.EXPECT().
-			UpdateThread(gomock.Any(), cEKL, args).
+			UpdateThread(gomock.Any(), cEKL, repository.UpdateThreadArgs(args)).
 			DoAndReturn(func(context.Context, uuid.UUID, repository.UpdateThreadArgs) (*model.Channel, error) {
 				thread.IsVisible = false
 				current := thread

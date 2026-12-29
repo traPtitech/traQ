@@ -137,7 +137,7 @@ func (m *managerImpl) CreatePublicChannel(ctx context.Context, name string, pare
 	return ch, nil
 }
 
-func (m *managerImpl) UpdateChannel(ctx context.Context, id uuid.UUID, args repository.UpdateChannelArgs) error {
+func (m *managerImpl) UpdateChannel(ctx context.Context, id uuid.UUID, args UpdateChannelArgs) error {
 	ch, err := m.GetChannel(ctx, id)
 	if err != nil {
 		return ErrChannelNotFound
@@ -245,7 +245,14 @@ func (m *managerImpl) UpdateChannel(ctx context.Context, id uuid.UUID, args repo
 		}
 	}
 
-	ch, err = m.R.UpdateChannel(ctx, id, args)
+	ch, err = m.R.UpdateChannel(ctx, id, repository.UpdateChannelArgs{
+		UpdaterID:          args.UpdaterID,
+		Name:               args.Name,
+		Topic:              args.Topic,
+		Visibility:         args.Visibility,
+		ForcedNotification: args.ForcedNotification,
+		Parent:             args.Parent,
+	})
 	if err != nil {
 		if errors.Is(err, repository.ErrAlreadyExists) {
 			return ErrChannelNameConflicts
@@ -265,7 +272,7 @@ func (m *managerImpl) UpdateChannel(ctx context.Context, id uuid.UUID, args repo
 	return nil
 }
 
-func (m *managerImpl) UpdateThread(ctx context.Context, id uuid.UUID, args repository.UpdateThreadArgs) error {
+func (m *managerImpl) UpdateThread(ctx context.Context, id uuid.UUID, args UpdateThreadArgs) error {
 	if args.Name.Valid {
 		if err := vd.Validate(args.Name.V, validator.ThreadNameRuleRequired...); err != nil {
 			return ErrInvalidChannelName
@@ -316,7 +323,11 @@ func (m *managerImpl) UpdateThread(ctx context.Context, id uuid.UUID, args repos
 		return nil
 	}
 
-	updatedThread, err := m.R.UpdateThread(ctx, id, args)
+	updatedThread, err := m.R.UpdateThread(ctx, id, repository.UpdateThreadArgs{
+		UpdaterID:  args.UpdaterID,
+		Name:       args.Name,
+		Visibility: args.Visibility,
+	})
 	if err != nil {
 		if errors.Is(err, repository.ErrAlreadyExists) {
 			return ErrChannelNameConflicts
@@ -656,11 +667,28 @@ func (m *managerImpl) CreateThreadChannel(ctx context.Context, name string, pare
 	return th, nil
 }
 
-func (m *managerImpl) GetThreadChannels(ctx context.Context, query repository.ThreadChannelsQuery) ([]*model.Thread, error) {
+func (m *managerImpl) GetThreadChannels(ctx context.Context, query ThreadChannelsQuery) ([]*model.Thread, error) {
 	if !m.IsPublicChannel(ctx, query.ParentID) {
 		return nil, ErrInvalidParentChannel
 	}
-	return m.R.GetThreadChannels(ctx, query)
+
+	var order repository.SortOrder
+	switch query.Sort {
+	case ThreadChannelSortCreatedAtDesc:
+		order = repository.SortOrderDesc
+	case ThreadChannelSortCreatedAtAsc:
+		order = repository.SortOrderAsc
+	default:
+		return nil, ErrInvalidThreadSort
+	}
+
+	return m.R.GetThreadChannels(ctx, repository.ThreadChannelsQuery{
+		ParentID:        query.ParentID,
+		IncludeArchived: query.IncludeArchived,
+		Limit:           query.Limit,
+		Offset:          query.Offset,
+		CreatedAtOrder:  order,
+	})
 }
 
 func (m *managerImpl) IsChannelAccessibleToUser(ctx context.Context, userID, channelID uuid.UUID) (bool, error) {

@@ -15,6 +15,7 @@ import (
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/session"
+	channelsvc "github.com/traPtitech/traQ/service/channel"
 	"github.com/traPtitech/traQ/utils/jwt"
 	"github.com/traPtitech/traQ/utils/optional"
 	random2 "github.com/traPtitech/traQ/utils/random"
@@ -1114,7 +1115,7 @@ func TestHandlers_SetChannelSubscribeLevel(t *testing.T) {
 	ch := env.CreateChannel(t, rand)
 	forced := env.CreateChannel(t, rand)
 	dm := env.CreateDMChannel(t, user.GetID(), user2.GetID())
-	err := env.CM.UpdateChannel(context.TODO(), forced.ID, repository.UpdateChannelArgs{ForcedNotification: optional.From(true)})
+	err := env.CM.UpdateChannel(context.TODO(), forced.ID, channelsvc.UpdateChannelArgs{ForcedNotification: optional.From(true)})
 	require.NoError(t, err)
 	s := env.S(t, user.GetID())
 

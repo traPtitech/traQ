@@ -183,7 +183,7 @@ func (h *Handlers) EditThread(c *echo.Context) error {
 		V:     !req.Archived.V,
 		Valid: req.Archived.Valid,
 	}
-	args := repository.UpdateThreadArgs{
+	args := channel.UpdateThreadArgs{
 		UpdaterID:  userID,
 		Name:       req.Name,
 		Visibility: visibility,
@@ -273,7 +273,7 @@ func (h *Handlers) EditChannel(c *echo.Context) error {
 		}
 	}
 
-	args := repository.UpdateChannelArgs{
+	args := channel.UpdateChannelArgs{
 		UpdaterID:          getRequestUserID(c),
 		Name:               req.Name,
 		ForcedNotification: req.Force,
@@ -349,7 +349,7 @@ func (h *Handlers) EditChannelTopic(c *echo.Context) error {
 		return err
 	}
 
-	if err := h.ChannelManager.UpdateChannel(ctx, ch.ID, repository.UpdateChannelArgs{
+	if err := h.ChannelManager.UpdateChannel(ctx, ch.ID, channel.UpdateChannelArgs{
 		UpdaterID: getRequestUserID(c),
 		Topic:     optional.From(req.Topic),
 	}); err != nil {
@@ -528,34 +528,43 @@ func (h *Handlers) GetChannelPath(c *echo.Context) error {
 	return c.JSON(http.StatusOK, map[string]any{"path": channelPath})
 }
 
+const (
+	threadSortNewest = "createdAt"
+	threadSortOldest = "-createdAt"
+)
+
 type threadChannelsQuery struct {
-	IncludeArchived bool                         `query:"archived"`
-	Limit           int                          `query:"limit"`
-	Offset          int                          `query:"offset"`
-	Sort            repository.ThreadChannelSort `query:"sort"`
+	IncludeArchived bool   `query:"archived"`
+	Limit           int    `query:"limit"`
+	Offset          int    `query:"offset"`
+	Sort            string `query:"sort"`
 }
 
 func (q threadChannelsQuery) Validate() error {
 	return vd.ValidateStruct(&q,
 		vd.Field(&q.Limit, vd.Required, vd.Min(1), vd.Max(100)),
 		vd.Field(&q.Offset, vd.Min(0)),
-		vd.Field(&q.Sort, vd.Required, vd.In(repository.ThreadChannelSortCreatedAtDesc, repository.ThreadChannelSortCreatedAtAsc)),
+		vd.Field(&q.Sort, vd.Required, vd.In(threadSortNewest, threadSortOldest)),
 	)
 }
 
 // GetThreadChannels GET /channels/:channelID/threads
 func (h *Handlers) GetThreadChannels(c *echo.Context) error {
-	req := threadChannelsQuery{Limit: 20, Sort: repository.ThreadChannelSortCreatedAtDesc}
+	req := threadChannelsQuery{Limit: 20, Sort: threadSortNewest}
 	if err := bindAndValidate(c, &req); err != nil {
 		return err
 	}
 
-	threads, err := h.ChannelManager.GetThreadChannels(c.Request().Context(), repository.ThreadChannelsQuery{
+	sort := channel.ThreadChannelSortCreatedAtDesc
+	if req.Sort == threadSortOldest {
+		sort = channel.ThreadChannelSortCreatedAtAsc
+	}
+	threads, err := h.ChannelManager.GetThreadChannels(c.Request().Context(), channel.ThreadChannelsQuery{
 		ParentID:        getParamChannel(c).ID,
 		IncludeArchived: req.IncludeArchived,
 		Limit:           req.Limit,
 		Offset:          req.Offset,
-		Sort:            req.Sort,
+		Sort:            sort,
 	})
 	if errors.Is(err, channel.ErrInvalidParentChannel) {
 		return herror.BadRequest("channel must be public")
