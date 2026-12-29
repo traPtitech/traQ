@@ -656,7 +656,10 @@ func (m *managerImpl) CreateThreadChannel(ctx context.Context, name string, pare
 	return th, nil
 }
 
-func (m *managerImpl) GetThreadChannels(ctx context.Context, query repository.GetThreadChannelQuery) ([]*model.Thread, error) {
+func (m *managerImpl) GetThreadChannels(ctx context.Context, query repository.ThreadChannelsQuery) ([]*model.Thread, error) {
+	if !m.IsPublicChannel(ctx, query.ParentID) {
+		return nil, ErrInvalidParentChannel
+	}
 	return m.R.GetThreadChannels(ctx, query)
 }
 

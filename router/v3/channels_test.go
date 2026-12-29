@@ -725,6 +725,77 @@ func TestHandlers_CreateThreads(t *testing.T) {
 	})
 }
 
+func TestHandlers_GetThreadChannels(t *testing.T) {
+	t.Parallel()
+	env := Setup(t, common1)
+	user := env.CreateUser(t, rand)
+	s := env.S(t, user.GetID())
+	parent := env.CreateChannel(t, rand)
+	other := env.CreateSubchannel(t, parent, rand)
+	env.CreateThread(t, user.GetID(), other.ID)
+
+	older := env.CreateThread(t, user.GetID(), parent.ID)
+	archived := env.CreateThread(t, user.GetID(), parent.ID)
+	newer := env.CreateThread(t, user.GetID(), parent.ID)
+	require.NoError(t, env.CM.UpdateThread(t.Context(), archived.ChannelID, repository.UpdateThreadArgs{
+		UpdaterID: user.GetID(), Visibility: optional.From(false),
+	}))
+
+	get := func(t *testing.T, id uuid.UUID) *httpexpect.Request {
+		t.Helper()
+		return env.R(t).GET("/api/v3/channels/{channelId}/threads", id).WithCookie(session.CookieName, s)
+	}
+	for _, tt := range []struct {
+		query string
+		want  []uuid.UUID
+	}{
+		{"", []uuid.UUID{newer.ChannelID, older.ChannelID}},
+		{"sort=createdAt&archived=false", []uuid.UUID{newer.ChannelID, older.ChannelID}},
+		{"sort=-createdAt", []uuid.UUID{older.ChannelID, newer.ChannelID}},
+		{"archived=true&limit=100", []uuid.UUID{newer.ChannelID, archived.ChannelID, older.ChannelID}},
+		{"limit=1&offset=1", []uuid.UUID{older.ChannelID}},
+		{"archived=true&limit=1&offset=1", []uuid.UUID{archived.ChannelID}},
+		{"offset=2", nil},
+	} {
+		t.Run("list?"+tt.query, func(t *testing.T) {
+			list := get(t, parent.ID).WithQueryString(tt.query).Expect().Status(http.StatusOK).JSON().Array()
+			list.Length().IsEqual(len(tt.want))
+			for i, id := range tt.want {
+				list.Value(i).Object().Value("id").String().IsEqual(id.String())
+			}
+		})
+	}
+
+	t.Run("pagination with default limit", func(t *testing.T) {
+		ch := env.CreateChannel(t, rand)
+		ids := make([]string, 21)
+		for i := range ids {
+			ids[i] = env.CreateThread(t, user.GetID(), ch.ID).ChannelID.String()
+		}
+		slices.Reverse(ids)
+
+		first := get(t, ch.ID).Expect().Status(http.StatusOK).JSON().Array()
+		first.Length().IsEqual(20)
+		for i, id := range ids[:20] {
+			first.Value(i).Object().Value("id").String().IsEqual(id)
+		}
+		last := get(t, ch.ID).WithQuery("offset", 20).Expect().Status(http.StatusOK).JSON().Array()
+		last.Length().IsEqual(1)
+		last.Value(0).Object().Value("id").String().IsEqual(ids[20])
+	})
+
+	for _, query := range []string{"limit=0", "limit=101", "offset=-1", "sort=", "sort=updatedAt", "archived=invalid"} {
+		t.Run("invalid?"+query, func(t *testing.T) {
+			get(t, parent.ID).WithQueryString(query).Expect().Status(http.StatusBadRequest)
+		})
+	}
+
+	dm := env.CreateDMChannel(t, user.GetID(), env.CreateUser(t, rand).GetID())
+	get(t, dm.ID).Expect().Status(http.StatusBadRequest)
+	get(t, newer.ChannelID).Expect().Status(http.StatusBadRequest)
+	get(t, uuid.Must(uuid.NewV7())).Expect().Status(http.StatusNotFound)
+}
+
 func TestHandlers_GetChannel(t *testing.T) {
 	t.Parallel()
 	path := "/api/v3/channels/{channelId}"

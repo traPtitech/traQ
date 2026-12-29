@@ -817,12 +817,10 @@ func TestMessageReadUntil(t *testing.T) {
 func TestChannelSubscribersChangedNotification(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		chID, subscriber := newID(), newID()
-		cm := mock_channel.NewMockManager(gomock.NewController(t))
-		cm.EXPECT().GetThreadChannels(gomock.Any(), repository.GetThreadChannelQuery{
-			ChannelID: chID, Archived: true, Limit: -1,
-		}).Return(nil, nil)
+		repo := mock_repository.NewMockChannelRepository(gomock.NewController(t))
+		repo.EXPECT().GetThreadIDs(gomock.Any(), chID).Return(nil, nil)
 
-		h, writer := startService(notificationDeps{cm: cm})
+		h, writer := startService(notificationDeps{repo: testutils.EmptyTestRepository{ChannelRepository: repo}})
 		defer h.Close()
 		h.Publish(channelSubscribersChangedEvent(chID, []uuid.UUID{subscriber}))
 		synctest.Wait()
@@ -1150,15 +1148,12 @@ func TestSubscriptionChangeTarget(t *testing.T) {
 	checkTarget := func(t *testing.T, includeThreads bool, userID, viewedChannel uuid.UUID, want bool) {
 		t.Helper()
 
-		cm := mock_channel.NewMockManager(gomock.NewController(t))
-
+		repo := mock_repository.NewMockChannelRepository(gomock.NewController(t))
 		if includeThreads {
-			cm.EXPECT().GetThreadChannels(gomock.Any(), repository.GetThreadChannelQuery{
-				ChannelID: parent, Archived: true, Limit: -1,
-			}).Return([]*model.Thread{{ChannelID: thread}}, nil)
+			repo.EXPECT().GetThreadIDs(gomock.Any(), parent).Return([]uuid.UUID{thread}, nil)
 		}
 
-		ns := &Service{cm: cm, logger: zap.NewNop()}
+		ns := &Service{repo: testutils.EmptyTestRepository{ChannelRepository: repo}, logger: zap.NewNop()}
 		target := subscriptionChangeTarget(ns, parent, []uuid.UUID{changedUser}, includeThreads)
 
 		assert.Equal(t, want, target(subscriptionTestSession{userID: userID, channelID: viewedChannel}))
@@ -1196,11 +1191,10 @@ func TestSubscriptionChangeTarget(t *testing.T) {
 
 	t.Run("Thread lookup failure preserves original recipients", func(t *testing.T) {
 		t.Parallel()
-		cm := mock_channel.NewMockManager(gomock.NewController(t))
+		repo := mock_repository.NewMockChannelRepository(gomock.NewController(t))
+		repo.EXPECT().GetThreadIDs(gomock.Any(), parent).Return(nil, errors.New("lookup failed"))
 
-		cm.EXPECT().GetThreadChannels(gomock.Any(), gomock.Any()).Return(nil, errors.New("lookup failed"))
-
-		ns := &Service{cm: cm, logger: zap.NewNop()}
+		ns := &Service{repo: testutils.EmptyTestRepository{ChannelRepository: repo}, logger: zap.NewNop()}
 		target := subscriptionChangeTarget(ns, parent, []uuid.UUID{changedUser}, true)
 
 		assert.True(t, target(subscriptionTestSession{userID: otherUser, channelID: parent}))

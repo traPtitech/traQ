@@ -396,23 +396,36 @@ func (repo *Repository) GetThreadNames(ctx context.Context, parentID uuid.UUID) 
 }
 
 // GetThreadChannels implements ChannelRepository interface.
-func (repo *Repository) GetThreadChannels(ctx context.Context, query repository.GetThreadChannelQuery) ([]*model.Thread, error) {
-	threads := make([]*model.Thread, 0)
+func (repo *Repository) GetThreadChannels(ctx context.Context, query repository.ThreadChannelsQuery) ([]*model.Thread, error) {
+	tx := repo.db.WithContext(ctx).Model(&model.Thread{}).
+		InnerJoins("Channel").
+		Where("Channel.parent_id = ?", query.ParentID)
 
-	tx := repo.db.WithContext(ctx).Model(&model.Thread{}).Joins("Channel").Where("Channel.parent_id = ?", query.ChannelID).Limit(query.Limit).Offset(query.Offset)
-
-	if !query.Archived {
+	if !query.IncludeArchived {
 		tx = tx.Where("Channel.is_visible = ?", true)
 	}
 
 	switch query.Sort {
-	case repository.ThreadChannelSortCreatedAtAsc:
-		tx = tx.Order("created_at ASC")
 	case repository.ThreadChannelSortCreatedAtDesc:
-		tx = tx.Order("created_at DESC")
+		tx = tx.Order("Channel.created_at DESC, Channel.id DESC")
+	case repository.ThreadChannelSortCreatedAtAsc:
+		tx = tx.Order("Channel.created_at ASC, Channel.id ASC")
+	default:
+		return nil, repository.ArgError("sort", "invalid thread sort order")
 	}
-	err := tx.Find(&threads).Error
+
+	var threads []*model.Thread
+	err := tx.Limit(query.Limit).Offset(query.Offset).Find(&threads).Error
 	return threads, err
+}
+
+// GetThreadIDs implements ChannelRepository interface.
+func (repo *Repository) GetThreadIDs(ctx context.Context, parentID uuid.UUID) ([]uuid.UUID, error) {
+	var ids []uuid.UUID
+	err := repo.db.WithContext(ctx).Model(&model.Channel{}).
+		Where("parent_id = ? AND type = ?", parentID, model.ChannelTypeThread).
+		Pluck("id", &ids).Error
+	return ids, err
 }
 
 // GetPublicChannels implements ChannelRepository interface.

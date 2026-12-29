@@ -481,6 +481,37 @@ func TestRepositoryImpl_GetChannel(t *testing.T) {
 	})
 }
 
+func mustMakeThread(t *testing.T, repo repository.Repository, userID, parentID uuid.UUID, name string, visible bool) *model.Thread {
+	t.Helper()
+	message := mustMakeMessage(t, repo, userID, parentID)
+	thread, err := repo.CreateThread(t.Context(), model.Channel{
+		Name:      name,
+		ParentID:  parentID,
+		CreatorID: userID,
+		UpdaterID: userID,
+		IsVisible: visible,
+	}, model.Thread{MessageID: message.ID})
+	require.NoError(t, err)
+	return thread
+}
+
+func TestGormRepository_GetThreadIDs(t *testing.T) {
+	t.Parallel()
+	repo, _, _, user, parent := setupWithUserAndChannel(t, common, false)
+	ctx := t.Context()
+	child, err := repo.CreateChannel(ctx, model.Channel{
+		Name: "child", ParentID: parent.ID, IsVisible: true,
+	}, nil, model.ChannelTypePublic)
+	require.NoError(t, err)
+	visible := mustMakeThread(t, repo, user.GetID(), parent.ID, "visible", true)
+	archived := mustMakeThread(t, repo, user.GetID(), parent.ID, "archived", false)
+	mustMakeThread(t, repo, user.GetID(), child.ID, "nested", true)
+
+	ids, err := repo.GetThreadIDs(ctx, parent.ID)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []uuid.UUID{visible.ChannelID, archived.ChannelID}, ids)
+}
+
 func TestRepositoryImpl_GetPublicChannels(t *testing.T) {
 	t.Parallel()
 
@@ -493,25 +524,11 @@ func TestRepositoryImpl_GetPublicChannels(t *testing.T) {
 
 		otherParent := mustMakeChannel(t, repo, rand)
 		empty := mustMakeChannel(t, repo, rand)
-		createThread := func(parentID uuid.UUID, name string, visible bool) *model.Thread {
-			t.Helper()
-			message := mustMakeMessage(t, repo, user.GetID(), parentID)
-			thread, err := repo.CreateThread(ctx, model.Channel{
-				Name:      name,
-				ParentID:  parentID,
-				CreatorID: user.GetID(),
-				UpdaterID: user.GetID(),
-				IsVisible: visible,
-			}, model.Thread{MessageID: message.ID})
-			require.NoError(err)
-			return thread
-		}
-
-		createThread(parent.ID, "visible", true)
-		createThread(parent.ID, "archived", false)
-		thread := createThread(parent.ID, "deleted-origin", true)
+		mustMakeThread(t, repo, user.GetID(), parent.ID, "visible", true)
+		mustMakeThread(t, repo, user.GetID(), parent.ID, "archived", false)
+		thread := mustMakeThread(t, repo, user.GetID(), parent.ID, "deleted-origin", true)
 		require.NoError(repo.DeleteMessage(ctx, thread.MessageID))
-		createThread(otherParent.ID, "archived", false)
+		mustMakeThread(t, repo, user.GetID(), otherParent.ID, "archived", false)
 
 		channels, err := repo.GetPublicChannels(ctx)
 		require.NoError(err)
@@ -1123,8 +1140,8 @@ func TestGormRepository_CreateThread(t *testing.T) {
 		require.NoError(t, getDB(repo).First(&storedThread, "channel_id = ?", ch.ID).Error)
 		assert.Equal(t, messageID, storedThread.MessageID)
 
-		threads, err := repo.GetThreadChannels(ctx, repository.GetThreadChannelQuery{
-			ChannelID: parent.ID, Limit: 20, Sort: repository.ThreadChannelSortCreatedAtDesc,
+		threads, err := repo.GetThreadChannels(ctx, repository.ThreadChannelsQuery{
+			ParentID: parent.ID, Limit: 20, Sort: repository.ThreadChannelSortCreatedAtDesc,
 		})
 		require.NoError(t, err)
 		require.Len(t, threads, 1)
