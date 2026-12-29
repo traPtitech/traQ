@@ -11,6 +11,7 @@
 CREATE TABLE `channels` (
   `id` char(36) NOT NULL,
   `name` text CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  `name_lower` text CHARACTER SET utf8mb4 COLLATE utf8mb4_bin GENERATED ALWAYS AS (lcase(`name`)) VIRTUAL,
   `parent_id` char(36) NOT NULL,
   `topic` text CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
   `is_forced` tinyint(1) NOT NULL DEFAULT 0,
@@ -22,7 +23,7 @@ CREATE TABLE `channels` (
   `updated_at` datetime(6) DEFAULT NULL,
   `deleted_at` datetime(6) DEFAULT NULL,
   PRIMARY KEY (`id`),
-  UNIQUE KEY `name_parent` (`name`(191),`parent_id`),
+  UNIQUE KEY `name_parent` (`name_lower`(191),`parent_id`),
   KEY `idx_channel_channels_id_type_is_forced` (`id`,`type`,`is_forced`),
   KEY `idx_channels_parent_id_type` (`parent_id`,`type`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
@@ -32,26 +33,27 @@ CREATE TABLE `channels` (
 
 ## Columns
 
-| Name | Type | Default | Nullable | Children | Parents | Comment |
-| ---- | ---- | ------- | -------- | -------- | ------- | ------- |
-| id | char(36) |  | false | [channel_events](channel_events.md) [dm_channel_mappings](dm_channel_mappings.md) [files](files.md) [messages](messages.md) [stars](stars.md) [threads](threads.md) [unreads](unreads.md) [users_private_channels](users_private_channels.md) [users_subscribe_channels](users_subscribe_channels.md) [user_profiles](user_profiles.md) [webhook_bots](webhook_bots.md) [channels](channels.md) |  | チャンネルUUID |
-| name | text |  | false |  |  | チャンネル名 |
-| parent_id | char(36) |  | false |  | [channels](channels.md) | 親チャンネルUUID |
-| topic | text |  | false |  |  | チャンネルトピック |
-| is_forced | tinyint(1) | 0 | false |  |  | 強制通知チャンネルかどうか |
-| type | enum('public','dm','thread') | 'public' | false |  |  | チャンネルの種類 |
-| is_visible | tinyint(1) | 0 | false |  |  | 可視チャンネルかどうか |
-| creator_id | char(36) |  | false |  | [users](users.md) | チャンネル作成者UUID |
-| updater_id | char(36) |  | false |  | [users](users.md) | チャンネル更新者UUID |
-| created_at | datetime(6) | NULL | true |  |  | チャンネル作成日時 |
-| updated_at | datetime(6) | NULL | true |  |  | チャンネル更新日時 |
-| deleted_at | datetime(6) | NULL | true |  |  | チャンネル削除日時 |
+| Name | Type | Default | Nullable | Extra Definition | Children | Parents | Comment |
+| ---- | ---- | ------- | -------- | ---------------- | -------- | ------- | ------- |
+| id | char(36) |  | false |  | [channel_events](channel_events.md) [dm_channel_mappings](dm_channel_mappings.md) [files](files.md) [messages](messages.md) [stars](stars.md) [threads](threads.md) [unreads](unreads.md) [users_private_channels](users_private_channels.md) [users_subscribe_channels](users_subscribe_channels.md) [user_profiles](user_profiles.md) [webhook_bots](webhook_bots.md) [channels](channels.md) |  | チャンネルUUID |
+| name | text |  | false |  |  |  | チャンネル名 |
+| name_lower | text | NULL | true | GENERATED ALWAYS AS lcase(`name`) VIRTUAL |  |  | 重複判定用に小文字に変換したチャンネル名 |
+| parent_id | char(36) |  | false |  |  | [channels](channels.md) | 親チャンネルUUID |
+| topic | text |  | false |  |  |  | チャンネルトピック |
+| is_forced | tinyint(1) | 0 | false |  |  |  | 強制通知チャンネルかどうか |
+| type | enum('public','dm','thread') | 'public' | false |  |  |  | チャンネルの種類 |
+| is_visible | tinyint(1) | 0 | false |  |  |  | 可視チャンネルかどうか |
+| creator_id | char(36) |  | false |  |  | [users](users.md) | チャンネル作成者UUID |
+| updater_id | char(36) |  | false |  |  | [users](users.md) | チャンネル更新者UUID |
+| created_at | datetime(6) | NULL | true |  |  |  | チャンネル作成日時 |
+| updated_at | datetime(6) | NULL | true |  |  |  | チャンネル更新日時 |
+| deleted_at | datetime(6) | NULL | true |  |  |  | チャンネル削除日時 |
 
 ## Constraints
 
 | Name | Type | Definition |
 | ---- | ---- | ---------- |
-| name_parent | UNIQUE | UNIQUE KEY name_parent (name, parent_id) |
+| name_parent | UNIQUE | UNIQUE KEY name_parent (name_lower, parent_id) |
 | PRIMARY | PRIMARY KEY | PRIMARY KEY (id) |
 
 ## Indexes
@@ -61,7 +63,7 @@ CREATE TABLE `channels` (
 | idx_channel_channels_id_type_is_forced | KEY idx_channel_channels_id_type_is_forced (id, type, is_forced) USING BTREE |
 | idx_channels_parent_id_type | KEY idx_channels_parent_id_type (parent_id, type) USING BTREE |
 | PRIMARY | PRIMARY KEY (id) USING BTREE |
-| name_parent | UNIQUE KEY name_parent (name, parent_id) USING BTREE |
+| name_parent | UNIQUE KEY name_parent (name_lower, parent_id) USING BTREE |
 
 ## Relations
 
@@ -85,6 +87,7 @@ erDiagram
 "channels" {
   char_36_ id PK
   text name
+  text name_lower
   char_36_ parent_id
   text topic
   tinyint_1_ is_forced

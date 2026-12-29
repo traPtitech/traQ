@@ -1215,9 +1215,15 @@ func TestGormRepository_CreateThread(t *testing.T) {
 		require.NoError(t, err)
 		messageID = mustMakeMessage(t, repo, user.GetID(), parent.ID).ID
 
-		th, err := repo.CreateThread(ctx, channelArgs(name), model.Thread{MessageID: messageID})
-		require.ErrorIs(t, err, repository.ErrAlreadyExists)
-		assert.Nil(t, th)
+		for _, duplicate := range []string{name, "Thread"} {
+			present, err := repo.IsChildPresent(ctx, duplicate, parent.ID)
+			require.NoError(t, err)
+			assert.True(t, present)
+
+			th, err := repo.CreateThread(ctx, channelArgs(duplicate), model.Thread{MessageID: messageID})
+			require.ErrorIs(t, err, repository.ErrAlreadyExists)
+			assert.Nil(t, th)
+		}
 
 		var children, threadCount int64
 		require.NoError(t, getDB(repo).Model(&model.Channel{}).Where("parent_id = ?", parent.ID).Count(&children).Error)

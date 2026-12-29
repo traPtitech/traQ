@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/gofrs/uuid"
@@ -193,12 +194,25 @@ func (re *Replacer) matchChannel(ctx context.Context, text string, threadNames m
 		threadNames[parentID] = names
 	}
 	for name, id := range names {
-		end := nameStart + len(name)
-		if name != "" && end > bestEnd && strings.HasPrefix(candidate, name) {
-			bestID, bestEnd = id, end
+		length := threadNamePrefixLen(candidate, name)
+		if length > 0 && nameStart+length > bestEnd {
+			bestID, bestEnd = id, nameStart+length
 		}
 	}
 	return bestID, bestEnd
+}
+
+// 小文字化でバイト長が変わる場合も、元の本文で一致したバイト数を返す。
+func threadNamePrefixLen(text, name string) int {
+	end := 0
+	for _, want := range name {
+		got, size := utf8.DecodeRuneInString(text[end:])
+		if size == 0 || unicode.ToLower(got) != unicode.ToLower(want) {
+			return 0
+		}
+		end += size
+	}
+	return end
 }
 
 // backtickRunEnds は連続するバッククォートの終端位置のマップを返す

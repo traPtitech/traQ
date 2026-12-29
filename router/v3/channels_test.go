@@ -695,11 +695,13 @@ func TestHandlers_CreateThreads(t *testing.T) {
 		_, err := env.CM.CreatePublicChannel(ctx, name, parent.ID, user.GetID())
 		require.NoError(t, err)
 
-		env.R(t).POST(path).
-			WithCookie(session.CookieName, commonSession).
-			WithJSON(&PostThreadRequest{Name: name, ParentMessageID: nextMessage.GetID()}).
-			Expect().
-			Status(http.StatusConflict)
+		for _, duplicate := range []string{name, "First-Thread"} {
+			env.R(t).POST(path).
+				WithCookie(session.CookieName, commonSession).
+				WithJSON(&PostThreadRequest{Name: duplicate, ParentMessageID: nextMessage.GetID()}).
+				Expect().
+				Status(http.StatusConflict)
+		}
 		var count int64
 		require.NoError(t, env.DB.Model(&model.Channel{}).Where("parent_id = ?", parent.ID).Count(&count).Error)
 		assert.EqualValues(t, 1, count)
@@ -715,11 +717,13 @@ func TestHandlers_CreateThreads(t *testing.T) {
 		_, err := env.CM.CreateThreadChannel(ctx, name, firstMessage.GetID(), user.GetID())
 		require.NoError(t, err)
 
-		env.R(t).POST(path).
-			WithCookie(session.CookieName, commonSession).
-			WithJSON(&PostThreadRequest{Name: name, ParentMessageID: nextMessage.GetID()}).
-			Expect().
-			Status(http.StatusConflict)
+		for _, duplicate := range []string{name, "First-Thread"} {
+			env.R(t).POST(path).
+				WithCookie(session.CookieName, commonSession).
+				WithJSON(&PostThreadRequest{Name: duplicate, ParentMessageID: nextMessage.GetID()}).
+				Expect().
+				Status(http.StatusConflict)
+		}
 		var count int64
 		require.NoError(t, env.DB.Model(&model.Channel{}).Where("parent_id = ?", parent.ID).Count(&count).Error)
 		assert.EqualValues(t, 1, count)
@@ -1218,29 +1222,37 @@ func TestHandlers_EditThread(t *testing.T) {
 		_, err = env.CM.CreateThreadChannel(ctx, "sibling", siblingMessage.GetID(), user.GetID())
 		require.NoError(t, err)
 
-		env.R(t).PATCH(path, thread.ChannelID).
-			WithCookie(session.CookieName, userSession).
-			WithJSON(&PatchThreadRequest{Name: optional.From("sibling")}).
-			Expect().
-			Status(http.StatusConflict)
+		for _, duplicate := range []string{"sibling", "Sibling"} {
+			env.R(t).PATCH(path, thread.ChannelID).
+				WithCookie(session.CookieName, userSession).
+				WithJSON(&PatchThreadRequest{Name: optional.From(duplicate)}).
+				Expect().
+				Status(http.StatusConflict)
+		}
 
 		stored, err := env.CM.GetChannel(ctx, thread.ChannelID)
 		require.NoError(t, err)
 		assert.Equal(t, "thread", stored.Name)
 	})
 
-	t.Run("success rename to same name", func(t *testing.T) {
+	t.Run("success rename to same name or change case", func(t *testing.T) {
 		t.Parallel()
 		parent := env.CreateChannel(t, rand)
 		parentMessage := env.CreateMessage(t, user.GetID(), parent.ID, "parent")
 		thread, err := env.CM.CreateThreadChannel(ctx, "thread", parentMessage.GetID(), user.GetID())
 		require.NoError(t, err)
 
-		env.R(t).PATCH(path, thread.ChannelID).
-			WithCookie(session.CookieName, userSession).
-			WithJSON(&PatchThreadRequest{Name: optional.From("thread")}).
-			Expect().
-			Status(http.StatusNoContent)
+		for _, name := range []string{"thread", "Thread"} {
+			env.R(t).PATCH(path, thread.ChannelID).
+				WithCookie(session.CookieName, userSession).
+				WithJSON(&PatchThreadRequest{Name: optional.From(name)}).
+				Expect().
+				Status(http.StatusNoContent)
+
+			stored, err := env.CM.GetChannel(ctx, thread.ChannelID)
+			require.NoError(t, err)
+			assert.Equal(t, name, stored.Name)
+		}
 	})
 
 	t.Run("success rename", func(t *testing.T) {

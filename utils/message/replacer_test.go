@@ -139,7 +139,7 @@ func TestReplacer_ThreadLinks(t *testing.T) {
 	re := NewReplacer(&TestReplaceMapper{
 		ChannelMap: map[string]uuid.UUID{"a": root, "a/b": child, "a/b/c": public},
 		Threads: map[uuid.UUID]map[string]uuid.UUID{
-			child: {"Wi-Fi": short, "Wi-Fiについて": long, "c 続き": long, special: long},
+			child: {"Wi-Fi": short, "Wi-Fiについて": long, "c 続き": long, "k": short, special: long},
 		},
 		UserMap: map[string]uuid.UUID{"u": user},
 	})
@@ -149,8 +149,9 @@ func TestReplacer_ThreadLinks(t *testing.T) {
 		channels []uuid.UUID
 		mentions []uuid.UUID
 	}{
-		{"最長の名前と直後の本文", "＃A/B/Wi-Fiについて相談", []uuid.UUID{long}, nil},
-		{"名前自体の大小文字は区別する", "#a/b/wi-fi", nil, nil},
+		{"最長の名前と直後の本文", "＃A/B/wI-fIについて相談", []uuid.UUID{long}, nil},
+		{"スレッド名の大小文字を区別しない", "#a/b/wi-fi", []uuid.UUID{short}, nil},
+		{"小文字化でバイト長が変わる名前と直後のメンション", "#a/b/K@u", []uuid.UUID{short}, []uuid.UUID{user}},
 		{"許可される記号と制御文字", "#a/b/" + special + "@u", []uuid.UUID{long}, []uuid.UUID{user}},
 		{"通常チャンネルより長いスレッド名", "#a/b/c 続きです", []uuid.UUID{long}, nil},
 		{"通常チャンネル", "#a/b/c", []uuid.UUID{public}, nil},
