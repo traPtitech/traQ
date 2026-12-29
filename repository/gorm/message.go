@@ -450,7 +450,8 @@ func (repo *Repository) GetUserUnreadChannels(ctx context.Context, userID uuid.U
 			a.noticeable,
 			a.since,
 			a.updated_at,
-			a.oldest_message_id
+			a.oldest_message_id,
+			a.latest_message_id
 		FROM (
 			SELECT
 				u.channel_id,
@@ -464,11 +465,21 @@ func (repo *Repository) GetUserUnreadChannels(ctx context.Context, userID uuid.U
 					WHERE oldest.user_id = MIN(u.user_id)
 						AND oldest.channel_id = u.channel_id
 						AND oldest.message_created_at = MIN(u.message_created_at)
+					ORDER BY oldest.message_id ASC
 					LIMIT 1
-				) AS oldest_message_id
+				) AS oldest_message_id,
+				(
+					SELECT latest.message_id
+					FROM unreads AS latest
+					WHERE latest.user_id = MIN(u.user_id)
+						AND latest.channel_id = u.channel_id
+						AND latest.message_created_at = MAX(u.message_created_at)
+					ORDER BY latest.message_id DESC
+					LIMIT 1
+				) AS latest_message_id
 			/*
 				2023/04/26時点
-				oldest_message_id 取得部分はサブクエリがN+1で叩かれることになるが、
+				未読の両端の ID の取得部分はサブクエリがN+1で叩かれることになるが、
 				これ以外の方法(2つのクエリに分けて取得など)では大規模なJOINが発生
 				してしまいパフォーマンスが悪くなるため、この方法を使う。
 			*/
