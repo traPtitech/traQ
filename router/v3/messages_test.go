@@ -71,6 +71,7 @@ func TestHandlers_GetMyUnreadChannels(t *testing.T) {
 		rootUnread.Value("since").String().NotEmpty()
 		rootUnread.Value("updatedAt").String().NotEmpty()
 		rootUnread.Value("oldestMessageId").String().IsEqual(m.GetID().String())
+		rootUnread.Value("latestMessageId").String().IsEqual(m.GetID().String())
 
 		subchannelUnread := byID[subchannel.ID.String()]
 		require.NotNil(t, subchannelUnread)

@@ -497,6 +497,7 @@ func TestRepositoryImpl_GetUserUnreadChannels(t *testing.T) {
 		assert.True(t, messages[0].CreatedAt.Equal(rootUnread.Since))
 		assert.True(t, messages[9].CreatedAt.Equal(rootUnread.UpdatedAt))
 		assert.Equal(t, messages[0].ID, rootUnread.OldestMessageID)
+		assert.Equal(t, messages[9].ID, rootUnread.LatestMessageID)
 
 		subchannelUnread := byID[subchannel.ID]
 		require.NotNil(t, subchannelUnread)
@@ -564,7 +565,13 @@ func TestRepositoryImpl_ReadChannelUntil(t *testing.T) {
 	older := add(4, createdAt.Add(-time.Microsecond), false)
 	boundary := add(2, createdAt, true)
 	next := add(3, createdAt, false)
-	add(1, createdAt.Add(time.Microsecond), false)
+
+	unreads, err := repo.GetUserUnreadChannels(ctx, user.GetID())
+	require.NoError(err)
+	require.Len(unreads, 1)
+	assert.Equal(next, unreads[0].LatestMessageID)
+
+	latest := add(1, createdAt.Add(time.Microsecond), false)
 
 	query := repository.ReadChannelQuery{UserID: user.GetID(), ChannelID: channel.ID, Until: optional.From(boundary)}
 	require.NoError(r.ReadChannel(ctx, query))
@@ -595,6 +602,7 @@ func TestRepositoryImpl_ReadChannelUntil(t *testing.T) {
 	require.Len(remaining, 1)
 	assert.Equal(2, remaining[0].Count)
 	assert.Equal(next, remaining[0].OldestMessageID)
+	assert.Equal(latest, remaining[0].LatestMessageID)
 	assert.False(remaining[0].Noticeable)
 }
 
