@@ -61,6 +61,7 @@ func Migrations() []*gormigrate.Migration {
 		vThread3(),  // スレッド機能: user_thread_subscriptions テーブル追加
 		vThread4(),  // 親チャンネル配下のスレッド検索用インデックスを追加
 		vThread5(),  // 同じ親を持つチャンネル・スレッドの名前を大文字小文字を区別せずに一意にする
+		vThread6(),  // 既存のシステムロールにスレッド編集権限を追加
 	}
 }
 

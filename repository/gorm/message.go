@@ -37,19 +37,21 @@ func (repo *Repository) CreateMessage(ctx context.Context, userID, channelID uui
 		Stamps:    []model.MessageStamp{},
 	}
 
-	threadParentMessageID := uuid.Nil
+	var thread *model.Thread
+	var isFirstThreadMessage bool
 	err = repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if ch.IsThread() {
-			var thread model.Thread
+			thread = &model.Thread{}
 			err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-				Where("channel_id = ?", channelID).Take(&thread).Error
+				Where("channel_id = ?", channelID).Take(thread).Error
 			if err != nil {
 				return err
 			}
+			thread.Channel = ch
 
 			err = tx.Select("id").Where("channel_id = ?", channelID).Take(&model.Message{}).Error
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				threadParentMessageID = thread.MessageID
+				isFirstThreadMessage = true
 			} else if err != nil {
 				return err
 			}
@@ -76,10 +78,11 @@ func (repo *Repository) CreateMessage(ctx context.Context, userID, channelID uui
 
 	parseResult := message.Parse(text)
 	event.Publish(repo.hub, event.MessageCreatedPayload{
-		MessageID:             m.ID,
-		Message:               m,
-		ParseResult:           parseResult,
-		ThreadParentMessageID: threadParentMessageID,
+		MessageID:            m.ID,
+		Message:              m,
+		Thread:               thread,
+		ParseResult:          parseResult,
+		IsFirstThreadMessage: isFirstThreadMessage,
 	})
 	if len(parseResult.Citation) > 0 {
 		event.Publish(repo.hub, event.MessageCitedPayload{
@@ -122,7 +125,7 @@ func (repo *Repository) UpdateMessage(ctx context.Context, messageID uuid.UUID, 
 			return err
 		}
 
-		return tx.Where(&model.Message{ID: messageID}).First(&newMes).Error
+		return tx.Preload("Thread").Where(&model.Message{ID: messageID}).First(&newMes).Error
 	})
 	if err != nil {
 		return err

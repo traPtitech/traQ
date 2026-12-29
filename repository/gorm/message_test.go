@@ -17,7 +17,6 @@ import (
 	"github.com/traPtitech/traQ/event"
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
-	"github.com/traPtitech/traQ/utils/message"
 	"github.com/traPtitech/traQ/utils/optional"
 	"github.com/traPtitech/traQ/utils/set"
 )
@@ -101,6 +100,37 @@ func TestRepositoryImpl_UpdateMessage(t *testing.T) {
 		assert.Equal("new message", m.Text)
 		assert.Equal(1, count(t, getDB(repo).Model(&model.ArchivedMessage{}).Where(&model.ArchivedMessage{MessageID: m.ID, Text: originalText})))
 	}
+}
+
+func TestRepositoryImpl_ThreadParentMessageUpdated(t *testing.T) {
+	t.Parallel()
+	base, _, _, user, parent := setupWithUserAndChannel(t, common3, false)
+	repo := *base.(*Repository)
+	repo.hub = hub.New()
+	defer repo.hub.Close()
+
+	m := mustMakeMessage(t, &repo, user.GetID(), parent.ID)
+	sub := repo.hub.Subscribe(2, event.MessageUpdated)
+	th, err := repo.CreateThread(t.Context(), model.Channel{
+		Name: "thread", ParentID: parent.ID, CreatorID: user.GetID(), UpdaterID: user.GetID(), IsVisible: true,
+	}, model.Thread{MessageID: m.ID})
+	require.NoError(t, err)
+	checkUpdate := func(text string) {
+		t.Helper()
+		select {
+		case ev := <-sub.Receiver:
+			updated := event.MustPayload[event.MessageUpdatedPayload](ev.Fields).Message
+			assert.Equal(t, m.ID, updated.ID)
+			assert.Equal(t, text, updated.Text)
+			require.NotNil(t, updated.Thread)
+			assert.Equal(t, th.ChannelID, updated.Thread.ChannelID)
+		default:
+			t.Fatal("message update was not published")
+		}
+	}
+	checkUpdate(m.Text)
+	require.NoError(t, repo.UpdateMessage(t.Context(), m.ID, "edited"))
+	checkUpdate("edited")
 }
 
 func TestRepositoryImpl_UpdateMessageConcurrently(t *testing.T) {
@@ -805,35 +835,37 @@ func TestRepositoryImpl_CreateMessage_ThreadParentNotification(t *testing.T) {
 		return &repo, user, thread, message
 	}
 
-	nextEvent := func(t *testing.T, receiver <-chan hub.Message) hub.Message {
+	nextEvent := func(t *testing.T, receiver <-chan hub.Message) event.MessageCreatedPayload {
 		t.Helper()
 
 		select {
 		case ev := <-receiver:
-			return ev
+			return event.MustPayload[event.MessageCreatedPayload](ev.Fields)
 		case <-time.After(3 * time.Second):
 			t.Fatal("message event was not published")
-			return hub.Message{}
+			return event.MessageCreatedPayload{}
 		}
 	}
 
-	t.Run("Only the first post includes the parent message", func(t *testing.T) {
+	t.Run("Every post includes the thread but only the first notifies the parent", func(t *testing.T) {
 		t.Parallel()
 
 		repo, user, thread, parent := setupThread(t)
 		sub := repo.hub.Subscribe(2, event.MessageCreated)
 
-		_, err := repo.CreateMessage(ctx, user.GetID(), thread.ChannelID, "first")
-		require.NoError(t, err)
+		for _, wantFirst := range []bool{true, false} {
+			_, err := repo.CreateMessage(ctx, user.GetID(), thread.ChannelID, "reply")
+			require.NoError(t, err)
 
-		ev := nextEvent(t, sub.Receiver)
-		assert.Equal(t, parent.ID, ev.Fields["thread_parent_message_id"])
-		assert.Empty(t, ev.Fields["parse_result"].(*message.ParseResult).Citation)
-
-		_, err = repo.CreateMessage(ctx, user.GetID(), thread.ChannelID, "second")
-		require.NoError(t, err)
-
-		assert.Equal(t, uuid.Nil, nextEvent(t, sub.Receiver).Fields["thread_parent_message_id"])
+			p := nextEvent(t, sub.Receiver)
+			require.NotNil(t, p.Thread)
+			require.NotNil(t, p.Thread.Channel)
+			assert.Equal(t, thread.ChannelID, p.Thread.Channel.ID)
+			assert.Equal(t, parent.ID, p.Thread.MessageID)
+			assert.Nil(t, p.Message.Thread)
+			assert.Equal(t, wantFirst, p.IsFirstThreadMessage)
+			assert.Empty(t, p.ParseResult.Citation)
+		}
 	})
 
 	t.Run("Reposting after deleting all posts notifies the parent again", func(t *testing.T) {
@@ -850,7 +882,10 @@ func TestRepositoryImpl_CreateMessage_ThreadParentNotification(t *testing.T) {
 		_, err = repo.CreateMessage(ctx, user.GetID(), thread.ChannelID, "second")
 		require.NoError(t, err)
 
-		assert.Equal(t, parent.ID, nextEvent(t, sub.Receiver).Fields["thread_parent_message_id"])
+		p := nextEvent(t, sub.Receiver)
+		assert.True(t, p.IsFirstThreadMessage)
+		require.NotNil(t, p.Thread)
+		assert.Equal(t, parent.ID, p.Thread.MessageID)
 	})
 
 	t.Run("Deleting the first post while another remains does not notify again", func(t *testing.T) {
@@ -869,13 +904,13 @@ func TestRepositoryImpl_CreateMessage_ThreadParentNotification(t *testing.T) {
 		_, err = repo.CreateMessage(ctx, user.GetID(), thread.ChannelID, "third")
 		require.NoError(t, err)
 
-		assert.Equal(t, uuid.Nil, nextEvent(t, sub.Receiver).Fields["thread_parent_message_id"])
+		assert.False(t, nextEvent(t, sub.Receiver).IsFirstThreadMessage)
 	})
 
 	t.Run("Concurrent posts notify the parent only once", func(t *testing.T) {
 		t.Parallel()
 
-		repo, user, thread, parent := setupThread(t)
+		repo, user, thread, _ := setupThread(t)
 		sub := repo.hub.Subscribe(2, event.MessageCreated)
 
 		start := make(chan struct{})
@@ -893,11 +928,9 @@ func TestRepositoryImpl_CreateMessage_ThreadParentNotification(t *testing.T) {
 			require.NoError(t, <-results)
 		}
 
-		ids := []uuid.UUID{
-			nextEvent(t, sub.Receiver).Fields["thread_parent_message_id"].(uuid.UUID),
-			nextEvent(t, sub.Receiver).Fields["thread_parent_message_id"].(uuid.UUID),
-		}
-		assert.ElementsMatch(t, []uuid.UUID{parent.ID, uuid.Nil}, ids)
+		a := nextEvent(t, sub.Receiver)
+		b := nextEvent(t, sub.Receiver)
+		assert.NotEqual(t, a.IsFirstThreadMessage, b.IsFirstThreadMessage)
 	})
 
 	checkPostWithoutThreadLock := func(t *testing.T, repo *Repository, userID, channelID uuid.UUID) {
@@ -910,7 +943,9 @@ func TestRepositoryImpl_CreateMessage_ThreadParentNotification(t *testing.T) {
 		_, err := repo.CreateMessage(ctx, userID, channelID, "message")
 		require.NoError(t, err)
 
-		assert.Equal(t, uuid.Nil, nextEvent(t, sub.Receiver).Fields["thread_parent_message_id"])
+		p := nextEvent(t, sub.Receiver)
+		assert.Nil(t, p.Thread)
+		assert.False(t, p.IsFirstThreadMessage)
 		assert.NotContains(t, queries.String(), "FOR UPDATE")
 		assert.NotContains(t, queries.String(), "FROM `threads`")
 	}

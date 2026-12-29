@@ -16,6 +16,7 @@ import (
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/session"
+	channelsvc "github.com/traPtitech/traQ/service/channel"
 	file2 "github.com/traPtitech/traQ/service/file"
 	"github.com/traPtitech/traQ/service/message"
 	"github.com/traPtitech/traQ/utils/optional"
@@ -645,7 +646,7 @@ func TestHandlers_DeleteWebhookMessage(t *testing.T) {
 		ctx := context.Background()
 		thread := env.CreateThread(t, user.GetID(), ch.ID)
 		msg := env.CreateMessage(t, wh.GetBotUserID(), thread.ChannelID, "test")
-		require.NoError(t, env.CM.UpdateThread(ctx, thread.ChannelID, repository.UpdateThreadArgs{
+		require.NoError(t, env.CM.UpdateThread(ctx, thread.ChannelID, channelsvc.UpdateThreadArgs{
 			UpdaterID:  user.GetID(),
 			Visibility: optional.From(false),
 		}))

@@ -246,8 +246,8 @@ func messageCreatedHandler(ns *Service, ev hub.Message) {
 		}
 		// スレッドの最初の投稿は、親メッセージへの引用と同じ通知対象にする。
 		citationIDs := parsed.Citation
-		if parentID := p.ThreadParentMessageID; isThread && parentID != uuid.Nil && !slices.Contains(citationIDs, parentID) {
-			citationIDs = append(slices.Clone(citationIDs), parentID)
+		if p.Thread != nil && p.IsFirstThreadMessage && !slices.Contains(citationIDs, p.Thread.MessageID) {
+			citationIDs = append(slices.Clone(citationIDs), p.Thread.MessageID)
 		}
 		// メッセージを引用されたユーザーへの通知
 		for _, mid := range citationIDs {
@@ -504,27 +504,29 @@ func channelViewersChangedHandler(ns *Service, ev hub.Message) {
 }
 
 func channelSubscribersChangedHandler(ns *Service, ev hub.Message) {
-	subscribersChangedHandler(ns, ev, "CHANNEL_SUBSCRIBERS_CHANGED")
+	p := event.MustPayload[event.ChannelSubscribersChangedPayload](ev.Fields)
+	ns.messageWriter.WriteMessage(
+		"CHANNEL_SUBSCRIBERS_CHANGED",
+		map[string]interface{}{"id": p.ChannelID},
+		subscriptionChangeTarget(ns, p.ChannelID, p.SubscriberIDs, true),
+	)
 }
 
 func threadSubscribersChangedHandler(ns *Service, ev hub.Message) {
-	subscribersChangedHandler(ns, ev, "THREAD_SUBSCRIBERS_CHANGED")
+	p := event.MustPayload[event.ThreadSubscribersChangedPayload](ev.Fields)
+	ns.messageWriter.WriteMessage(
+		"THREAD_SUBSCRIBERS_CHANGED",
+		map[string]interface{}{"id": p.ChannelID},
+		subscriptionChangeTarget(ns, p.ChannelID, p.SubscriberIDs, false),
+	)
 }
 
 func threadDefaultSubscribersChangedHandler(ns *Service, ev hub.Message) {
-	subscribersChangedHandler(ns, ev, "THREAD_DEFAULT_SUBSCRIBERS_CHANGED")
-}
-
-func subscribersChangedHandler(ns *Service, ev hub.Message, eventType string) {
-	p := event.MustPayload[event.ChannelSubscribersChangedPayload](ev.Fields)
-	cid := p.ChannelID
-	uids := p.SubscriberIDs
+	p := event.MustPayload[event.ThreadDefaultSubscribersChangedPayload](ev.Fields)
 	ns.messageWriter.WriteMessage(
-		eventType,
-		map[string]interface{}{
-			"id": cid,
-		},
-		subscriptionChangeTarget(ns, cid, uids, eventType != "THREAD_SUBSCRIBERS_CHANGED"),
+		"THREAD_DEFAULT_SUBSCRIBERS_CHANGED",
+		map[string]interface{}{"id": p.ChannelID},
+		subscriptionChangeTarget(ns, p.ChannelID, p.SubscriberIDs, true),
 	)
 }
 
@@ -533,17 +535,11 @@ func subscriptionChangeTarget(ns *Service, channelID uuid.UUID, userIDs []uuid.U
 	changedUsers := set.UUIDSetFromArray(userIDs)
 
 	if includeThreads {
-		threads, err := ns.cm.GetThreadChannels(context.Background(), repository.GetThreadChannelQuery{
-			ChannelID: channelID,
-			Archived:  true,
-			Limit:     -1,
-		})
+		ids, err := ns.repo.GetThreadIDs(context.Background(), channelID)
 		if err != nil {
-			ns.logger.Error("failed to GetThreadChannels", zap.Error(err), zap.Stringer("channel_id", channelID))
+			ns.logger.Error("failed to GetThreadIDs", zap.Error(err), zap.Stringer("channel_id", channelID))
 		} else {
-			for _, thread := range threads {
-				channelIDs.Add(thread.ChannelID)
-			}
+			channelIDs.Add(ids...)
 		}
 	}
 

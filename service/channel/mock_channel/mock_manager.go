@@ -11,7 +11,6 @@ import (
 	uuid "github.com/gofrs/uuid"
 	gomock "github.com/golang/mock/gomock"
 	model "github.com/traPtitech/traQ/model"
-	repository "github.com/traPtitech/traQ/repository"
 	channel "github.com/traPtitech/traQ/service/channel"
 )
 
@@ -201,7 +200,7 @@ func (mr *MockManagerMockRecorder) GetDMChannelMembers(ctx, id interface{}) *gom
 }
 
 // GetThreadChannels mocks base method.
-func (m *MockManager) GetThreadChannels(ctx context.Context, query repository.GetThreadChannelQuery) ([]*model.Thread, error) {
+func (m *MockManager) GetThreadChannels(ctx context.Context, query channel.ThreadChannelsQuery) ([]*model.Thread, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "GetThreadChannels", ctx, query)
 	ret0, _ := ret[0].([]*model.Thread)
@@ -303,7 +302,7 @@ func (mr *MockManagerMockRecorder) UnarchiveChannel(ctx, id, updaterID interface
 }
 
 // UpdateChannel mocks base method.
-func (m *MockManager) UpdateChannel(ctx context.Context, id uuid.UUID, args repository.UpdateChannelArgs) error {
+func (m *MockManager) UpdateChannel(ctx context.Context, id uuid.UUID, args channel.UpdateChannelArgs) error {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "UpdateChannel", ctx, id, args)
 	ret0, _ := ret[0].(error)
@@ -317,7 +316,7 @@ func (mr *MockManagerMockRecorder) UpdateChannel(ctx, id, args interface{}) *gom
 }
 
 // UpdateThread mocks base method.
-func (m *MockManager) UpdateThread(ctx context.Context, id uuid.UUID, args repository.UpdateThreadArgs) error {
+func (m *MockManager) UpdateThread(ctx context.Context, id uuid.UUID, args channel.UpdateThreadArgs) error {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "UpdateThread", ctx, id, args)
 	ret0, _ := ret[0].(error)

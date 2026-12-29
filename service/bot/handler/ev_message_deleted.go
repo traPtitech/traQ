@@ -51,7 +51,11 @@ func MessageDeleted(ctx Context, datetime time.Time, _ string, fields hub.Fields
 			return fmt.Errorf("failed to unicast: %w", err)
 		}
 	} else {
-		bots, err := ctx.GetChannelBots(m.ChannelID, botevent.MessageDeleted)
+		ev := botevent.MessageDeleted
+		if ch.IsThread() {
+			ev = botevent.ThreadMessageDeleted
+		}
+		bots, err := ctx.GetChannelBots(m.ChannelID, ev)
 		if err != nil {
 			return fmt.Errorf("failed to GetChannelBots: %w", err)
 		}
@@ -61,11 +65,16 @@ func MessageDeleted(ctx Context, datetime time.Time, _ string, fields hub.Fields
 			return nil
 		}
 
-		if err := ctx.Multicast(
-			botevent.MessageDeleted,
-			payload.MakeMessageDeleted(datetime, m),
-			bots,
-		); err != nil {
+		if ev == botevent.ThreadMessageDeleted {
+			thread, loadErr := loadThread(ctx, ch)
+			if loadErr != nil {
+				return loadErr
+			}
+			err = ctx.Multicast(ev, payload.MakeThreadMessageDeleted(datetime, thread, m), bots)
+		} else {
+			err = ctx.Multicast(ev, payload.MakeMessageDeleted(datetime, m), bots)
+		}
+		if err != nil {
 			return fmt.Errorf("failed to multicast: %w", err)
 		}
 	}

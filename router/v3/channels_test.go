@@ -16,6 +16,7 @@ import (
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/session"
+	channelsvc "github.com/traPtitech/traQ/service/channel"
 	"github.com/traPtitech/traQ/service/message"
 	"github.com/traPtitech/traQ/utils/optional"
 	"github.com/traPtitech/traQ/utils/random"
@@ -102,7 +103,7 @@ func TestHandlers_GetChannels(t *testing.T) {
 	dm := env.CreateDMChannel(t, user1.GetID(), user2.GetID())
 	visibleThread := env.CreateThread(t, user1.GetID(), channel.ID)
 	archivedThread := env.CreateThread(t, user1.GetID(), channel.ID)
-	require.NoError(t, env.CM.UpdateThread(t.Context(), archivedThread.ChannelID, repository.UpdateThreadArgs{
+	require.NoError(t, env.CM.UpdateThread(t.Context(), archivedThread.ChannelID, channelsvc.UpdateThreadArgs{
 		UpdaterID:  user1.GetID(),
 		Visibility: optional.From(false),
 	}))
@@ -133,7 +134,7 @@ func TestHandlers_GetChannels(t *testing.T) {
 			Expect().
 			Status(http.StatusNoContent)
 		t.Cleanup(func() {
-			require.NoError(t, env.CM.UpdateThread(context.Background(), etagThread.ChannelID, repository.UpdateThreadArgs{
+			require.NoError(t, env.CM.UpdateThread(context.Background(), etagThread.ChannelID, channelsvc.UpdateThreadArgs{
 				UpdaterID:  user1.GetID(),
 				Visibility: optional.From(true),
 			}))
@@ -432,13 +433,15 @@ func TestThreadNameValidation(t *testing.T) {
 	for _, name := range []string{
 		"", "改\r行", "改\n行", "末尾\n", "改\r\n行", "改\v行", "改\f行",
 		"改\u0085行", "改\u2028行", "改\u2029行", "a/b", "#先頭",
+		strings.Repeat("📝", 192),
 	} {
 		assert.Error(t, (PostThreadRequest{Name: name, ParentMessageID: uuid.Must(uuid.NewV7())}).Validate(), "create %q", name)
 		assert.Error(t, (PatchThreadRequest{Name: optional.From(name)}).Validate(), "rename to %q", name)
 	}
-	name := " ／＃ 絵文字📝\t`案` $¥ @user "
-	assert.NoError(t, (PostThreadRequest{Name: name, ParentMessageID: uuid.Must(uuid.NewV7())}).Validate())
-	assert.NoError(t, (PatchThreadRequest{Name: optional.From(name)}).Validate())
+	for _, name := range []string{" ／＃ 絵文字📝\t`案` $¥ @user ", strings.Repeat("📝", 191)} {
+		assert.NoError(t, (PostThreadRequest{Name: name, ParentMessageID: uuid.Must(uuid.NewV7())}).Validate())
+		assert.NoError(t, (PatchThreadRequest{Name: optional.From(name)}).Validate())
+	}
 	assert.NoError(t, (PatchThreadRequest{Archived: optional.From(true)}).Validate())
 }
 
@@ -727,6 +730,77 @@ func TestHandlers_CreateThreads(t *testing.T) {
 	})
 }
 
+func TestHandlers_GetThreadChannels(t *testing.T) {
+	t.Parallel()
+	env := Setup(t, common1)
+	user := env.CreateUser(t, rand)
+	s := env.S(t, user.GetID())
+	parent := env.CreateChannel(t, rand)
+	other := env.CreateSubchannel(t, parent, rand)
+	env.CreateThread(t, user.GetID(), other.ID)
+
+	older := env.CreateThread(t, user.GetID(), parent.ID)
+	archived := env.CreateThread(t, user.GetID(), parent.ID)
+	newer := env.CreateThread(t, user.GetID(), parent.ID)
+	require.NoError(t, env.CM.UpdateThread(t.Context(), archived.ChannelID, channelsvc.UpdateThreadArgs{
+		UpdaterID: user.GetID(), Visibility: optional.From(false),
+	}))
+
+	get := func(t *testing.T, id uuid.UUID) *httpexpect.Request {
+		t.Helper()
+		return env.R(t).GET("/api/v3/channels/{channelId}/threads", id).WithCookie(session.CookieName, s)
+	}
+	for _, tt := range []struct {
+		query string
+		want  []uuid.UUID
+	}{
+		{"", []uuid.UUID{newer.ChannelID, older.ChannelID}},
+		{"sort=createdAt&archived=false", []uuid.UUID{newer.ChannelID, older.ChannelID}},
+		{"sort=-createdAt", []uuid.UUID{older.ChannelID, newer.ChannelID}},
+		{"archived=true&limit=100", []uuid.UUID{newer.ChannelID, archived.ChannelID, older.ChannelID}},
+		{"limit=1&offset=1", []uuid.UUID{older.ChannelID}},
+		{"archived=true&limit=1&offset=1", []uuid.UUID{archived.ChannelID}},
+		{"offset=2", nil},
+	} {
+		t.Run("list?"+tt.query, func(t *testing.T) {
+			list := get(t, parent.ID).WithQueryString(tt.query).Expect().Status(http.StatusOK).JSON().Array()
+			list.Length().IsEqual(len(tt.want))
+			for i, id := range tt.want {
+				list.Value(i).Object().Value("id").String().IsEqual(id.String())
+			}
+		})
+	}
+
+	t.Run("pagination with default limit", func(t *testing.T) {
+		ch := env.CreateChannel(t, rand)
+		ids := make([]string, 21)
+		for i := range ids {
+			ids[i] = env.CreateThread(t, user.GetID(), ch.ID).ChannelID.String()
+		}
+		slices.Reverse(ids)
+
+		first := get(t, ch.ID).Expect().Status(http.StatusOK).JSON().Array()
+		first.Length().IsEqual(20)
+		for i, id := range ids[:20] {
+			first.Value(i).Object().Value("id").String().IsEqual(id)
+		}
+		last := get(t, ch.ID).WithQuery("offset", 20).Expect().Status(http.StatusOK).JSON().Array()
+		last.Length().IsEqual(1)
+		last.Value(0).Object().Value("id").String().IsEqual(ids[20])
+	})
+
+	for _, query := range []string{"limit=0", "limit=101", "offset=-1", "sort=", "sort=1", "sort=updatedAt", "archived=invalid"} {
+		t.Run("invalid?"+query, func(t *testing.T) {
+			get(t, parent.ID).WithQueryString(query).Expect().Status(http.StatusBadRequest)
+		})
+	}
+
+	dm := env.CreateDMChannel(t, user.GetID(), env.CreateUser(t, rand).GetID())
+	get(t, dm.ID).Expect().Status(http.StatusBadRequest)
+	get(t, newer.ChannelID).Expect().Status(http.StatusBadRequest)
+	get(t, uuid.Must(uuid.NewV7())).Expect().Status(http.StatusNotFound)
+}
+
 func TestHandlers_GetChannel(t *testing.T) {
 	t.Parallel()
 	path := "/api/v3/channels/{channelId}"
@@ -808,7 +882,7 @@ func TestHandlers_GetChannel(t *testing.T) {
 		parent := env.CreateChannel(t, rand)
 		env.CreateThread(t, user.GetID(), parent.ID)
 		thread := env.CreateThread(t, user.GetID(), parent.ID)
-		require.NoError(t, env.CM.UpdateThread(context.TODO(), thread.ChannelID, repository.UpdateThreadArgs{
+		require.NoError(t, env.CM.UpdateThread(context.TODO(), thread.ChannelID, channelsvc.UpdateThreadArgs{
 			UpdaterID:  user.GetID(),
 			Visibility: optional.From(false),
 		}))
@@ -871,7 +945,7 @@ func TestHandlers_GetChannel(t *testing.T) {
 			}
 			threadChannel := *thread.Channel
 			if tt.archived {
-				require.NoError(t, env.CM.UpdateThread(context.TODO(), thread.ChannelID, repository.UpdateThreadArgs{
+				require.NoError(t, env.CM.UpdateThread(context.TODO(), thread.ChannelID, channelsvc.UpdateThreadArgs{
 					UpdaterID:  user.GetID(),
 					Visibility: optional.From(false),
 				}))
@@ -1091,6 +1165,15 @@ func TestHandlers_EditThread(t *testing.T) {
 	userSession := env.S(t, user.GetID())
 	ctx := context.Background()
 
+	t.Run("thread not found", func(t *testing.T) {
+		t.Parallel()
+		env.R(t).PATCH(path, uuid.Must(uuid.NewV7())).
+			WithCookie(session.CookieName, userSession).
+			WithJSON(&PatchThreadRequest{Name: optional.From("renamed")}).
+			Expect().
+			Status(http.StatusNotFound)
+	})
+
 	t.Run("rename with archived parent", func(t *testing.T) {
 		t.Parallel()
 		parent := env.CreateChannel(t, rand)
@@ -1284,7 +1367,7 @@ func TestHandlers_GetChannelTopic(t *testing.T) {
 	user2 := env.CreateUser(t, rand)
 	dm := env.CreateDMChannel(t, user.GetID(), user2.GetID())
 	channel := env.CreateChannel(t, rand)
-	require.NoError(t, env.CM.UpdateChannel(context.TODO(), channel.ID, repository.UpdateChannelArgs{Topic: optional.From("this is channel topic")}))
+	require.NoError(t, env.CM.UpdateChannel(context.TODO(), channel.ID, channelsvc.UpdateChannelArgs{Topic: optional.From("this is channel topic")}))
 	commonSession := env.S(t, user.GetID())
 
 	t.Run("not logged in", func(t *testing.T) {
@@ -1538,7 +1621,7 @@ func TestHandlers_GetChannelEvents(t *testing.T) {
 	user := env.CreateUser(t, rand)
 	channel := env.CreateChannel(t, rand)
 	// TopicChanged
-	require.NoError(t, env.CM.UpdateChannel(context.TODO(), channel.ID, repository.UpdateChannelArgs{UpdaterID: user.GetID(), Topic: optional.From("test topic")}))
+	require.NoError(t, env.CM.UpdateChannel(context.TODO(), channel.ID, channelsvc.UpdateChannelArgs{UpdaterID: user.GetID(), Topic: optional.From("test topic")}))
 	commonSession := env.S(t, user.GetID())
 
 	t.Run("not logged in", func(t *testing.T) {
@@ -1604,7 +1687,7 @@ func TestHandlers_GetChannelSubscribers(t *testing.T) {
 	}, false, user.GetID())
 	require.NoError(t, err)
 	forced := env.CreateChannel(t, rand)
-	require.NoError(t, env.CM.UpdateChannel(context.TODO(), forced.ID, repository.UpdateChannelArgs{ForcedNotification: optional.From(true)}))
+	require.NoError(t, env.CM.UpdateChannel(context.TODO(), forced.ID, channelsvc.UpdateChannelArgs{ForcedNotification: optional.From(true)}))
 	dm := env.CreateDMChannel(t, user.GetID(), user2.GetID())
 	commonSession := env.S(t, user.GetID())
 
@@ -1690,7 +1773,7 @@ func TestHandlers_SetChannelSubscribers(t *testing.T) {
 	}, false, user.GetID())
 	require.NoError(t, err)
 	forced := env.CreateChannel(t, rand)
-	require.NoError(t, env.CM.UpdateChannel(context.TODO(), forced.ID, repository.UpdateChannelArgs{ForcedNotification: optional.From(true)}))
+	require.NoError(t, env.CM.UpdateChannel(context.TODO(), forced.ID, channelsvc.UpdateChannelArgs{ForcedNotification: optional.From(true)}))
 	dm := env.CreateDMChannel(t, user.GetID(), user2.GetID())
 	commonSession := env.S(t, user.GetID())
 
@@ -1801,7 +1884,7 @@ func TestHandlers_EditChannelSubscribers(t *testing.T) {
 	}, false, user.GetID())
 	require.NoError(t, err)
 	forced := env.CreateChannel(t, rand)
-	require.NoError(t, env.CM.UpdateChannel(context.TODO(), forced.ID, repository.UpdateChannelArgs{ForcedNotification: optional.From(true)}))
+	require.NoError(t, env.CM.UpdateChannel(context.TODO(), forced.ID, channelsvc.UpdateChannelArgs{ForcedNotification: optional.From(true)}))
 	dm := env.CreateDMChannel(t, user.GetID(), user2.GetID())
 	commonSession := env.S(t, user.GetID())
 

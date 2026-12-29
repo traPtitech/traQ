@@ -95,7 +95,8 @@ const (
 	// 		message_id: uuid.UUID
 	// 		message: *model.Message
 	// 		parse_result: *message.ParseResult
-	// 		thread_parent_message_id: uuid.UUID
+	// 		thread: *model.Thread
+	// 		is_first_thread_message: bool
 	MessageCreated = "message.created"
 	// MessageUpdated メッセージが更新された
 	// 	Fields:
@@ -196,15 +197,16 @@ const (
 	// 		subscriber_ids: []uuid.UUID
 	ChannelSubscribersChanged = "channel.subscribers_changed"
 
-	// ThreadCreated チャンネルが作成された
+	// ThreadCreated スレッドが作成された
 	// 	Fields:
 	// 		channel_id: uuid.UUID
-	// 		thread: *model.Channel
+	// 		thread: *model.Thread
 	ThreadCreated = "thread.created"
 
 	// ThreadUpdated スレッドが更新された
 	// 	Fields:
 	// 		channel_id: uuid.UUID
+	// 		thread: *model.Thread
 	ThreadUpdated = "thread.updated"
 
 	// ThreadSubscribersChanged スレッドの購読設定が通知クラス間で変化した

@@ -237,7 +237,7 @@ func (mr *MockChannelRepositoryMockRecorder) GetThread(ctx, channelID interface{
 }
 
 // GetThreadChannels mocks base method.
-func (m *MockChannelRepository) GetThreadChannels(ctx context.Context, query repository.GetThreadChannelQuery) ([]*model.Thread, error) {
+func (m *MockChannelRepository) GetThreadChannels(ctx context.Context, query repository.ThreadChannelsQuery) ([]*model.Thread, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "GetThreadChannels", ctx, query)
 	ret0, _ := ret[0].([]*model.Thread)
@@ -249,6 +249,21 @@ func (m *MockChannelRepository) GetThreadChannels(ctx context.Context, query rep
 func (mr *MockChannelRepositoryMockRecorder) GetThreadChannels(ctx, query interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetThreadChannels", reflect.TypeOf((*MockChannelRepository)(nil).GetThreadChannels), ctx, query)
+}
+
+// GetThreadIDs mocks base method.
+func (m *MockChannelRepository) GetThreadIDs(ctx context.Context, parentID uuid.UUID) ([]uuid.UUID, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetThreadIDs", ctx, parentID)
+	ret0, _ := ret[0].([]uuid.UUID)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetThreadIDs indicates an expected call of GetThreadIDs.
+func (mr *MockChannelRepositoryMockRecorder) GetThreadIDs(ctx, parentID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetThreadIDs", reflect.TypeOf((*MockChannelRepository)(nil).GetThreadIDs), ctx, parentID)
 }
 
 // GetThreadNames mocks base method.

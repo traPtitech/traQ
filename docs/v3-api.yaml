@@ -3973,6 +3973,7 @@ paths:
             type: integer
             minimum: 1
             maximum: 100
+            default: 20
           in: query
           name: limit
           description: 取得するスレッドの最大件数
@@ -3986,11 +3987,11 @@ paths:
           name: sort
           schema:
             type: string
-            default: "-createdAt"
+            default: createdAt
             enum:
               - createdAt
               - "-createdAt"
-          description: "ソート順 (作成日時が新しい `createdAt`, 作成日時が古い `-createdAt`)"
+          description: "ソート順 (`createdAt` は作成日時の新しい順、`-createdAt` は古い順)"
   /threads:
     post:
       summary: スレッドを作成
@@ -5255,7 +5256,7 @@ components:
           format: uuid
         channelId:
           type: string
-          description: チャンネルUUID
+          description: 投稿先のチャンネルUUID。スレッド内のメッセージではスレッドのUUIDです。
           format: uuid
         content:
           type: string
@@ -5279,7 +5280,7 @@ components:
         threadId:
           type: string
           format: uuid
-          description: スレッドUUID
+          description: このメッセージを起点とするスレッドのUUID。スレッドがない場合はnullです。
           nullable: true
         nonce:
           type: string
@@ -5394,8 +5395,9 @@ components:
           description: チャンネルトピック
         name:
           type: string
-          description: チャンネル名
-          pattern: "^[a-zA-Z0-9-_]{1,20}$"
+          description: チャンネル名。スレッドは最大191文字、それ以外は最大20文字です。
+          minLength: 1
+          maxLength: 191
         children:
           type: array
           description: 子チャンネルのUUID配列
@@ -6749,15 +6751,18 @@ components:
       required:
         - name
         - parent
+    ThreadName:
+      type: string
+      maxLength: 191
+      pattern: "^[^/#\\r\\n\\v\\f\\x85\u2028\u2029]+$"
+      description: スレッド名。改行文字と/と#は使用できません。
     PostThreadRequest:
       title: PostThreadRequest
       type: object
       description: スレッド作成リクエスト
       properties:
         name:
-          type: string
-          pattern: "^[^/#\\r\\n\\v\\f\\x85\u2028\u2029]+$"
-          description: スレッド名。改行文字と/と#は使用できません。
+          $ref: "#/components/schemas/ThreadName"
         parentMessageId:
           type: string
           format: uuid
@@ -6771,9 +6776,7 @@ components:
       description: スレッド情報変更リクエスト
       properties:
         name:
-          type: string
-          pattern: "^[^/#\\r\\n\\v\\f\\x85\u2028\u2029]+$"
-          description: スレッド名。改行文字と/と#は使用できません。
+          $ref: "#/components/schemas/ThreadName"
         archived:
           type: boolean
           description: アーカイブされているかどうか
@@ -8055,8 +8058,7 @@ components:
           type: boolean
           description: スレッドがアーカイブされているかどうか
         name:
-          type: string
-          description: スレッド名
+          $ref: "#/components/schemas/ThreadName"
       required:
         - id
         - creatorId
@@ -8252,6 +8254,7 @@ components:
         - create_channel
         - get_channel
         - edit_channel
+        - edit_thread
         - delete_channel
         - change_parent_channel
         - edit_channel_topic
