@@ -505,26 +505,28 @@ func channelViewersChangedHandler(ns *Service, ev hub.Message) {
 
 func channelSubscribersChangedHandler(ns *Service, ev hub.Message) {
 	p := event.MustPayload[event.ChannelSubscribersChangedPayload](ev.Fields)
-	subscribersChangedHandler(ns, p.ChannelID, p.SubscriberIDs, "CHANNEL_SUBSCRIBERS_CHANGED")
+	ns.messageWriter.WriteMessage(
+		"CHANNEL_SUBSCRIBERS_CHANGED",
+		map[string]interface{}{"id": p.ChannelID},
+		subscriptionChangeTarget(ns, p.ChannelID, p.SubscriberIDs, true),
+	)
 }
 
 func threadSubscribersChangedHandler(ns *Service, ev hub.Message) {
 	p := event.MustPayload[event.ThreadSubscribersChangedPayload](ev.Fields)
-	subscribersChangedHandler(ns, p.ChannelID, p.SubscriberIDs, "THREAD_SUBSCRIBERS_CHANGED")
+	ns.messageWriter.WriteMessage(
+		"THREAD_SUBSCRIBERS_CHANGED",
+		map[string]interface{}{"id": p.ChannelID},
+		subscriptionChangeTarget(ns, p.ChannelID, p.SubscriberIDs, false),
+	)
 }
 
 func threadDefaultSubscribersChangedHandler(ns *Service, ev hub.Message) {
 	p := event.MustPayload[event.ThreadDefaultSubscribersChangedPayload](ev.Fields)
-	subscribersChangedHandler(ns, p.ChannelID, p.SubscriberIDs, "THREAD_DEFAULT_SUBSCRIBERS_CHANGED")
-}
-
-func subscribersChangedHandler(ns *Service, cid uuid.UUID, uids []uuid.UUID, eventType string) {
 	ns.messageWriter.WriteMessage(
-		eventType,
-		map[string]interface{}{
-			"id": cid,
-		},
-		subscriptionChangeTarget(ns, cid, uids, eventType != "THREAD_SUBSCRIBERS_CHANGED"),
+		"THREAD_DEFAULT_SUBSCRIBERS_CHANGED",
+		map[string]interface{}{"id": p.ChannelID},
+		subscriptionChangeTarget(ns, p.ChannelID, p.SubscriberIDs, true),
 	)
 }
 
