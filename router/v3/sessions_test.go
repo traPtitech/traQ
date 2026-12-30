@@ -572,6 +572,55 @@ func TestHandlers_LinkExternalAccount(t *testing.T) {
 	})
 }
 
+func TestHandlers_UnlinkExternalAccount_LastExternalWithoutPassword(t *testing.T) {
+	t.Parallel()
+
+	path := "/api/v3/users/me/ex-accounts/unlink"
+	env := Setup(t, common1)
+
+	user, err := env.Repository.CreateUser(context.TODO(), repository.CreateUserArgs{
+		Name:        random.AlphaNumeric(20),
+		DisplayName: "po",
+		Role:        role.User,
+		IconFileID:  uuid.Nil,
+	})
+	require.NoError(t, err)
+	err = env.Repository.LinkExternalUserAccount(context.TODO(), user.GetID(), repository.LinkExternalUserAccountArgs{
+		ProviderName: "traq",
+		ExternalID:   random.AlphaNumeric(20),
+		Extra:        map[string]interface{}{},
+	})
+	require.NoError(t, err)
+	s := env.S(t, user.GetID())
+
+	t.Run("refuses to unlink the only external account without a password", func(t *testing.T) {
+		t.Parallel()
+		e := env.R(t)
+		e.POST(path).
+			WithCookie(session.CookieName, s).
+			WithJSON(&PostUnlinkExternalAccount{ProviderName: "traq"}).
+			Expect().
+			Status(http.StatusBadRequest)
+	})
+
+	err = env.Repository.LinkExternalUserAccount(context.TODO(), user.GetID(), repository.LinkExternalUserAccountArgs{
+		ProviderName: "google",
+		ExternalID:   random.AlphaNumeric(20),
+		Extra:        map[string]interface{}{},
+	})
+	require.NoError(t, err)
+
+	t.Run("allows unlinking when another external account remains", func(t *testing.T) {
+		t.Parallel()
+		e := env.R(t)
+		e.POST(path).
+			WithCookie(session.CookieName, s).
+			WithJSON(&PostUnlinkExternalAccount{ProviderName: "traq"}).
+			Expect().
+			Status(http.StatusNoContent)
+	})
+}
+
 func TestHandlers_UnlinkExternalAccount(t *testing.T) {
 	t.Parallel()
 

@@ -265,7 +265,23 @@ func (h *Handlers) UnlinkExternalAccount(c *echo.Context) error {
 		return err
 	}
 
-	if err := h.Repo.UnlinkExternalUserAccount(c.Request().Context(), getRequestUserID(c), req.ProviderName); err != nil {
+	ctx := c.Request().Context()
+	userID := getRequestUserID(c)
+	userInfo, err := h.Repo.GetUser(ctx, userID, false)
+	if err != nil {
+		return herror.InternalServerError(err)
+	}
+	if user, ok := userInfo.(*model.User); ok && len(user.Password) == 0 {
+		links, err := h.Repo.GetLinkedExternalUserAccounts(ctx, userID)
+		if err != nil {
+			return herror.InternalServerError(err)
+		}
+		if len(links) <= 1 {
+			return herror.BadRequest("cannot unlink the last external account when the account has no password")
+		}
+	}
+
+	if err := h.Repo.UnlinkExternalUserAccount(ctx, userID, req.ProviderName); err != nil {
 		switch err {
 		case repository.ErrNotFound:
 			return herror.BadRequest("invalid provider name")
