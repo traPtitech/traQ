@@ -594,7 +594,6 @@ func TestHandlers_UnlinkExternalAccount_LastExternalWithoutPassword(t *testing.T
 	s := env.S(t, user.GetID())
 
 	t.Run("refuses to unlink the only external account without a password", func(t *testing.T) {
-		t.Parallel()
 		e := env.R(t)
 		e.POST(path).
 			WithCookie(session.CookieName, s).
@@ -611,7 +610,6 @@ func TestHandlers_UnlinkExternalAccount_LastExternalWithoutPassword(t *testing.T
 	require.NoError(t, err)
 
 	t.Run("allows unlinking when another external account remains", func(t *testing.T) {
-		t.Parallel()
 		e := env.R(t)
 		e.POST(path).
 			WithCookie(session.CookieName, s).
