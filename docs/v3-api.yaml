@@ -8345,6 +8345,7 @@ components:
         - CreateChannel
         - GetChannel
         - EditChannel
+        - EditThread
         - DeleteChannel
         - ChangeParentChannel
         - EditChannelTopic
