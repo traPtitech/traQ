@@ -101,12 +101,13 @@ func (s *session) save(ctx context.Context) error {
 }
 
 type sessionStore struct {
-	db    *gorm.DB
-	cache *sc.Cache[string, Session]
+	db     *gorm.DB
+	cache  *sc.Cache[string, Session]
+	secure bool
 }
 
-func NewGormStore(db *gorm.DB) Store {
-	ss := &sessionStore{db: db}
+func NewGormStore(db *gorm.DB, secure bool) Store {
+	ss := &sessionStore{db: db, secure: secure}
 	ss.cache = sc.NewMust(ss.getSessionByToken, 24*time.Hour, 24*time.Hour, sc.WithLRUBackend(cacheSize))
 	return ss
 }
@@ -203,6 +204,7 @@ func (ss *sessionStore) RevokeSession(c *echo.Context) error {
 	cookie.Value = ""
 	cookie.Expires = time.Unix(0, 0)
 	cookie.MaxAge = -1
+	cookie.Secure = ss.secure
 	c.SetCookie(cookie)
 	return nil
 }
@@ -269,6 +271,7 @@ func (ss *sessionStore) RenewSession(c *echo.Context, userID uuid.UUID) (Session
 	cookie.MaxAge = sessionMaxAge + sessionKeepAge
 	cookie.Path = "/"
 	cookie.HttpOnly = true
+	cookie.Secure = ss.secure
 	cookie.SameSite = http.SameSiteLaxMode
 	c.SetCookie(cookie)
 

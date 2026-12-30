@@ -25,7 +25,8 @@ import (
 func newRouter(hub2 *hub.Hub, db *gorm.DB, repo repository.Repository, ss *service.Services, logger *zap.Logger, config *Config) *Router {
 	manager := ss.ChannelManager
 	echo := newEcho(logger, config, repo, manager)
-	store := session.NewGormStore(db)
+	secure := provideSessionSecure(config)
+	store := session.NewGormStore(db, secure)
 	rbac := ss.RBAC
 	messageManager := ss.MessageManager
 	fileManager := ss.FileManager

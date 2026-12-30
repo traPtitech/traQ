@@ -81,12 +81,14 @@ func (s *memorySession) Refreshable() bool {
 
 type memoryStore struct {
 	sessions map[string]*memorySession
+	secure   bool
 	sync.RWMutex
 }
 
-func NewMemorySessionStore() Store {
+func NewMemorySessionStore(secure bool) Store {
 	return &memoryStore{
 		sessions: map[string]*memorySession{},
+		secure:   secure,
 	}
 }
 
@@ -163,6 +165,7 @@ func (ms *memoryStore) RevokeSession(c *echo.Context) error {
 	cookie.Value = ""
 	cookie.Expires = time.Unix(0, 0)
 	cookie.MaxAge = -1
+	cookie.Secure = ms.secure
 	c.SetCookie(cookie)
 	return nil
 }
@@ -218,6 +221,7 @@ func (ms *memoryStore) RenewSession(c *echo.Context, userID uuid.UUID) (Session,
 	cookie.MaxAge = sessionMaxAge + sessionKeepAge
 	cookie.Path = "/"
 	cookie.HttpOnly = true
+	cookie.Secure = ms.secure
 	cookie.SameSite = http.SameSiteLaxMode
 	c.SetCookie(cookie)
 
