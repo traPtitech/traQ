@@ -6,14 +6,25 @@ import (
 	"encoding/json"
 	"fmt"
 	"image"
-	_ "image/png"
+	"image/png"
 	"io"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
+	"time"
 
 	ffmpeg "github.com/u2takey/ffmpeg-go"
 )
+
+// Restrict inputs to standalone video files, excluding playlists and manifests.
+const videoFormats = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,flv,mpeg,mpegts,mpegvideo,ogg,asf,mjpeg,h264,hevc,ivf,mxf,rm,dv,live_flv,av1,obu"
+
+// IsVideoMIME reports whether a MIME type has a nonempty video subtype.
+func IsVideoMIME(mimeType string) bool {
+	const prefix = "video/"
+	return len(mimeType) > len(prefix) && strings.EqualFold(mimeType[:len(prefix)], prefix)
+}
 
 // generateVideoThumbnail decodes the second video frame and returns it as an
 // image. FFmpeg's select filter counts decoded frames from zero, so n=1 is the
@@ -39,9 +50,20 @@ func generateVideoThumbnail(ctx context.Context, src io.Reader, maxPixels int, m
 	if err := input.Close(); err != nil {
 		return nil, fmt.Errorf("failed to close temporary video file: %w", err)
 	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+
 	// Inspect the encoded dimensions before starting thumbnail decoding.
-	probe, err := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-select_streams", "v:0",
-		"-show_entries", "stream=width,height", "-of", "json", inputPath).Output()
+	probeCmd := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-format_whitelist", videoFormats, "-protocol_whitelist", "file",
+		"-max_pixels", strconv.Itoa(maxPixels), "-select_streams", "v:0",
+		"-show_entries", "stream=width,height", "-of", "json", inputPath)
+	var probeErrors bytes.Buffer
+	probeCmd.Stderr = &probeErrors
+	probe, err := probeCmd.Output()
+	// ffprobe can report zero dimensions and exit successfully after rejecting an oversized frame.
+	if strings.Contains(probeErrors.String(), "exceeds specified max pixel count") {
+		return nil, ErrPixelLimitExceeded
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -63,7 +85,11 @@ func generateVideoThumbnail(ctx context.Context, src io.Reader, maxPixels int, m
 
 	var output bytes.Buffer
 	var stderr bytes.Buffer
-	stream := ffmpeg.Input(inputPath).Get("v:0").
+	stream := ffmpeg.Input(inputPath, ffmpeg.KwArgs{
+		"format_whitelist":   videoFormats,
+		"protocol_whitelist": "file",
+		"max_pixels":         maxPixels,
+	}).Get("v:0").
 		Filter("select", ffmpeg.Args{"eq(n,1)"}).
 		Filter("scale", ffmpeg.Args{
 			fmt.Sprintf("max(1,trunc(min(iw*sar,min(%d,%d*dar))))", maxSize.X, maxSize.Y),
@@ -86,7 +112,7 @@ func generateVideoThumbnail(ctx context.Context, src io.Reader, maxPixels int, m
 		return nil, fmt.Errorf("failed to decode second video frame: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
 
-	thumbnail, _, err := image.Decode(&output)
+	thumbnail, err := png.Decode(&output)
 	if err != nil {
 		return nil, fmt.Errorf("failed to decode generated thumbnail: %w", err)
 	}

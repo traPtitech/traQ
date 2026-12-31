@@ -6,7 +6,6 @@ import (
 	"image"
 	"image/png"
 	"io"
-	"strings"
 	"time"
 
 	"github.com/leandro-lugaresi/hub"
@@ -190,7 +189,7 @@ func genMissingThumbnails() *cobra.Command {
 				defer src.Close()
 
 				var thumb image.Image
-				if strings.HasPrefix(file.Mime, "video/") {
+				if imaging.IsVideoMIME(file.Mime) {
 					thumb, err = ip.VideoThumbnail(cmd.Context(), src)
 				} else {
 					thumb, err = ip.ImageThumbnail(cmd.Context(), src)
@@ -218,6 +217,7 @@ func genMissingThumbnails() *cobra.Command {
 
 				key := file.ID.String() + "-" + model.ThumbnailTypeImage.Suffix()
 				if err := fs.SaveByKey(r, key, key+".png", "image/png", model.FileTypeThumbnail); err != nil {
+					_ = r.CloseWithError(err)
 					if err := db.Delete(thumbnail).Error; err != nil {
 						logger.Error("failed to rollback file thumbnail info on db", zap.Error(err), zap.Stringer("fid", fid))
 					}
@@ -298,7 +298,7 @@ func genMissingThumbnails() *cobra.Command {
 					// サムネイル生成が可能なmimeが変わったらここを変える
 					"'image/jpeg', 'image/png', 'image/gif', 'image/webp', "+
 					"'audio/mpeg', 'audio/mp3', 'audio/wav', 'audio/x-wav'"+
-					") OR f.mime LIKE 'video/_%') "+
+					") OR LOWER(f.mime) LIKE 'video/_%') "+
 					"GROUP BY f.id, f.created_at "+
 					"HAVING COUNT(ft.file_id) = 0 "+
 					"ORDER BY f.created_at "+
@@ -314,7 +314,7 @@ func genMissingThumbnails() *cobra.Command {
 					lastCreatedAt = f.CreatedAt
 
 					// generate image thumbnail
-					if canGenerateImageThumb(f.Mime) || strings.HasPrefix(f.Mime, "video/") {
+					if canGenerateImageThumb(f.Mime) || imaging.IsVideoMIME(f.Mime) {
 						imageThumbTotal++
 						if err := generateImageThumb(f); err != nil {
 							logger.Error("failed to generate image thumbnail", zap.Error(err), zap.Stringer("fid", f.ID))

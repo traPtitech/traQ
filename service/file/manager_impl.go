@@ -10,7 +10,6 @@ import (
 	"image"
 	"image/png"
 	"io"
-	"strings"
 
 	"github.com/gofrs/uuid"
 	"go.uber.org/zap"
@@ -68,19 +67,15 @@ func (m *managerImpl) canGenerateWaveform(mimeType string) bool {
 	}
 }
 
-func (m *managerImpl) canGenerateVideoThumbnail(mimeType string) bool {
-	return len(mimeType) > len("video/") && strings.HasPrefix(mimeType, "video/")
-}
-
 func (m *managerImpl) canGenerateThumbnail(mimeType string) bool {
-	return m.canGenerateImageThumbnail(mimeType) || m.canGenerateVideoThumbnail(mimeType)
+	return m.canGenerateImageThumbnail(mimeType) || imaging.IsVideoMIME(mimeType)
 }
 
 func (m *managerImpl) generateThumbnail(ctx context.Context, src io.ReadSeeker, mimeType string) (image.Image, error) {
 	switch {
 	case m.canGenerateImageThumbnail(mimeType):
 		return m.ip.ImageThumbnail(ctx, src)
-	case m.canGenerateVideoThumbnail(mimeType):
+	case imaging.IsVideoMIME(mimeType):
 		return m.ip.VideoThumbnail(ctx, src)
 	default:
 		return nil, nil
@@ -217,6 +212,7 @@ func (m *managerImpl) Save(ctx context.Context, args SaveArgs) (model.File, erro
 
 		key := f.ID.String() + "-" + model.ThumbnailTypeImage.Suffix()
 		if err := m.fs.SaveByKey(r, key, key+".png", "image/png", model.FileTypeThumbnail); err != nil {
+			_ = r.CloseWithError(err)
 			return nil, fmt.Errorf("failed to save thumbnail to storage: %w", err)
 		}
 	}

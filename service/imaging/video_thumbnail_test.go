@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"image/jpeg"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -44,10 +45,16 @@ func TestGenerateVideoThumbnail_DisplayAspectRatio(t *testing.T) {
 }
 
 func TestGenerateVideoThumbnail_Limits(t *testing.T) {
-	encoded := generateTestVideo(t, 160, 120)
-	_, err := generateVideoThumbnail(context.Background(), bytes.NewReader(encoded), 160*120-1, image.Pt(360, 450))
+	// MPEG-4 allocates padded reference frames that also count toward max_pixels.
+	// Use aligned MJPEG frames to exercise the exact decoder limit.
+	var frames bytes.Buffer
+	for range 2 {
+		require.NoError(t, jpeg.Encode(&frames, image.NewRGBA(image.Rect(0, 0, 192, 128)), nil))
+	}
+	encoded := frames.Bytes()
+	_, err := generateVideoThumbnail(context.Background(), bytes.NewReader(encoded), 192*128-1, image.Pt(360, 450))
 	require.ErrorIs(t, err, ErrPixelLimitExceeded)
-	thumbnail, err := generateVideoThumbnail(context.Background(), bytes.NewReader(encoded), 160*120, image.Pt(80, 40))
+	thumbnail, err := generateVideoThumbnail(context.Background(), bytes.NewReader(encoded), 192*128, image.Pt(80, 40))
 	require.NoError(t, err)
 	assert.LessOrEqual(t, thumbnail.Bounds().Dx(), 80)
 	assert.LessOrEqual(t, thumbnail.Bounds().Dy(), 40)
@@ -123,4 +130,11 @@ func TestGenerateVideoThumbnail_NarrowPortrait(t *testing.T) {
 	thumbnail, err := generateVideoThumbnail(t.Context(), bytes.NewReader(encoded), 4096*2160, image.Pt(360, 450))
 	require.NoError(t, err)
 	assert.Equal(t, image.Pt(1, 450), thumbnail.Bounds().Size())
+}
+
+func TestIsVideoMIME(t *testing.T) {
+	assert.True(t, IsVideoMIME("Video/MP4"))
+	assert.True(t, IsVideoMIME("video/webm"))
+	assert.False(t, IsVideoMIME("video/"))
+	assert.False(t, IsVideoMIME("image/png"))
 }
