@@ -252,15 +252,40 @@ func (h *Handlers) GetWebhookMessages(c *echo.Context) error {
 // DeleteWebhookMessage DELETE /webhooks/:webhookID/messages/:messageID
 func (h *Handlers) DeleteWebhookMessage(c *echo.Context) error {
 	w := getParamWebhook(c)
-	m, err := h.getAccessibleMessage(c)
-	if err != nil {
-		return err
+	ctx := c.Request().Context()
+
+	// ログインユーザーがいないため、router/v3/utils.goのgetAccessibleMessageは使わず、IDの変換とメッセージの取得だけをここで行う。
+	// 削除してよいリクエストかは、代わりに署名、投稿者の一致の2つで確認する。
+	id, err := uuid.FromString(c.Param(consts.ParamMessageID))
+	if err != nil || id == uuid.Nil {
+		return herror.NotFound()
 	}
+
+	if len(w.GetSecret()) == 0 {
+		return herror.Forbidden("this api cannot be used for insecure webhooks")
+	}
+
+	sig, _ := hex.DecodeString(c.Request().Header.Get(consts.HeaderSignature))
+	if len(sig) == 0 {
+		return herror.BadRequest("missing X-TRAQ-Signature header")
+	}
+	if subtle.ConstantTimeCompare(hmacutil.SHA1([]byte(id.String()), w.GetSecret()), sig) != 1 {
+		return herror.BadRequest("X-TRAQ-Signature is wrong")
+	}
+
+	m, err := h.MessageManager.Get(ctx, id)
+	if err != nil {
+		if errors.Is(err, message.ErrNotFound) {
+			return herror.NotFound()
+		}
+		return herror.InternalServerError(err)
+	}
+
 	botUserID := w.GetBotUserID()
 	messageUserID := m.GetUserID()
 
 	if botUserID == messageUserID {
-		if err := h.MessageManager.Delete(c.Request().Context(), m.GetID()); err != nil {
+		if err := h.MessageManager.Delete(ctx, m.GetID()); err != nil {
 			switch {
 			case errors.Is(err, message.ErrChannelArchived):
 				return herror.BadRequest("the channel of this message has been archived")
