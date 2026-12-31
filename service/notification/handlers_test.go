@@ -836,6 +836,44 @@ func TestChannelSubscribersChangedNotification(t *testing.T) {
 	})
 }
 
+// ---- THREAD_CREATED / THREAD_UPDATED ----
+
+func TestThreadNotification(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h, writer := startService(notificationDeps{})
+		defer h.Close()
+
+		ch := &model.Channel{ID: newID(), ParentID: newID(), Type: model.ChannelTypeThread}
+		thread := &model.Thread{ChannelID: ch.ID, Channel: ch, MessageID: newID()}
+
+		event.Publish(h, event.ThreadCreatedPayload{ChannelID: ch.ID, Thread: thread})
+		event.Publish(h, event.ThreadUpdatedPayload{ChannelID: ch.ID, Thread: thread})
+		synctest.Wait()
+
+		messages := writer.snapshot()
+		require.Len(t, messages, 2)
+
+		want := map[string]string{
+			"id":              ch.ID.String(),
+			"parentChannelId": ch.ParentID.String(),
+			"parentMessageId": thread.MessageID.String(),
+		}
+
+		for _, eventType := range []string{"THREAD_CREATED", "THREAD_UPDATED"} {
+			matches := messagesOfType(messages, eventType)
+			require.Len(t, matches, 1, eventType)
+			msg := matches[0]
+
+			var body map[string]string
+			require.NoError(t, json.Unmarshal([]byte(msg.body), &body))
+			assert.Equal(t, want, body, eventType)
+
+			assert.True(t, msg.target(fakeSession{userID: newID(), viewing: ch.ParentID}))
+			assert.True(t, msg.target(fakeSession{userID: newID(), viewing: newID()}))
+		}
+	})
+}
+
 // ---- STAMP_PALETTE_* ----
 
 // TestStampPaletteNotification スタンプパレットの作成・更新・削除時の Notification が正しく動いているかをテストする

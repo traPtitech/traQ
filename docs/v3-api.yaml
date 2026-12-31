@@ -3024,13 +3024,17 @@ paths:
         対象: 全員
 
         + `id`: 作成されたスレッドのId
+        + `parentChannelId`: スレッドの親チャンネルのId
+        + `parentMessageId`: スレッドの起点となったメッセージのId
 
         ### `THREAD_UPDATED`
         スレッドの情報が変更された。
 
         対象: 全員
 
-        + `id`: 変更があったチャンネルのId
+        + `id`: 変更があったスレッドのId
+        + `parentChannelId`: スレッドの親チャンネルのId
+        + `parentMessageId`: スレッドの起点となったメッセージのId
 
         ### `THREAD_SUBSCRIBERS_CHANGED`
         スレッドの通知設定が、継承（-1）・通知なし（0/1）・通知あり（2）の通知クラス間で変化した。
