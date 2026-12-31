@@ -4,6 +4,7 @@ import (
 	"github.com/leandro-lugaresi/hub"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/traPtitech/traQ/migration"
 	"github.com/traPtitech/traQ/repository"
@@ -16,6 +17,16 @@ type Repository struct {
 	logger *zap.Logger
 	repository.StampRepository
 	repository.UserRepository
+}
+
+// forUpdate は更新対象をトランザクション内で読み取るときに使う。
+func forUpdate(tx *gorm.DB) *gorm.DB {
+	return tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate})
+}
+
+// forShare はトランザクション内で参照先の行に共有ロックを取得するときに使う。
+func forShare(tx *gorm.DB) *gorm.DB {
+	return tx.Clauses(clause.Locking{Strength: clause.LockingStrengthShare})
 }
 
 // NewGormRepository リポジトリ実装を初期化して生成します。

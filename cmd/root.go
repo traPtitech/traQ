@@ -5,10 +5,7 @@ import (
 	"log"
 	"net/http"
 	_ "net/http/pprof" // pprof init
-	"os"
-	"os/signal"
 	"strings"
-	"syscall"
 
 	"github.com/blendle/zapdriver"
 	"github.com/spf13/cobra"
@@ -147,16 +144,5 @@ func bindPFlag(flags *pflag.FlagSet, key string, flag ...string) {
 	}
 	if err := viper.BindPFlag(key, flags.Lookup(flag[0])); err != nil {
 		panic(err)
-	}
-}
-
-func waitSIGINT() {
-	quit := make(chan os.Signal, 1)
-	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
-	<-quit
-	signal.Stop(quit)
-	close(quit)
-	for range quit {
-		continue
 	}
 }

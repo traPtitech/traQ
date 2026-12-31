@@ -66,10 +66,7 @@ func (p *defaultProcessor) Fit(ctx context.Context, src io.ReadSeeker, width, he
 
 	imgCfg, _, err := image.DecodeConfig(src)
 	if err != nil {
-		if err == image.ErrFormat {
-			return nil, ErrInvalidImageSrc
-		}
-		return nil, err
+		return nil, ErrInvalidImageSrc
 	}
 
 	// 画素数チェック

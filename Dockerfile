@@ -1,4 +1,4 @@
-FROM --platform=$BUILDPLATFORM golang:1.27.2@sha256:5bc7f572bbaa98885a3a1fd9c0aa76b59e3e14e8628bfc316bbfd0c701e4818c AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.5@sha256:3e9fdd830830e9c6005d172aefd8a14aa1fd193c9975c6cb244b7810173f6d1a AS build
 
 RUN mkdir /storage
 
@@ -14,12 +14,11 @@ ARG TRAQ_REVISION=local
 
 ARG TARGETOS
 ARG TARGETARCH
-ENV GOOS=$TARGETOS
-ENV GOARCH=$TARGETARCH
 
 COPY . .
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/tmp/go/cache \
-  go build -o /traQ -ldflags "-s -w -X main.version=$TRAQ_VERSION -X main.revision=$TRAQ_REVISION"
+  GOOS=$TARGETOS GOARCH=$TARGETARCH go build -o /traQ -ldflags "-s -w -X main.version=$TRAQ_VERSION -X main.revision=$TRAQ_REVISION" \
+  && go run ./build/licenses /licenses "$TARGETOS" "$TARGETARCH"
 
 FROM debian:bookworm-slim@sha256:7ff6ba31527b9e336162fa061746c366c4b2032f4d2cff2078bea43f78efe3f8
 RUN apt-get update && \
@@ -32,6 +31,7 @@ COPY --from=build /storage/ /app/storage/
 VOLUME /app/storage
 
 COPY --from=build /traQ ./
+COPY --from=build /licenses ./licenses
 
 HEALTHCHECK CMD ["./traQ", "healthcheck", "||", "exit", "1"]
 ENTRYPOINT ["./traQ"]

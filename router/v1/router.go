@@ -5,7 +5,6 @@ import (
 	"net/http"
 
 	"github.com/gofrs/uuid"
-	jsonIter "github.com/json-iterator/go"
 	"github.com/leandro-lugaresi/hub"
 	"go.uber.org/zap"
 
@@ -26,8 +25,6 @@ import (
 
 	"github.com/labstack/echo/v5"
 )
-
-var json = jsonIter.ConfigFastest
 
 func init() {
 	gob.Register(uuid.UUID{})
@@ -51,7 +48,7 @@ type Handlers struct {
 func (h *Handlers) Setup(e *echo.Group) {
 	// middleware preparation
 	requires := middlewares.AccessControlMiddlewareGenerator(h.RBAC)
-	retrieve := middlewares.NewParamRetriever(h.Repo, h.ChannelManager, h.FileManager, h.MessageManager)
+	retrieve := middlewares.NewParamRetriever(h.Repo, h.ChannelManager, h.FileManager)
 	blockBot := middlewares.BlockBot()
 
 	requiresFileAccessPerm := middlewares.CheckFileAccessPerm(h.FileManager)

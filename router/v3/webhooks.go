@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -251,14 +252,21 @@ func (h *Handlers) GetWebhookMessages(c *echo.Context) error {
 // DeleteWebhookMessage DELETE /webhooks/:webhookID/messages/:messageID
 func (h *Handlers) DeleteWebhookMessage(c *echo.Context) error {
 	w := getParamWebhook(c)
-	m := getParamMessage(c)
-	messageID := getParamAsUUID(c, consts.ParamMessageID)
+	m, err := h.getAccessibleMessage(c)
+	if err != nil {
+		return err
+	}
 	botUserID := w.GetBotUserID()
 	messageUserID := m.GetUserID()
 
 	if botUserID == messageUserID {
-		if err := h.Repo.DeleteMessage(c.Request().Context(), messageID); err != nil {
-			return herror.InternalServerError(err)
+		if err := h.MessageManager.Delete(c.Request().Context(), m.GetID()); err != nil {
+			switch {
+			case errors.Is(err, message.ErrChannelArchived):
+				return herror.BadRequest("the channel of this message has been archived")
+			default:
+				return herror.InternalServerError(err)
+			}
 		}
 	} else {
 		return herror.Forbidden("you are not allowed to delete this message")

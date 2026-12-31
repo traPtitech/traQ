@@ -20,7 +20,7 @@ import (
 const maxMediaCount = 10
 
 // MergeDefaultPageMetaAndOpenGraph OGPの結果とページのメタデータを合わせ、レスポンスの型に揃えます
-func MergeDefaultPageMetaAndOpenGraph(og *opengraph.OpenGraph, meta *DefaultPageMeta) *model.Ogp {
+func (p *Parser) MergeDefaultPageMetaAndOpenGraph(og *opengraph.OpenGraph, meta *DefaultPageMeta) *model.Ogp {
 	result := &model.Ogp{
 		Type:        "website",
 		Title:       meta.Title,
@@ -53,7 +53,7 @@ func MergeDefaultPageMetaAndOpenGraph(og *opengraph.OpenGraph, meta *DefaultPage
 	images := og.Images[:min(len(og.Images), maxMediaCount)]
 	result.Images = make([]model.OgpMedia, len(images))
 	for i, image := range images {
-		result.Images[i] = toOgpMedia(image)
+		result.Images[i] = p.toOgpMedia(image)
 	}
 	if len(og.Description) > 0 {
 		result.Description = og.Description
@@ -62,7 +62,7 @@ func MergeDefaultPageMetaAndOpenGraph(og *opengraph.OpenGraph, meta *DefaultPage
 	result.Videos = make([]model.OgpMedia, len(videos))
 	for i, video := range videos {
 		// Videoは仕様上ImageのFieldを包含している
-		result.Videos[i] = toOgpMedia(&image.Image{
+		result.Videos[i] = p.toOgpMedia(&image.Image{
 			URL:       video.URL,
 			SecureURL: video.SecureURL,
 			Type:      video.Type,
@@ -74,7 +74,7 @@ func MergeDefaultPageMetaAndOpenGraph(og *opengraph.OpenGraph, meta *DefaultPage
 	return result
 }
 
-func toOgpMedia(image *image.Image) model.OgpMedia {
+func (p *Parser) toOgpMedia(image *image.Image) model.OgpMedia {
 	result := model.OgpMedia{
 		URL: image.URL,
 	}
@@ -98,7 +98,7 @@ func toOgpMedia(image *image.Image) model.OgpMedia {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 
-		if w, h, err := imaging.FetchImageSize(ctx, &client, url); err == nil {
+		if w, h, err := imaging.FetchImageSize(ctx, p.client, url); err == nil {
 			width = uint64(w)
 			height = uint64(h)
 		}

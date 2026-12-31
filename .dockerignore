@@ -6,6 +6,7 @@
 /docs/
 /vendor/
 /dist/
+/licenses/
 
 .dockerignore
 .envrc
@@ -17,7 +18,6 @@ config.example.yml
 config.yml
 compose.yaml
 Dockerfile
-LICENSE
 Makefile
 README.md
 *.sql

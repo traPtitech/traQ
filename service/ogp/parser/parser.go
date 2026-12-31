@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/dyatlov/go-opengraph/opengraph"
+	"go.uber.org/zap"
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
 	"golang.org/x/net/html/charset"
@@ -27,26 +28,52 @@ var requestLimiter = semaphore.NewWeighted(concurrentRequestLimit)
 
 type DefaultPageMeta struct {
 	Title, Description, URL, Image string
+	// RetrySoon は代替のメタデータを返し、短時間での再取得を促す。
+	RetrySoon bool
+}
+
+type Config struct {
+	YouTubeAPIKey string
+	UserAgents    map[string]string
+}
+
+// Parser URLからOGPとページのメタデータを取得する。
+type Parser struct {
+	client        *http.Client
+	youtubeAPIKey string
+	logger        *zap.Logger
+}
+
+func NewParser(config Config, logger *zap.Logger) *Parser {
+	if logger == nil {
+		logger = zap.NewNop()
+	}
+
+	c := client
+	c.Transport = newUserAgentTransport(client.Transport, config.UserAgents)
+
+	return &Parser{
+		client:        &c,
+		youtubeAPIKey: config.YouTubeAPIKey,
+		logger:        logger,
+	}
 }
 
 // ParseMetaForURL 指定したURLのメタタグをパースした結果を返します。
-func ParseMetaForURL(url *url.URL) (*opengraph.OpenGraph, *DefaultPageMeta, error) {
+func (p *Parser) ParseMetaForURL(u *url.URL) (*opengraph.OpenGraph, *DefaultPageMeta, error) {
 	_ = requestLimiter.Acquire(context.Background(), 1)
 	defer requestLimiter.Release(1)
 
-	og, meta, isSpecialDomain, err := FetchSpecialDomainInfo(url)
-	if isSpecialDomain && (err == nil) {
-		return og, meta, nil
-	}
+	return p.fetchMeta(u)
+}
 
-	req, err := http.NewRequest("GET", url.String(), nil)
+func (p *Parser) fetchHTML(u *url.URL) (*opengraph.OpenGraph, *DefaultPageMeta, error) {
+	req, err := http.NewRequest(http.MethodGet, u.String(), nil)
 	if err != nil {
 		return nil, nil, ErrNetwork
 	}
 
-	req.Header.Add("user-agent", userAgent)
-
-	resp, err := client.Do(req)
+	resp, err := p.client.Do(req)
 	if err != nil {
 		return nil, nil, ErrNetwork
 	}
@@ -63,12 +90,12 @@ func ParseMetaForURL(url *url.URL) (*opengraph.OpenGraph, *DefaultPageMeta, erro
 		return nil, nil, ErrContentTypeNotSupported
 	}
 
-	og, meta, err = parseBody(resp.Body, resp.Header.Get("Content-Type"))
+	og, meta, err := parseBody(resp.Body, resp.Header.Get("Content-Type"))
 	if err != nil {
 		return nil, nil, err
 	}
 	if len(meta.URL) == 0 {
-		meta.URL = url.String()
+		meta.URL = u.String()
 	}
 	return og, meta, nil
 }

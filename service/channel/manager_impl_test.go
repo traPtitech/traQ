@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -179,6 +180,27 @@ func TestManagerImpl_GetChannel(t *testing.T) {
 			assert.Equal(t, mockErr, errors.Unwrap(err))
 		}
 	})
+}
+
+func TestManagerImpl_ChannelPathDuringRename(t *testing.T) {
+	t.Parallel()
+	cm := initCM(t, nil)
+	var wg sync.WaitGroup
+
+	// 大文字・小文字だけの変更なら、変更中も同じパスで子チャンネルを取得できる。
+	cm.T.Lock()
+	wg.Go(func() {
+		assert.Equal(t, "a/b", strings.ToLower(cm.GetChannelPathFromID(t.Context(), cAB)))
+	})
+	wg.Go(func() {
+		ch, err := cm.GetChannelFromPath(t.Context(), "a/b")
+		if assert.NoError(t, err) {
+			assert.Equal(t, cAB, ch.ID)
+		}
+	})
+	cm.T.move(cA, optional.Of[uuid.UUID]{}, optional.From("A"))
+	cm.T.Unlock()
+	wg.Wait()
 }
 
 func TestManagerImpl_CreatePublicChannel(t *testing.T) {

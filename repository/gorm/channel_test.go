@@ -65,6 +65,27 @@ func TestGormRepository_UpdateChannel(t *testing.T) {
 	}
 }
 
+func TestRepositoryImpl_ArchiveChannelsConcurrently(t *testing.T) {
+	t.Parallel()
+	repo, assert, _ := setup(t, common)
+	a := mustMakeChannel(t, repo, rand)
+	b := mustMakeChannel(t, repo, rand)
+	orders := [][]uuid.UUID{{a.ID, b.ID}, {b.ID, a.ID}}
+	changed := make([][]uuid.UUID, len(orders))
+	runConcurrently(len(orders), func(i int) {
+		chs, err := repo.ArchiveChannels(t.Context(), orders[i])
+		assert.NoError(err)
+		for _, ch := range chs {
+			assert.False(ch.IsVisible)
+			changed[i] = append(changed[i], ch.ID)
+		}
+		if len(chs) > 0 {
+			assert.Equal(orders[i], changed[i])
+		}
+	})
+	assert.ElementsMatch(orders[0], append(changed[0], changed[1]...))
+}
+
 func TestRepositoryImpl_GetChannel(t *testing.T) {
 	t.Parallel()
 	repo, _, _ := setup(t, common)

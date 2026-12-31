@@ -45,6 +45,7 @@ type TestRepository struct {
 	PrivateChannelMembers     map[uuid.UUID]map[uuid.UUID]bool
 	PrivateChannelMembersLock sync.RWMutex
 	Messages                  map[uuid.UUID]model.Message
+	deletedMessages           map[uuid.UUID]model.Message
 	MessagesLock              sync.RWMutex
 	MessageUnreads            map[uuid.UUID]map[uuid.UUID]bool
 	MessageUnreadsLock        sync.RWMutex
@@ -85,6 +86,7 @@ func NewTestRepository() *TestRepository {
 		ChannelSubscribes:     map[uuid.UUID]map[uuid.UUID]model.ChannelSubscribeLevel{},
 		PrivateChannelMembers: map[uuid.UUID]map[uuid.UUID]bool{},
 		Messages:              map[uuid.UUID]model.Message{},
+		deletedMessages:       map[uuid.UUID]model.Message{},
 		MessageUnreads:        map[uuid.UUID]map[uuid.UUID]bool{},
 		Stars:                 map[uuid.UUID]map[uuid.UUID]bool{},
 		Files:                 map[uuid.UUID]model.FileMeta{},
@@ -436,6 +438,30 @@ func (repo *TestRepository) GetUserGroup(_ context.Context, id uuid.UUID) (*mode
 		g.Admins = append(g.Admins, &model.UserGroupAdmin{GroupID: g.ID, UserID: u})
 	}
 	return &g, nil
+}
+
+func (repo *TestRepository) GetUserGroupMemberIDs(_ context.Context, groupIDs []uuid.UUID) (map[uuid.UUID][]uuid.UUID, error) {
+	repo.UserGroupsLock.RLock()
+	repo.UserGroupMembersLock.RLock()
+	defer repo.UserGroupsLock.RUnlock()
+	defer repo.UserGroupMembersLock.RUnlock()
+
+	members := make(map[uuid.UUID][]uuid.UUID)
+	for _, id := range groupIDs {
+		group, ok := repo.UserGroups[id]
+		if !ok {
+			continue
+		}
+		ids := make([]uuid.UUID, 0, len(group.Members)+len(repo.UserGroupMembers[id]))
+		for _, member := range group.Members {
+			ids = append(ids, member.UserID)
+		}
+		for userID := range repo.UserGroupMembers[id] {
+			ids = append(ids, userID)
+		}
+		members[id] = ids
+	}
+	return members, nil
 }
 
 func (repo *TestRepository) GetUserGroupByName(_ context.Context, name string) (*model.UserGroup, error) {
@@ -944,6 +970,8 @@ func (repo *TestRepository) DeleteMessage(_ context.Context, messageID uuid.UUID
 	if _, ok := repo.Messages[messageID]; !ok {
 		return repository.ErrNotFound
 	}
+
+	repo.deletedMessages[messageID] = repo.Messages[messageID]
 	delete(repo.Messages, messageID)
 	return nil
 }
@@ -1162,31 +1190,43 @@ func (repo *TestRepository) GetUnreadMessagesByUserID(_ context.Context, userID 
 	return result, nil
 }
 
-func (repo *TestRepository) DeleteUnreadsByChannelID(_ context.Context, channelID, userID uuid.UUID) error {
-	if channelID == uuid.Nil || userID == uuid.Nil {
+func (repo *TestRepository) ReadChannel(_ context.Context, query repository.ReadChannelQuery) error {
+	if query.ChannelID == uuid.Nil || query.UserID == uuid.Nil || (query.Until.Valid && query.Until.V == uuid.Nil) {
 		return repository.ErrNilID
 	}
+
 	repo.MessageUnreadsLock.Lock()
+	defer repo.MessageUnreadsLock.Unlock()
+
 	repo.MessagesLock.RLock()
-	for uid, mMap := range repo.MessageUnreads {
-		if uid != userID {
-			continue
+	defer repo.MessagesLock.RUnlock()
+
+	var until model.Message
+	if query.Until.Valid {
+		var ok bool
+		until, ok = repo.Messages[query.Until.V]
+		if !ok {
+			until, ok = repo.deletedMessages[query.Until.V]
 		}
-		var deleted []uuid.UUID
-		for mid := range mMap {
-			m, ok := repo.Messages[mid]
-			if ok {
-				if m.ChannelID == channelID {
-					deleted = append(deleted, mid)
-				}
-			}
-		}
-		for _, v := range deleted {
-			delete(mMap, v)
+
+		if !ok || until.ChannelID != query.ChannelID {
+			return repository.ErrNotFound
 		}
 	}
-	repo.MessagesLock.RUnlock()
-	repo.MessageUnreadsLock.Unlock()
+
+	unreads := repo.MessageUnreads[query.UserID]
+	for id := range unreads {
+		m, ok := repo.Messages[id]
+		if !ok || m.ChannelID != query.ChannelID {
+			continue
+		}
+
+		if !query.Until.Valid || m.CreatedAt.Before(until.CreatedAt) ||
+			(m.CreatedAt.Equal(until.CreatedAt) && id.String() <= until.ID.String()) {
+			delete(unreads, id)
+		}
+	}
+
 	return nil
 }
 

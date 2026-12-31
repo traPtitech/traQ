@@ -35,7 +35,7 @@ tbls run through Docker.
 #### First Up (or entirely rebuild)
 `mise run up`
 
-Now you can access to
+Now you can access
 + `http://localhost:3000` for traQ
     + admin user id: `traq`
     + admin user password: `traq`

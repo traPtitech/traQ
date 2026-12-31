@@ -3,7 +3,10 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"net"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/gofrs/uuid"
@@ -13,16 +16,14 @@ import (
 	"go.uber.org/zap"
 	"golang.org/x/sync/errgroup"
 
-	"github.com/traPtitech/traQ/event"
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/repository/gorm"
 	"github.com/traPtitech/traQ/service"
 	"github.com/traPtitech/traQ/service/file"
 	"github.com/traPtitech/traQ/service/rbac/role"
 	"github.com/traPtitech/traQ/utils/jwt"
-	"github.com/traPtitech/traQ/utils/optional"
 	"github.com/traPtitech/traQ/utils/random"
-	"github.com/traPtitech/traQ/utils/tracing"
+	"github.com/traPtitech/traQ/utils/telemetry"
 	"github.com/traPtitech/traQ/utils/twemoji"
 )
 
@@ -33,21 +34,21 @@ func serveCommand() *cobra.Command {
 	cmd := cobra.Command{
 		Use:   "serve",
 		Short: "Serve traQ API",
-		Run: func(_ *cobra.Command, _ []string) {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			// Logger
 			logger, gormLogger := getLogger()
 			defer logger.Sync()
 
 			logger.Info(fmt.Sprintf("traQ %s (revision %s)", Version, Revision))
 
-			// OpenTelemetry Tracing
-			shutdownTracer, err := tracing.InitTracer(context.Background(), "traQ")
+			// OpenTelemetry
+			shutdownTelemetry, err := telemetry.Init(context.Background(), "traQ")
 			if err != nil {
-				logger.Fatal("failed to initialize tracer", zap.Error(err))
+				logger.Fatal("failed to initialize OpenTelemetry", zap.Error(err))
 			}
 			defer func() {
-				if err := shutdownTracer(context.Background()); err != nil {
-					logger.Error("failed to shutdown tracer", zap.Error(err))
+				if err := shutdownTelemetry(context.Background()); err != nil {
+					logger.Error("failed to shutdown OpenTelemetry", zap.Error(err))
 				}
 			}()
 
@@ -160,25 +161,34 @@ func serveCommand() *cobra.Command {
 				logger.Info("data initialization finished")
 			}
 
-			serveCtx, serveCancel := context.WithCancel(context.Background())
+			sigCtx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
+			serveCtx, serveCancel := context.WithCancel(cmd.Context())
 			server.routerCancel = serveCancel
 			server.routerStopped = make(chan struct{})
+			timeout := time.Duration(c.ShutdownTimeout) * time.Second
+			serveResult := make(chan error, 1)
 			go func() {
-				if err := server.Start(serveCtx, fmt.Sprintf(":%d", c.Port), time.Duration(c.ShutdownTimeout)*time.Second); err != nil {
-					logger.Info("shutting down the server")
-				}
+				serveResult <- server.Start(serveCtx, fmt.Sprintf(":%d", c.Port), timeout)
 			}()
 
-			logger.Info("traQ started")
-			waitSIGINT()
-			logger.Info("traQ shutting down...")
+			var serveErr error
+			select {
+			case <-sigCtx.Done():
+			case serveErr = <-serveResult:
+			}
+			stop()
 
-			ctx, cancel := context.WithTimeout(context.Background(), time.Duration(c.ShutdownTimeout)*time.Second)
+			logger.Info("traQ shutting down...")
+			ctx, cancel := context.WithTimeout(context.Background(), timeout)
 			defer cancel()
 			if err := server.Shutdown(ctx); err != nil {
 				logger.Warn("abnormal shutdown", zap.Error(err))
 			}
 			logger.Info("traQ shutdown")
+			if serveErr != nil {
+				return fmt.Errorf("failed to serve traQ: %w", serveErr)
+			}
+			return nil
 		},
 	}
 
@@ -199,15 +209,6 @@ type Server struct {
 }
 
 func (s *Server) Start(ctx context.Context, address string, gracefulTimeout time.Duration) error {
-	go func() {
-		// TODO 適切なパッケージに移動させる
-		sub := s.Hub.Subscribe(10, event.UserOffline)
-		for ev := range sub.Receiver {
-			userID := ev.Fields["user_id"].(uuid.UUID)
-			datetime := ev.Fields["datetime"].(time.Time)
-			_ = s.Repo.UpdateUser(context.Background(), userID, repository.UpdateUserArgs{LastOnline: optional.From(datetime)})
-		}
-	}()
 	s.SS.StampThrottler.Start()
 
 	if s.routerStopped == nil {
@@ -219,6 +220,9 @@ func (s *Server) Start(ctx context.Context, address string, gracefulTimeout time
 		HideBanner:      true,
 		HidePort:        true,
 		GracefulTimeout: gracefulTimeout,
+		ListenerAddrFunc: func(_ net.Addr) {
+			s.L.Info("traQ started")
+		},
 	}
 	return sc.Start(ctx, s.Router)
 }
