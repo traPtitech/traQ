@@ -103,6 +103,7 @@ func (c *clientImpl) send(targetUserIDs set.UUID, p *Payload, withUnreadCount bo
 	for uid, tokens := range tokensMap {
 		data := map[string]string{
 			"recipientId": uid.String(),
+			"channelId":   p.ChannelID,
 			"type":        p.Type,
 			"title":       p.Title,
 			"body":        p.Body,

@@ -106,11 +106,14 @@ func messageCreatedHandler(ns *Service, ev hub.Message) {
 		return
 	}
 
+	channelID := chID.String()
 	fcmPayload := &fcm.Payload{
-		Type: "new_message",
-		Icon: fmt.Sprintf("%s/api/v3/public/icon/%s", ns.origin, strings.ReplaceAll(mUser.GetName(), "#", "%23")),
-		Tag:  "c:" + m.ChannelID.String(),
+		Type:      "new_message",
+		ChannelID: channelID,
+		Icon:      fmt.Sprintf("%s/api/v3/public/icon/%s", ns.origin, strings.ReplaceAll(mUser.GetName(), "#", "%23")),
+		Tag:       "c:" + channelID,
 	}
+
 	wsEventType := "MESSAGE_CREATED"
 	wsPayloadNotCited := map[string]interface{}{
 		"id":        m.ID,

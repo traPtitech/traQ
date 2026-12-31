@@ -26,7 +26,8 @@ type unreadCounter struct{ counter.UnreadMessageCounter }
 
 func (unreadCounter) Get(uuid.UUID) int { return 3 }
 
-func TestSendRecipientID(t *testing.T) {
+func TestSendRecipientAndChannelIDs(t *testing.T) {
+	payload := &Payload{ChannelID: uuid.Must(uuid.NewV4()).String(), Tag: "group"}
 	first, second := uuid.Must(uuid.NewV4()), uuid.Must(uuid.NewV4())
 	tokens := map[uuid.UUID][]string{first: {"a", "b"}, second: {"c"}}
 	recipients := map[string]string{"a": first.String(), "b": first.String(), "c": second.String()}
@@ -38,7 +39,7 @@ func TestSendRecipientID(t *testing.T) {
 	}
 
 	for _, withUnread := range []bool{true, false} {
-		if err := c.send(set.UUID{}, &Payload{}, withUnread); err != nil {
+		if err := c.send(set.UUIDSetFromArray([]uuid.UUID{first, second}), payload, withUnread); err != nil {
 			t.Fatal(err)
 		}
 
@@ -50,6 +51,14 @@ func TestSendRecipientID(t *testing.T) {
 		for _, message := range messages {
 			if got := message.Data["recipientId"]; got != recipients[message.Token] {
 				t.Errorf("token %s has recipient %s", message.Token, got)
+			}
+
+			if got := message.Data["channelId"]; got != payload.ChannelID {
+				t.Errorf("channelId = %q, want %q", got, payload.ChannelID)
+			}
+
+			if message.Data["tag"] != payload.Tag || message.APNS.Payload.Aps.ThreadID != payload.Tag {
+				t.Error("notification tag or APNs thread ID changed")
 			}
 
 			badge := message.APNS.Payload.Aps.Badge
