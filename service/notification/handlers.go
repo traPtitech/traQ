@@ -551,19 +551,19 @@ func subscriptionChangeTarget(ns *Service, channelID uuid.UUID, userIDs []uuid.U
 
 func threadCreatedHandler(ns *Service, ev hub.Message) {
 	p := event.MustPayload[event.ThreadCreatedPayload](ev.Fields)
-
-	broadcast(ns, "THREAD_CREATED", map[string]interface{}{
-		"id":              p.ChannelID,
-		"parentChannelId": p.Thread.Channel.ParentID,
-		"parentMessageId": p.Thread.MessageID,
-	})
+	broadcastThread(ns, "THREAD_CREATED", p.Thread)
 }
 
 func threadUpdatedHandler(ns *Service, ev hub.Message) {
 	p := event.MustPayload[event.ThreadUpdatedPayload](ev.Fields)
+	broadcastThread(ns, "THREAD_UPDATED", p.Thread)
+}
 
-	broadcast(ns, "THREAD_UPDATED", map[string]interface{}{
-		"id": p.ChannelID,
+func broadcastThread(ns *Service, eventType string, thread *model.Thread) {
+	broadcast(ns, eventType, map[string]uuid.UUID{
+		"id":              thread.ChannelID,
+		"parentChannelId": thread.Channel.ParentID,
+		"parentMessageId": thread.MessageID,
 	})
 }
 

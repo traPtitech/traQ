@@ -852,21 +852,22 @@ func TestThreadNotification(t *testing.T) {
 
 		messages := writer.snapshot()
 		require.Len(t, messages, 2)
-		created := messagesOfType(messages, "THREAD_CREATED")
-		updated := messagesOfType(messages, "THREAD_UPDATED")
-		require.Len(t, created, 1)
-		require.Len(t, updated, 1)
 
-		var body map[string]string
-		require.NoError(t, json.Unmarshal([]byte(created[0].body), &body))
-		assert.Equal(t, map[string]string{
+		want := map[string]string{
 			"id":              ch.ID.String(),
 			"parentChannelId": ch.ParentID.String(),
 			"parentMessageId": thread.MessageID.String(),
-		}, body)
-		assert.JSONEq(t, `{"id":"`+ch.ID.String()+`"}`, updated[0].body)
+		}
 
-		for _, msg := range messages {
+		for _, eventType := range []string{"THREAD_CREATED", "THREAD_UPDATED"} {
+			matches := messagesOfType(messages, eventType)
+			require.Len(t, matches, 1, eventType)
+			msg := matches[0]
+
+			var body map[string]string
+			require.NoError(t, json.Unmarshal([]byte(msg.body), &body))
+			assert.Equal(t, want, body, eventType)
+
 			assert.True(t, msg.target(fakeSession{userID: newID(), viewing: ch.ParentID}))
 			assert.True(t, msg.target(fakeSession{userID: newID(), viewing: newID()}))
 		}
