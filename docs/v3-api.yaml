@@ -3876,11 +3876,11 @@ paths:
         "400":
           description: |-
             Bad Request
-                        署名がないか間違っている、またはチャンネルがアーカイブされています。
+            署名がないか間違っている、またはチャンネルがアーカイブされています。
         "403":
           description: |-
             Forbidden
-                        メッセージを削除する権限がないか、WebhookにSecretが設定されていません。
+            メッセージを削除する権限がないか、WebhookにSecretが設定されていません。
         "404":
           description: |-
             Not Found
