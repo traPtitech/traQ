@@ -831,6 +831,34 @@ func TestChannelSubscribersChangedNotification(t *testing.T) {
 	})
 }
 
+// ---- MY_SUBSCRIPTION_CHANGED ----
+
+func TestMySubscriptionChangedNotification(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		chID, first, second := newID(), newID(), newID()
+		h, writer := startService(notificationDeps{})
+		defer h.Close()
+
+		event.Publish(h, event.SubscriptionChangedPayload{
+			ChannelID: chID,
+			UserIDs:   []uuid.UUID{first, second},
+			Type:      event.SubscriptionTypeChannel,
+		})
+		synctest.Wait()
+
+		messages := writer.snapshot()
+		require.Len(t, messages, 1)
+		assert.Equal(t, "MY_SUBSCRIPTION_CHANGED", messages[0].typeName)
+		assert.JSONEq(t, `{"type":"channel","id":"`+chID.String()+`"}`, messages[0].body)
+		assert.ElementsMatch(t, []string{"desktop", "mobile", "second"}, targetKeys(messages[0].target,
+			fakeSession{key: "desktop", userID: first, viewing: chID},
+			fakeSession{key: "mobile", userID: first, viewing: newID()},
+			fakeSession{key: "second", userID: second},
+			fakeSession{key: "viewer", userID: newID(), viewing: chID},
+			fakeSession{key: "other", userID: newID()}))
+	})
+}
+
 // ---- STAMP_PALETTE_* ----
 
 // TestStampPaletteNotification スタンプパレットの作成・更新・削除時の Notification が正しく動いているかをテストする
