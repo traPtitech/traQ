@@ -3855,10 +3855,19 @@ paths:
       summary: Webhookの投稿メッセージを削除
       description: |-
         指定されたWebhookが投稿したメッセージを削除します。
+        `X-TRAQ-Signature`ヘッダーが必須です。
         アーカイブされているチャンネルのメッセージを削除することはできません。
+        このAPIでは、SecretのないWebhookのメッセージを削除することはできません。
       tags:
         - webhook
       operationId: DeleteWebhookMessage
+      parameters:
+        - schema:
+            type: string
+          in: header
+          name: X-TRAQ-Signature
+          description: 削除するメッセージのIDを、WebhookのSecretを鍵としてHMAC-SHA1で計算し、16進数にしたもの
+          required: true
       responses:
         "204":
           description: |-
@@ -3867,11 +3876,11 @@ paths:
         "400":
           description: |-
             Bad Request
-            チャンネルがアーカイブされています。
+                        署名がないか間違っている、またはチャンネルがアーカイブされています。
         "403":
           description: |-
             Forbidden
-            メッセージを削除する権限がありません。
+                        メッセージを削除する権限がないか、WebhookにSecretが設定されていません。
         "404":
           description: |-
             Not Found
