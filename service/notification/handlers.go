@@ -550,11 +550,21 @@ func subscriptionChangeTarget(ns *Service, channelID uuid.UUID, userIDs []uuid.U
 }
 
 func threadCreatedHandler(ns *Service, ev hub.Message) {
-	threadHandler(ns, ev, "THREAD_CREATED")
+	p := event.MustPayload[event.ThreadCreatedPayload](ev.Fields)
+
+	broadcast(ns, "THREAD_CREATED", map[string]interface{}{
+		"id":              p.ChannelID,
+		"parentChannelId": p.Thread.Channel.ParentID,
+		"parentMessageId": p.Thread.MessageID,
+	})
 }
 
 func threadUpdatedHandler(ns *Service, ev hub.Message) {
-	threadHandler(ns, ev, "THREAD_UPDATED")
+	p := event.MustPayload[event.ThreadUpdatedPayload](ev.Fields)
+
+	broadcast(ns, "THREAD_UPDATED", map[string]interface{}{
+		"id": p.ChannelID,
+	})
 }
 
 func userCreatedHandler(ns *Service, ev hub.Message) {
@@ -865,13 +875,6 @@ func channelHandler(ns *Service, cid uuid.UUID, private bool, eventType string) 
 			"id": cid,
 		}, ws.TargetAll())
 	}
-}
-
-func threadHandler(ns *Service, ev hub.Message, eventType string) {
-	cid := ev.Fields["channel_id"].(uuid.UUID)
-	go ns.messageWriter.WriteMessage(eventType, map[string]interface{}{
-		"id": cid,
-	}, ws.TargetAll())
 }
 
 func channelViewerMulticast(ns *Service, cid uuid.UUID, wsEventType string, wsPayload interface{}) {

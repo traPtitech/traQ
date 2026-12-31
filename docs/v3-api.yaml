@@ -3024,6 +3024,8 @@ paths:
         対象: 全員
 
         + `id`: 作成されたスレッドのId
+        + `parentChannelId`: スレッドの親チャンネルのId
+        + `parentMessageId`: スレッドの起点となったメッセージのId
 
         ### `THREAD_UPDATED`
         スレッドの情報が変更された。
