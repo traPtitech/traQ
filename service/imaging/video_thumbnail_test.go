@@ -69,12 +69,21 @@ func TestGenerateVideoThumbnail_CancelRunningFFmpeg(t *testing.T) {
 	command := filepath.Join(dir, "ffmpeg")
 	require.NoError(t, os.WriteFile(command, []byte("#!/bin/sh\nprintf started > \"$0.started\"\nexec sleep 30\n"), 0700))
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	_, err := generateVideoThumbnail(ctx, bytes.NewReader(encoded), 4096*2160, image.Pt(360, 450))
-	require.ErrorIs(t, err, context.DeadlineExceeded)
-	_, err = os.Stat(command + ".started")
-	require.NoError(t, err, "FFmpeg must have started before cancellation")
+	done := make(chan error, 1)
+	go func() {
+		_, err := generateVideoThumbnail(ctx, bytes.NewReader(encoded), 4096*2160, image.Pt(360, 450))
+		done <- err
+	}()
+	require.Eventually(t, func() bool { _, err := os.Stat(command + ".started"); return err == nil }, 10*time.Second, 10*time.Millisecond)
+	cancel()
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(2 * time.Second):
+		t.Fatal("FFmpeg did not stop after cancellation")
+	}
 }
 
 func generateTestVideo(t *testing.T, width, height int, sar ...string) []byte {
@@ -107,4 +116,11 @@ func generateTestVideo(t *testing.T, width, height int, sar ...string) []byte {
 func imageColorToRGBA(c color.Color) color.RGBA {
 	r, g, b, a := c.RGBA()
 	return color.RGBA{R: uint8(r >> 8), G: uint8(g >> 8), B: uint8(b >> 8), A: uint8(a >> 8)}
+}
+
+func TestGenerateVideoThumbnail_NarrowPortrait(t *testing.T) {
+	encoded := generateTestVideo(t, 2, 2000)
+	thumbnail, err := generateVideoThumbnail(t.Context(), bytes.NewReader(encoded), 4096*2160, image.Pt(360, 450))
+	require.NoError(t, err)
+	assert.Equal(t, image.Pt(1, 450), thumbnail.Bounds().Size())
 }

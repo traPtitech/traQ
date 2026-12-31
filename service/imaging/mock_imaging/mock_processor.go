@@ -38,18 +38,18 @@ func (m *MockProcessor) EXPECT() *MockProcessorMockRecorder {
 }
 
 // Fit mocks base method.
-func (m *MockProcessor) Fit(src io.ReadSeeker, width, height int) (image.Image, error) {
+func (m *MockProcessor) Fit(ctx context.Context, src io.ReadSeeker, width, height int) (image.Image, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Fit", src, width, height)
+	ret := m.ctrl.Call(m, "Fit", ctx, src, width, height)
 	ret0, _ := ret[0].(image.Image)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // Fit indicates an expected call of Fit.
-func (mr *MockProcessorMockRecorder) Fit(src, width, height interface{}) *gomock.Call {
+func (mr *MockProcessorMockRecorder) Fit(ctx, src, width, height interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Fit", reflect.TypeOf((*MockProcessor)(nil).Fit), src, width, height)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Fit", reflect.TypeOf((*MockProcessor)(nil).Fit), ctx, src, width, height)
 }
 
 // FitAnimationGIF mocks base method.
@@ -68,18 +68,18 @@ func (mr *MockProcessorMockRecorder) FitAnimationGIF(src, width, height interfac
 }
 
 // ImageThumbnail mocks base method.
-func (m *MockProcessor) ImageThumbnail(src io.ReadSeeker) (image.Image, error) {
+func (m *MockProcessor) ImageThumbnail(ctx context.Context, src io.ReadSeeker) (image.Image, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ImageThumbnail", src)
+	ret := m.ctrl.Call(m, "ImageThumbnail", ctx, src)
 	ret0, _ := ret[0].(image.Image)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // ImageThumbnail indicates an expected call of ImageThumbnail.
-func (mr *MockProcessorMockRecorder) ImageThumbnail(src interface{}) *gomock.Call {
+func (mr *MockProcessorMockRecorder) ImageThumbnail(ctx, src interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ImageThumbnail", reflect.TypeOf((*MockProcessor)(nil).ImageThumbnail), src)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ImageThumbnail", reflect.TypeOf((*MockProcessor)(nil).ImageThumbnail), ctx, src)
 }
 
 // VideoThumbnail mocks base method.

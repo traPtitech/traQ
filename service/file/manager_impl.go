@@ -79,7 +79,7 @@ func (m *managerImpl) canGenerateThumbnail(mimeType string) bool {
 func (m *managerImpl) generateThumbnail(ctx context.Context, src io.ReadSeeker, mimeType string) (image.Image, error) {
 	switch {
 	case m.canGenerateImageThumbnail(mimeType):
-		return m.ip.ImageThumbnail(src)
+		return m.ip.ImageThumbnail(ctx, src)
 	case m.canGenerateVideoThumbnail(mimeType):
 		return m.ip.VideoThumbnail(ctx, src)
 	default:

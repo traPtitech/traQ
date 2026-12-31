@@ -302,8 +302,8 @@ func TestManagerImpl_Save(t *testing.T) {
 			Return(nil).
 			Times(1)
 		ip.EXPECT().
-			ImageThumbnail(gomock.Any()).
-			Do(func(src io.ReadSeeker) { _, _ = io.Copy(io.Discard, src) }).
+			ImageThumbnail(gomock.Any(), gomock.Any()).
+			Do(func(_ context.Context, src io.ReadSeeker) { _, _ = io.Copy(io.Discard, src) }).
 			Return(thumb, nil).
 			Times(1)
 
@@ -369,8 +369,8 @@ func TestManagerImpl_Save(t *testing.T) {
 			Return(nil).
 			Times(1)
 		ip.EXPECT().
-			ImageThumbnail(gomock.Any()).
-			Do(func(src io.ReadSeeker) { _, _ = io.Copy(io.Discard, src) }).
+			ImageThumbnail(gomock.Any(), gomock.Any()).
+			Do(func(_ context.Context, src io.ReadSeeker) { _, _ = io.Copy(io.Discard, src) }).
 			Return(thumb, nil).
 			Times(1)
 

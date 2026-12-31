@@ -36,14 +36,17 @@ func NewProcessor(c Config) Processor {
 	if c.VideoMaxPixels == 0 {
 		c.VideoMaxPixels = 4096 * 2160
 	}
+	if c.VideoThumbnailMaxSize == (image.Point{}) {
+		c.VideoThumbnailMaxSize = image.Pt(360, 450)
+	}
 	return &defaultProcessor{
 		c:  c,
 		sp: semaphore.NewWeighted(int64(c.Concurrency)),
 	}
 }
 
-func (p *defaultProcessor) ImageThumbnail(src io.ReadSeeker) (image.Image, error) {
-	return p.Fit(src, p.c.ThumbnailMaxSize.X, p.c.ThumbnailMaxSize.Y)
+func (p *defaultProcessor) ImageThumbnail(ctx context.Context, src io.ReadSeeker) (image.Image, error) {
+	return p.Fit(ctx, src, p.c.ThumbnailMaxSize.X, p.c.ThumbnailMaxSize.Y)
 }
 
 func (p *defaultProcessor) VideoThumbnail(ctx context.Context, src io.Reader) (image.Image, error) {
@@ -52,11 +55,13 @@ func (p *defaultProcessor) VideoThumbnail(ctx context.Context, src io.Reader) (i
 	}
 	defer p.sp.Release(1)
 
-	return generateVideoThumbnail(ctx, src, p.c.VideoMaxPixels, p.c.ThumbnailMaxSize)
+	return generateVideoThumbnail(ctx, src, p.c.VideoMaxPixels, p.c.VideoThumbnailMaxSize)
 }
 
-func (p *defaultProcessor) Fit(src io.ReadSeeker, width, height int) (image.Image, error) {
-	_ = p.sp.Acquire(context.Background(), 1)
+func (p *defaultProcessor) Fit(ctx context.Context, src io.ReadSeeker, width, height int) (image.Image, error) {
+	if err := p.sp.Acquire(ctx, 1); err != nil {
+		return nil, err
+	}
 	defer p.sp.Release(1)
 
 	imgCfg, _, err := image.DecodeConfig(src)

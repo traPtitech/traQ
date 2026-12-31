@@ -20,4 +20,6 @@ type Config struct {
 	Concurrency int
 	// ThumbnailMaxSize 画像・動画サムネイルの最大出力サイズ
 	ThumbnailMaxSize image.Point
+	// VideoThumbnailMaxSize 動画サムネイルの最大サイズ
+	VideoThumbnailMaxSize image.Point
 }

@@ -67,7 +67,8 @@ func generateVideoThumbnail(ctx context.Context, src io.Reader, maxPixels int, m
 		Filter("select", ffmpeg.Args{"eq(n,1)"}).
 		Filter("scale", ffmpeg.Args{
 			fmt.Sprintf("max(1,trunc(min(iw*sar,min(%d,%d*dar))))", maxSize.X, maxSize.Y),
-			"max(1,trunc(ow/dar))",
+			// When the ideal width is below one pixel, use the closest representable width and cap the height.
+			fmt.Sprintf("max(1,min(%d,trunc(ow/dar)))", maxSize.Y),
 		}).
 		Filter("setsar", ffmpeg.Args{"1"}).
 		Output("pipe:1", ffmpeg.KwArgs{
