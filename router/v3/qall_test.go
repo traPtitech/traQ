@@ -327,6 +327,34 @@ func TestHandlers_PlaySoundboardItem_KnownOnlyToLiveKit(t *testing.T) {
 	}
 }
 
+func TestHandlers_PlaySoundboardItem_NameOfAnotherUser(t *testing.T) {
+	t.Parallel()
+
+	env := Setup(t, common1)
+	user := env.CreateUser(t, rand)
+	info := &livekit.ParticipantInfo{
+		Identity: uuid.Must(uuid.NewV7()).String() + "_" + uuid.Must(uuid.NewV7()).String(),
+		Name:     user.GetID().String(),
+		State:    livekit.ParticipantInfo_ACTIVE,
+	}
+
+	for name, known := range map[string]bool{"known to traQ": true, "known only to LiveKit": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			roomID := uuid.Must(uuid.NewV4())
+			env.LiveKit.addRoom(roomID.String(), "", info)
+			if known {
+				env.QallRepo.AddParticipantToRoomState(&livekit.Room{Name: roomID.String()}, info)
+			}
+			env.R(t).POST("/api/v3/qall/soundboard/play").
+				WithCookie(session.CookieName, env.S(t, user.GetID())).
+				WithJSON(map[string]string{"soundId": uuid.Must(uuid.NewV7()).String(), "roomId": roomID.String()}).
+				Expect().
+				Status(http.StatusForbidden)
+		})
+	}
+}
+
 func TestParseRoomParticipantsUpdate(t *testing.T) {
 	t.Parallel()
 
@@ -776,8 +804,12 @@ func TestHandlers_GetLiveKitToken_AfterACallEnded(t *testing.T) {
 		assert.Equal(t, before.Sid, env.LiveKit.room(ch.ID.String()).Sid)
 		assert.Empty(t, env.QallRepo.GetRoomState(ch.ID.String()).Participants)
 
-		// 接続に失敗した後は、新しい通話を始められる
-		setParticipants(ch.ID)
+		// 接続に失敗した人や効果音だけなら、新しい通話を始められる
+		connecting.State = livekit.ParticipantInfo_DISCONNECTED
+		setParticipants(ch.ID, connecting, &livekit.ParticipantInfo{
+			Identity: "soundboard-" + uuid.Must(uuid.NewV7()).String(),
+			State:    livekit.ParticipantInfo_JOINED,
+		})
 		assert.True(t, join(t, user.GetID(), ch.ID, false))
 		assert.NotEqual(t, before.Sid, env.LiveKit.room(ch.ID.String()).Sid)
 	})

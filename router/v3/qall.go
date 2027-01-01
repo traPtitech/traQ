@@ -182,9 +182,11 @@ func (h *Handlers) CreateSoundboardItem(c *echo.Context) error {
 }
 
 func (h *Handlers) isRoomParticipant(ctx context.Context, roomID uuid.UUID, userID uuid.UUID) (bool, error) {
+	// 名前は参加者が自分で変えられるので、Identityで判定する
+	identityPrefix := userID.String() + "_"
 	if roomState := h.QallRepo.GetRoomState(roomID.String()); roomState != nil {
 		for _, participant := range roomState.Participants {
-			if participant.Name == userID.String() {
+			if strings.HasPrefix(participant.Identity, identityPrefix) {
 				return true, nil
 			}
 		}
@@ -202,7 +204,7 @@ func (h *Handlers) isRoomParticipant(ctx context.Context, roomID uuid.UUID, user
 		return false, err
 	}
 	for _, participant := range participants {
-		if participant.Name == userID.String() {
+		if strings.HasPrefix(participant.Identity, identityPrefix) {
 			return true, nil
 		}
 	}
@@ -725,11 +727,13 @@ func (h *Handlers) GetLiveKitToken(c *echo.Context) error {
 	}
 	defer unlock()
 
+	// 読み込んだ後に接続を待つ期限が来ても、接続中の人を確かめずに空室とみなさない
+	now := time.Now()
 	roomState, err := h.loadRoomState(ctx, roomID)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
-	if roomState == nil || roomState.IsVacant(time.Now()) {
+	if roomState == nil || roomState.IsVacant(now) {
 		metadata := qall.Metadata{IsWebinar: isWebinar}
 		if isWebinar {
 			metadata.Publishers = []uuid.UUID{userID}
