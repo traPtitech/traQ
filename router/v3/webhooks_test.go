@@ -111,6 +111,13 @@ func TestHandlers_GetWebhooks(t *testing.T) {
 	})
 }
 
+func calcHMACSHA1(t *testing.T, data, secret string) string {
+	t.Helper()
+	mac := hmac.New(sha1.New, []byte(secret))
+	_, _ = mac.Write([]byte(data))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
 func TestHandlers_GetWebhookIcon(t *testing.T) {
 	t.Parallel()
 
@@ -319,13 +326,6 @@ func TestHandlers_PostWebhook(t *testing.T) {
 	archived := env.CreateChannel(t, rand)
 	require.NoError(t, env.CM.ArchiveChannel(context.TODO(), archived.ID, user.GetID()))
 	wh := env.CreateWebhook(t, rand, user.GetID(), ch.ID)
-
-	calcHMACSHA1 := func(t *testing.T, message, secret string) string {
-		t.Helper()
-		mac := hmac.New(sha1.New, []byte(secret))
-		_, _ = mac.Write([]byte(message))
-		return hex.EncodeToString(mac.Sum(nil))
-	}
 
 	t.Run("bad request (empty body)", func(t *testing.T) {
 		t.Parallel()
@@ -557,21 +557,61 @@ func TestHandlers_DeleteWebhookMessage(t *testing.T) {
 	archivedWh := env.CreateWebhook(t, rand, user.GetID(), archived.ID)
 	archivedM := env.CreateMessage(t, archivedWh.GetBotUserID(), archived.ID, "test")
 	require.NoError(t, env.CM.ArchiveChannel(context.TODO(), archived.ID, user.GetID()))
+	iconFile, err := file2.GenerateIconFile(context.TODO(), env.FM, "wh")
+	require.NoError(t, err)
+	insecureWh, err := env.Repository.CreateWebhook(context.TODO(), random2.AlphaNumeric(20), "", ch.ID, iconFile, user.GetID(), "")
+	require.NoError(t, err)
+	insecureM := env.CreateMessage(t, insecureWh.GetBotUserID(), ch.ID, "test")
 	s := env.S(t, user.GetID())
 
-	t.Run("not logged in", func(t *testing.T) {
+	t.Run("bad request (no signature)", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
 		e.DELETE(path, wh.GetID(), message.GetID()).
 			Expect().
-			Status(http.StatusUnauthorized)
+			Status(http.StatusBadRequest)
+	})
+
+	t.Run("bad request (signature is not hex)", func(t *testing.T) {
+		t.Parallel()
+		e := env.R(t)
+		e.DELETE(path, wh.GetID(), message.GetID()).
+			WithHeader("X-TRAQ-Signature", "zz").
+			Expect().
+			Status(http.StatusBadRequest)
+	})
+
+	t.Run("bad request (wrong secret)", func(t *testing.T) {
+		t.Parallel()
+		e := env.R(t)
+		e.DELETE(path, wh.GetID(), message.GetID()).
+			WithHeader("X-TRAQ-Signature", calcHMACSHA1(t, message.GetID().String(), wh2.GetSecret())).
+			Expect().
+			Status(http.StatusBadRequest)
+	})
+
+	t.Run("bad request (signature for another message)", func(t *testing.T) {
+		t.Parallel()
+		e := env.R(t)
+		e.DELETE(path, wh.GetID(), message.GetID()).
+			WithHeader("X-TRAQ-Signature", calcHMACSHA1(t, toDelete.GetID().String(), wh.GetSecret())).
+			Expect().
+			Status(http.StatusBadRequest)
+	})
+
+	t.Run("forbidden (insecure webhook)", func(t *testing.T) {
+		t.Parallel()
+		e := env.R(t)
+		e.DELETE(path, insecureWh.GetID(), insecureM.GetID()).
+			WithHeader("X-TRAQ-Signature", calcHMACSHA1(t, insecureM.GetID().String(), insecureWh.GetSecret())).
+			Expect().
+			Status(http.StatusForbidden)
 	})
 
 	t.Run("not found webhook", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
 		e.DELETE(path, uuid.Must(uuid.NewV4()), message.GetID()).
-			WithCookie(session.CookieName, s).
 			Expect().
 			Status(http.StatusNotFound)
 	})
@@ -579,26 +619,27 @@ func TestHandlers_DeleteWebhookMessage(t *testing.T) {
 	t.Run("not found message", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
-		e.DELETE(path, wh.GetID(), uuid.Must(uuid.NewV4())).
-			WithCookie(session.CookieName, s).
+		messageID := uuid.Must(uuid.NewV4())
+		e.DELETE(path, wh.GetID(), messageID).
+			WithHeader("X-TRAQ-Signature", calcHMACSHA1(t, messageID.String(), wh.GetSecret())).
 			Expect().
 			Status(http.StatusNotFound)
 	})
 
-	t.Run("forbidden", func(t *testing.T) {
+	t.Run("not found (message of another webhook)", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
 		e.DELETE(path, wh2.GetID(), message.GetID()).
-			WithCookie(session.CookieName, s).
+			WithHeader("X-TRAQ-Signature", calcHMACSHA1(t, message.GetID().String(), wh2.GetSecret())).
 			Expect().
-			Status(http.StatusForbidden)
+			Status(http.StatusNotFound)
 	})
 
 	t.Run("archived channel", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
 		e.DELETE(path, archivedWh.GetID(), archivedM.GetID()).
-			WithCookie(session.CookieName, s).
+			WithHeader("X-TRAQ-Signature", calcHMACSHA1(t, archivedM.GetID().String(), archivedWh.GetSecret())).
 			Expect().
 			Status(http.StatusBadRequest)
 	})
@@ -607,7 +648,7 @@ func TestHandlers_DeleteWebhookMessage(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
 		e.DELETE(path, wh.GetID(), toDelete.GetID()).
-			WithCookie(session.CookieName, s).
+			WithHeader("X-TRAQ-Signature", calcHMACSHA1(t, toDelete.GetID().String(), wh.GetSecret())).
 			Expect().
 			Status(http.StatusNoContent)
 
