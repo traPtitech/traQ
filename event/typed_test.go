@@ -297,6 +297,7 @@ var definedPayloads = []Payload{
 	MessageUpdatedPayload{},
 	MessageDeletedPayload{},
 	MessageUnreadPayload{},
+	UnreadsDeletedPayload{},
 	MessageStampedPayload{},
 	MessageUnstampedPayload{},
 	MessagePinnedPayload{},
