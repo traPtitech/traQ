@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"image"
 	"image/png"
 	"io"
 	"time"
@@ -152,7 +153,7 @@ func genMissingThumbnails() *cobra.Command {
 	return &cobra.Command{
 		Use:   "gen-missing-thumbs",
 		Short: "Generate missing thumbnails",
-		Run: func(_ *cobra.Command, _ []string) {
+		Run: func(cmd *cobra.Command, _ []string) {
 			// Logger
 			logger, gormLogger := getCLILoggers()
 			defer logger.Sync()
@@ -187,7 +188,12 @@ func genMissingThumbnails() *cobra.Command {
 				}
 				defer src.Close()
 
-				thumb, err := ip.Thumbnail(src)
+				var thumb image.Image
+				if imaging.IsVideoMIME(file.Mime) {
+					thumb, err = ip.VideoThumbnail(cmd.Context(), src)
+				} else {
+					thumb, err = ip.ImageThumbnail(cmd.Context(), src)
+				}
 				if err != nil {
 					return fmt.Errorf("failed to generate thumbnail: %w", err)
 				}
@@ -211,6 +217,7 @@ func genMissingThumbnails() *cobra.Command {
 
 				key := file.ID.String() + "-" + model.ThumbnailTypeImage.Suffix()
 				if err := fs.SaveByKey(r, key, key+".png", "image/png", model.FileTypeThumbnail); err != nil {
+					_ = r.CloseWithError(err)
 					if err := db.Delete(thumbnail).Error; err != nil {
 						logger.Error("failed to rollback file thumbnail info on db", zap.Error(err), zap.Stringer("fid", fid))
 					}
@@ -287,11 +294,11 @@ func genMissingThumbnails() *cobra.Command {
 				err = db.Raw("SELECT f.* FROM files f "+
 					"LEFT JOIN files_thumbnails ft on f.id = ft.file_id "+
 					"WHERE f.type = '' AND f.deleted_at IS NULL AND f.created_at > ? "+
-					"AND f.mime IN ("+
+					"AND (f.mime IN ("+
 					// サムネイル生成が可能なmimeが変わったらここを変える
 					"'image/jpeg', 'image/png', 'image/gif', 'image/webp', "+
 					"'audio/mpeg', 'audio/mp3', 'audio/wav', 'audio/x-wav'"+
-					") "+
+					") OR LOWER(f.mime) LIKE 'video/_%') "+
 					"GROUP BY f.id, f.created_at "+
 					"HAVING COUNT(ft.file_id) = 0 "+
 					"ORDER BY f.created_at "+
@@ -307,7 +314,7 @@ func genMissingThumbnails() *cobra.Command {
 					lastCreatedAt = f.CreatedAt
 
 					// generate image thumbnail
-					if canGenerateImageThumb(f.Mime) {
+					if canGenerateImageThumb(f.Mime) || imaging.IsVideoMIME(f.Mime) {
 						imageThumbTotal++
 						if err := generateImageThumb(f); err != nil {
 							logger.Error("failed to generate image thumbnail", zap.Error(err), zap.Stringer("fid", f.ID))

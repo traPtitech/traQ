@@ -58,7 +58,7 @@ func saveUploadImage(p imaging.Processor, c *echo.Context, m file.Manager, name 
 
 	switch fh.Header.Get(echo.HeaderContentType) {
 	case consts.MimeImagePNG, consts.MimeImageJPEG:
-		img, err := p.Fit(src, maxImageSize, maxImageSize)
+		img, err := p.Fit(c.Request().Context(), src, maxImageSize, maxImageSize)
 		if err != nil {
 			switch err {
 			case imaging.ErrInvalidImageSrc:
@@ -101,7 +101,7 @@ func saveUploadImage(p imaging.Processor, c *echo.Context, m file.Manager, name 
 		args.FileSize = b.Size()
 		args.MimeType = consts.MimeImageGIF
 
-		args.Thumbnail, err = p.Thumbnail(b)
+		args.Thumbnail, err = p.ImageThumbnail(c.Request().Context(), b)
 		if err != nil {
 			return uuid.Nil, herror.InternalServerError(err)
 		}

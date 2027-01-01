@@ -5,7 +5,9 @@ import (
 	"context"
 	"crypto/md5"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"image"
 	"image/png"
 	"io"
 
@@ -47,7 +49,7 @@ func InitFileManager(repo repository.FileRepository, fs storage.FileStorage, ip 
 	}, nil
 }
 
-func (m *managerImpl) canGenerateThumbnail(mimeType string) bool {
+func (m *managerImpl) canGenerateImageThumbnail(mimeType string) bool {
 	switch mimeType {
 	case "image/jpeg", "image/png", "image/gif", "image/webp":
 		return true
@@ -65,7 +67,25 @@ func (m *managerImpl) canGenerateWaveform(mimeType string) bool {
 	}
 }
 
+func (m *managerImpl) canGenerateThumbnail(mimeType string) bool {
+	return m.canGenerateImageThumbnail(mimeType) || imaging.IsVideoMIME(mimeType)
+}
+
+func (m *managerImpl) generateThumbnail(ctx context.Context, src io.ReadSeeker, mimeType string) (image.Image, error) {
+	switch {
+	case m.canGenerateImageThumbnail(mimeType):
+		return m.ip.ImageThumbnail(ctx, src)
+	case imaging.IsVideoMIME(mimeType):
+		return m.ip.VideoThumbnail(ctx, src)
+	default:
+		return nil, nil
+	}
+}
+
 func (m *managerImpl) Save(ctx context.Context, args SaveArgs) (model.File, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err := args.Validate(); err != nil {
 		return nil, err
 	}
@@ -108,14 +128,20 @@ func (m *managerImpl) Save(ctx context.Context, args SaveArgs) (model.File, erro
 		}
 		args.Src = src
 
-		thumb, err := m.ip.Thumbnail(src)
+		thumb, err := m.generateThumbnail(ctx, src, args.MimeType)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, err
+		}
 		if err != nil {
 			m.l.Warn("failed to generate thumbnail", zap.Error(err), zap.Stringer("fid", f.ID))
 		} else {
 			args.Thumbnail = thumb
 		}
 
-		// ストリームを先頭に戻す
+		// サムネイル生成の成否にかかわらず原本を保存できるよう、ストリームを先頭に戻す。
 		if _, err := src.Seek(0, io.SeekStart); err != nil {
 			return nil, fmt.Errorf("failed to seek src stream: %w", err)
 		}
@@ -186,6 +212,7 @@ func (m *managerImpl) Save(ctx context.Context, args SaveArgs) (model.File, erro
 
 		key := f.ID.String() + "-" + model.ThumbnailTypeImage.Suffix()
 		if err := m.fs.SaveByKey(r, key, key+".png", "image/png", model.FileTypeThumbnail); err != nil {
+			_ = r.CloseWithError(err)
 			return nil, fmt.Errorf("failed to save thumbnail to storage: %w", err)
 		}
 	}
