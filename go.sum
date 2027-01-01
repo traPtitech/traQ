@@ -452,8 +452,8 @@ github.com/leandro-lugaresi/hub v1.1.2 h1:rjXLZkgU1E0hynHHa18Hl/vEyAKHw/QuWu0bL0
 github.com/leandro-lugaresi/hub v1.1.2/go.mod h1:XEFWanhHv6Rt3XlteHMxuNDYi8dJcpJjodpqkU+BtIo=
 github.com/lestrrat-go/dsig v1.5.1 h1:WaoppCKUYrU/Zh6uleO2DYy8IVPEZIj8GhamFpeoiPY=
 github.com/lestrrat-go/dsig v1.5.1/go.mod h1:bewaRWYa6Rb68eTvMbJQl88t7loWCZ2/nPMnGRQYmsg=
-github.com/lestrrat-go/jwx/v4 v4.9.1 h1:ZnnyjjYbmm/TLoSE44tqFWQwZlePj9UTogBmXYRf9go=
-github.com/lestrrat-go/jwx/v4 v4.9.1/go.mod h1:j74VQa7UdgCCDuAMHJVkyopMyxxb/XzcXsg1Z/FkpNw=
+github.com/lestrrat-go/jwx/v4 v4.10.0 h1:8zaqlMMR9/FYqaV8HLkyzRsrrIQkRIJwer9t8fiobOU=
+github.com/lestrrat-go/jwx/v4 v4.10.0/go.mod h1:j74VQa7UdgCCDuAMHJVkyopMyxxb/XzcXsg1Z/FkpNw=
 github.com/lestrrat-go/option/v3 v3.0.0-alpha1 h1:dvdzLwm/Ba5CJUF3jQP7w/iNYSLfy7yyh9XXNa1WjxI=
 github.com/lestrrat-go/option/v3 v3.0.0-alpha1/go.mod h1:5KSg20dfsKkNJtjDmaQRLZVXuUrzuCCcz/gbDK0pfKk=
 github.com/lithammer/shortuuid/v4 v4.3.0 h1:XRr80OYPOlqxgnCv2/iuElkl/ZtXtPtLKk2AvpXGdWA=
