@@ -95,6 +95,21 @@ func (mr *MockSoundboardRepositoryMockRecorder) GetSoundboardByCreatorID(ctx, cr
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetSoundboardByCreatorID", reflect.TypeOf((*MockSoundboardRepository)(nil).GetSoundboardByCreatorID), ctx, creatorID)
 }
 
+// GetSoundboardItem mocks base method.
+func (m *MockSoundboardRepository) GetSoundboardItem(ctx context.Context, soundID uuid.UUID) (*model.SoundboardItem, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetSoundboardItem", ctx, soundID)
+	ret0, _ := ret[0].(*model.SoundboardItem)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetSoundboardItem indicates an expected call of GetSoundboardItem.
+func (mr *MockSoundboardRepositoryMockRecorder) GetSoundboardItem(ctx, soundID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetSoundboardItem", reflect.TypeOf((*MockSoundboardRepository)(nil).GetSoundboardItem), ctx, soundID)
+}
+
 // UpdateSoundboardCreatorID mocks base method.
 func (m *MockSoundboardRepository) UpdateSoundboardCreatorID(ctx context.Context, soundID, creatorID uuid.UUID) error {
 	m.ctrl.T.Helper()

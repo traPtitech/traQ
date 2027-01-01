@@ -84,8 +84,21 @@ func (m *soundboardManager) SaveSoundboardItem(ctx context.Context, soundID uuid
 	return nil
 }
 
-func (m *soundboardManager) GetURL(soundID uuid.UUID) (string, error) {
-	return m.fs.GenerateAccessURL(soundID.String(), model.FileTypeSoundboardItem)
+func (m *soundboardManager) GetURL(ctx context.Context, soundID uuid.UUID) (string, error) {
+	if _, err := m.repo.GetSoundboardItem(ctx, soundID); err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return "", ErrSoundNotFound
+		}
+		return "", err
+	}
+	url, err := m.fs.GenerateAccessURL(soundID.String(), model.FileTypeSoundboardItem)
+	if err != nil {
+		return "", err
+	}
+	if url == "" {
+		return "", errors.New("soundboard is not available with the current file storage")
+	}
+	return url, nil
 }
 
 func (m *soundboardManager) DeleteSoundboardItem(ctx context.Context, soundID uuid.UUID) error {

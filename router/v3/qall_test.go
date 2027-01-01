@@ -293,6 +293,40 @@ func TestHandlers_PlaySoundboardItem(t *testing.T) {
 	}
 }
 
+func TestHandlers_PlaySoundboardItem_KnownOnlyToLiveKit(t *testing.T) {
+	t.Parallel()
+
+	env := Setup(t, common1)
+	user := env.CreateUser(t, rand)
+	soundID := uuid.Must(uuid.NewV7())
+	require.NoError(t, env.Repository.CreateSoundboardItem(context.TODO(), repository.CreateSoundboardItemArgs{
+		SoundID:   soundID,
+		SoundName: "play",
+		CreatorID: user.GetID(),
+	}))
+
+	for state, status := range map[livekit.ParticipantInfo_State]int{
+		livekit.ParticipantInfo_JOINED: http.StatusForbidden,
+		// 参加者として扱われるが、テスト用のストレージは音声のURLを作れない
+		livekit.ParticipantInfo_ACTIVE: http.StatusInternalServerError,
+	} {
+		t.Run(state.String(), func(t *testing.T) {
+			t.Parallel()
+			roomID := uuid.Must(uuid.NewV4())
+			env.LiveKit.addRoom(roomID.String(), "", &livekit.ParticipantInfo{
+				Identity: user.GetID().String() + "_" + uuid.Must(uuid.NewV7()).String(),
+				Name:     user.GetID().String(),
+				State:    state,
+			})
+			env.R(t).POST("/api/v3/qall/soundboard/play").
+				WithCookie(session.CookieName, env.S(t, user.GetID())).
+				WithJSON(map[string]string{"soundId": soundID.String(), "roomId": roomID.String()}).
+				Expect().
+				Status(status)
+		})
+	}
+}
+
 func TestParseRoomParticipantsUpdate(t *testing.T) {
 	t.Parallel()
 
@@ -545,8 +579,33 @@ func participantInfo(userID uuid.UUID, canPublish bool) *livekit.ParticipantInfo
 	return &livekit.ParticipantInfo{
 		Identity:   userID.String() + "_" + uuid.Must(uuid.NewV7()).String(),
 		Name:       userID.String(),
+		State:      livekit.ParticipantInfo_ACTIVE,
 		Permission: &livekit.ParticipantPermission{CanSubscribe: true, CanPublish: canPublish, CanPublishData: true},
 	}
+}
+
+func TestHandlers_GetLiveKitToken_NormalizesTheRoomName(t *testing.T) {
+	t.Parallel()
+
+	env := Setup(t, common1)
+	user := env.CreateUser(t, rand)
+	ch := env.CreateChannel(t, rand)
+
+	token := env.R(t).GET("/api/v3/qall/token").
+		WithCookie(session.CookieName, env.S(t, user.GetID())).
+		WithQuery("roomId", strings.ToUpper(ch.ID.String())).
+		Expect().
+		Status(http.StatusOK).
+		JSON().Object().Value("token").String().Raw()
+
+	v, err := auth.ParseAPIToken(token)
+	require.NoError(t, err)
+	_, grants, err := v.Verify("secret-secret-secret-secret-secret")
+	require.NoError(t, err)
+	require.Equal(t, ch.ID.String(), grants.Video.Room)
+	require.NotNil(t, env.LiveKit.room(ch.ID.String()))
+	require.Nil(t, env.LiveKit.room(strings.ToUpper(ch.ID.String())))
+	require.NotNil(t, env.QallRepo.GetRoomState(ch.ID.String()))
 }
 
 func TestHandlers_GetLiveKitToken_Webinar(t *testing.T) {
@@ -703,6 +762,24 @@ func TestHandlers_GetLiveKitToken_AfterACallEnded(t *testing.T) {
 		assert.False(t, join(t, user.GetID(), ch.ID, false))
 		assert.Equal(t, before.Sid, env.LiveKit.room(ch.ID.String()).Sid)
 		assert.Len(t, env.QallRepo.GetRoomState(ch.ID.String()).Participants, 1)
+	})
+
+	t.Run("a webinar someone is connecting to", func(t *testing.T) {
+		t.Parallel()
+		ch := env.CreateChannel(t, rand)
+		before := call(t, ch.ID, true)
+		connecting := participantInfo(owner.GetID(), true)
+		connecting.State = livekit.ParticipantInfo_JOINED
+		setParticipants(ch.ID, connecting)
+
+		assert.False(t, join(t, user.GetID(), ch.ID, false))
+		assert.Equal(t, before.Sid, env.LiveKit.room(ch.ID.String()).Sid)
+		assert.Empty(t, env.QallRepo.GetRoomState(ch.ID.String()).Participants)
+
+		// 接続に失敗した後は、新しい通話を始められる
+		setParticipants(ch.ID)
+		assert.True(t, join(t, user.GetID(), ch.ID, false))
+		assert.NotEqual(t, before.Sid, env.LiveKit.room(ch.ID.String()).Sid)
 	})
 
 	t.Run("a listener of the webinar joins the normal call after it", func(t *testing.T) {

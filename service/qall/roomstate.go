@@ -91,7 +91,7 @@ const joinGracePeriod = 30 * time.Second
 
 // IsVacant は参加者も、接続を待っている人もいないかどうかを返す。前の通話が終わっても、LiveKitはしばらくルームを残す
 func (r RoomWithParticipants) IsVacant(now time.Time) bool {
-	return !r.hasUsers() && !now.Before(r.ReservedUntil)
+	return !r.hasUsers() && !r.Connecting && !now.Before(r.ReservedUntil)
 }
 
 func (r RoomWithParticipants) hasUsers() bool {
@@ -120,6 +120,9 @@ type RoomWithParticipants struct {
 
 	// ReservedUntil ルームを開いた人の接続を待つ期限
 	ReservedUntil time.Time `json:"-"`
+
+	// Connecting 接続の途中のユーザーがいるかどうか。LiveKitに問い合わせた直後にだけ分かるので、保存しない
+	Connecting bool `json:"-"`
 
 	// RoomID ルームのID
 	RoomID uuid.UUID `json:"roomId"`
@@ -172,8 +175,8 @@ type RoomStateManager interface {
 	// GetRoomsByLiveKitServer LiveKitサーバーからルーム一覧を取得
 	GetRoomsByLiveKitServer(ctx context.Context) (*livekit.ListRoomsResponse, error)
 
-	// GetParticipantsByLiveKitServer LiveKitサーバーから参加者一覧を取得
-	GetParticipantsByLiveKitServer(ctx context.Context, roomID string) (*livekit.ListParticipantsResponse, error)
+	// GetParticipantsByLiveKitServer LiveKitサーバーから、ルームに参加している人の一覧を取得
+	GetParticipantsByLiveKitServer(ctx context.Context, roomID string) ([]*livekit.ParticipantInfo, error)
 
 	// GetRoomsWithParticipantsByLiveKitServer LiveKitサーバーからルーム状態と参加者一覧を取得
 	GetRoomsWithParticipantsByLiveKitServer(ctx context.Context) ([]RoomWithParticipants, error)

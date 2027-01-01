@@ -193,7 +193,7 @@ func (h *Handlers) isRoomParticipant(ctx context.Context, roomID uuid.UUID, user
 	if h.LiveKitHost == "" {
 		return false, nil
 	}
-	resp, err := h.QallRepo.GetParticipantsByLiveKitServer(ctx, roomID.String())
+	participants, err := h.QallRepo.GetParticipantsByLiveKitServer(ctx, roomID.String())
 	if err != nil {
 		var twErr twirp.Error
 		if errors.As(err, &twErr) && twErr.Code() == twirp.NotFound {
@@ -201,7 +201,7 @@ func (h *Handlers) isRoomParticipant(ctx context.Context, roomID uuid.UUID, user
 		}
 		return false, err
 	}
-	for _, participant := range resp.Participants {
+	for _, participant := range participants {
 		if participant.Name == userID.String() {
 			return true, nil
 		}
@@ -237,14 +237,6 @@ func (h *Handlers) PlaySoundboardItem(c *echo.Context) error {
 	ctx, cancel := context.WithTimeout(c.Request().Context(), 10*time.Second)
 	defer cancel()
 
-	items, err := h.Repo.GetAllSoundboardItems(ctx)
-	if err != nil {
-		return herror.InternalServerError(err)
-	}
-	if !slices.ContainsFunc(items, func(item *model.SoundboardItem) bool { return item.ID == soundID }) {
-		return herror.NotFound("sound not found")
-	}
-
 	userID := getRequestUserID(c)
 	isParticipant, err := h.isRoomParticipant(ctx, roomID, userID)
 	if err != nil {
@@ -270,12 +262,12 @@ func (h *Handlers) PlaySoundboardItem(c *echo.Context) error {
 		return herror.Forbidden("you are not allowed to speak in this webinar")
 	}
 
-	audioURL, err := h.Soundboard.GetURL(soundID)
+	audioURL, err := h.Soundboard.GetURL(ctx, soundID)
 	if err != nil {
+		if errors.Is(err, qall.ErrSoundNotFound) {
+			return herror.NotFound("sound not found")
+		}
 		return herror.InternalServerError(err)
-	}
-	if audioURL == "" {
-		return herror.InternalServerError(errors.New("soundboard is not available with the current file storage"))
 	}
 
 	ingressClient := lksdk.NewIngressClient(h.LiveKitHost, h.LiveKitAPIKey, h.LiveKitAPISecret)
@@ -382,7 +374,7 @@ func (h *Handlers) loadRoomState(ctx context.Context, roomID uuid.UUID) (*qall.R
 
 	for range 3 {
 		startedAt := time.Now()
-		room, err := h.fetchRoomState(ctx, roomID)
+		room, connecting, err := h.fetchRoomState(ctx, roomID)
 		if err != nil {
 			return nil, err
 		}
@@ -397,34 +389,43 @@ func (h *Handlers) loadRoomState(ctx context.Context, roomID uuid.UUID) (*qall.R
 		for _, p := range room.Participants {
 			h.enforceSpeakingPermission(ctx, roomID.String(), p.Identity)
 		}
-		return h.QallRepo.GetRoomState(roomID.String()), nil
+		state := h.QallRepo.GetRoomState(roomID.String())
+		if state != nil {
+			state.Connecting = connecting
+		}
+		return state, nil
 	}
 	return nil, errors.New("failed to load the room state")
 }
 
-// fetchRoomState はLiveKitからルームを読み込む。ルームがなければnilを返す
-func (h *Handlers) fetchRoomState(ctx context.Context, roomID uuid.UUID) (*qall.RoomWithParticipants, error) {
+// fetchRoomState はLiveKitからルームと、接続の途中のユーザーがいるかどうかを読み込む。ルームがなければnilを返す
+func (h *Handlers) fetchRoomState(ctx context.Context, roomID uuid.UUID) (*qall.RoomWithParticipants, bool, error) {
 	client := lksdk.NewRoomServiceClient(h.LiveKitHost, h.LiveKitAPIKey, h.LiveKitAPISecret)
 	rooms, err := client.ListRooms(ctx, &livekit.ListRoomsRequest{Names: []string{roomID.String()}})
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if len(rooms.Rooms) == 0 {
-		return nil, nil
+		return nil, false, nil
 	}
 	participants, err := client.ListParticipants(ctx, &livekit.ListParticipantsRequest{Room: roomID.String()})
 	if err != nil {
 		var twErr twirp.Error
 		if errors.As(err, &twErr) && twErr.Code() == twirp.NotFound {
-			return nil, nil
+			return nil, false, nil
 		}
-		return nil, err
+		return nil, false, err
 	}
 	room := qall.RoomStateFromLiveKit(roomID, rooms.Rooms[0])
+	connecting := false
 	for _, p := range participants.Participants {
-		room.Participants = append(room.Participants, qall.ParticipantFromLiveKit(p))
+		if qall.HasJoined(p) {
+			room.Participants = append(room.Participants, qall.ParticipantFromLiveKit(p))
+		} else if _, isUser := qall.UserIDFromIdentity(p.Identity); isUser && p.State != livekit.ParticipantInfo_DISCONNECTED {
+			connecting = true
+		}
 	}
-	return &room, nil
+	return &room, connecting, nil
 }
 
 func fullParticipantPermission(canPublish bool) *livekit.ParticipantPermission {

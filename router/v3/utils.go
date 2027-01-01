@@ -88,7 +88,7 @@ func getParamChannel(c *echo.Context) *model.Channel {
 // getAccessibleMessage URLの:messageIDに対応するMessageを取得し、リクエストユーザーがアクセス可能かを確認する
 //
 // メッセージが存在しない場合と、メッセージのチャンネルにアクセスできない場合はどちらも404を返す。
-// :messageIDを扱うハンドラは、IDしか使わない場合でもアクセス権確認のために必ずこれを呼ぶこと。
+// ログインユーザーからのリクエストによって:messageIDを扱うハンドラは、IDしか使わない場合でもアクセス権確認のために必ずこれを呼ぶこと。
 func (h *Handlers) getAccessibleMessage(c *echo.Context) (message.Message, error) {
 	ctx := c.Request().Context()
 

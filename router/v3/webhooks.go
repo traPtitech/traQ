@@ -161,10 +161,26 @@ func (h *Handlers) EditWebhook(c *echo.Context) error {
 	return c.NoContent(http.StatusNoContent)
 }
 
+// リクエストの署名が、dataをsecretで計算したものと一致するか確かめる。何をdataとして署名するか、secretが空のときにどうするかは呼び出し側に任せる
+func verifyWebhookSignature(c *echo.Context, data []byte, secret string) error {
+	sig, err := hex.DecodeString(c.Request().Header.Get(consts.HeaderSignature))
+	if err != nil {
+		return herror.BadRequest("X-TRAQ-Signature is not a valid hex string")
+	}
+	if len(sig) == 0 {
+		return herror.BadRequest("missing X-TRAQ-Signature header")
+	}
+	if subtle.ConstantTimeCompare(hmacutil.SHA1(data, secret), sig) != 1 {
+		return herror.BadRequest("X-TRAQ-Signature is wrong")
+	}
+	return nil
+}
+
 // PostWebhook POST /webhooks/:webhookID
 func (h *Handlers) PostWebhook(c *echo.Context) error {
 	ctx := c.Request().Context()
 	w := getParamWebhook(c)
+	secret := w.GetSecret()
 	channelID := w.GetChannelID()
 
 	// text/plainのみ受け付ける
@@ -184,13 +200,9 @@ func (h *Handlers) PostWebhook(c *echo.Context) error {
 	}
 
 	// Webhookシークレット確認
-	if len(w.GetSecret()) > 0 {
-		sig, _ := hex.DecodeString(c.Request().Header.Get(consts.HeaderSignature))
-		if len(sig) == 0 {
-			return herror.BadRequest("missing X-TRAQ-Signature header")
-		}
-		if subtle.ConstantTimeCompare(hmacutil.SHA1(body, w.GetSecret()), sig) != 1 {
-			return herror.BadRequest("X-TRAQ-Signature is wrong")
+	if len(secret) > 0 {
+		if err := verifyWebhookSignature(c, body, secret); err != nil {
+			return err
 		}
 	}
 
@@ -252,24 +264,47 @@ func (h *Handlers) GetWebhookMessages(c *echo.Context) error {
 // DeleteWebhookMessage DELETE /webhooks/:webhookID/messages/:messageID
 func (h *Handlers) DeleteWebhookMessage(c *echo.Context) error {
 	w := getParamWebhook(c)
-	m, err := h.getAccessibleMessage(c)
-	if err != nil {
+	secret := w.GetSecret()
+	ctx := c.Request().Context()
+
+	// ログインユーザーがいないため、router/v3/utils.goのgetAccessibleMessageは使わず、IDの変換とメッセージの取得だけをここで行う。
+	// 削除してよいリクエストかは、代わりに署名、投稿者の一致の2つで確認する。
+	id, err := uuid.FromString(c.Param(consts.ParamMessageID))
+	if err != nil || id == uuid.Nil {
+		return herror.NotFound()
+	}
+
+	if len(secret) == 0 {
+		return herror.Forbidden("this api cannot be used for insecure webhooks")
+	}
+
+	if err := verifyWebhookSignature(c, []byte(id.String()), secret); err != nil {
 		return err
 	}
+
+	m, err := h.MessageManager.Get(ctx, id)
+	if err != nil {
+		if errors.Is(err, message.ErrNotFound) {
+			return herror.NotFound()
+		}
+		return herror.InternalServerError(err)
+	}
+
 	botUserID := w.GetBotUserID()
 	messageUserID := m.GetUserID()
 
-	if botUserID == messageUserID {
-		if err := h.MessageManager.Delete(c.Request().Context(), m.GetID()); err != nil {
-			switch {
-			case errors.Is(err, message.ErrChannelArchived):
-				return herror.BadRequest("the channel of this message has been archived")
-			default:
-				return herror.InternalServerError(err)
-			}
+	// 別のWebhookなどが投稿したメッセージの存在がステータスコードから漏れないように、403ではなく、メッセージがない場合と同じ404を返す。
+	if botUserID != messageUserID {
+		return herror.NotFound()
+	}
+
+	if err := h.MessageManager.Delete(ctx, m.GetID()); err != nil {
+		switch {
+		case errors.Is(err, message.ErrChannelArchived):
+			return herror.BadRequest("the channel of this message has been archived")
+		default:
+			return herror.InternalServerError(err)
 		}
-	} else {
-		return herror.Forbidden("you are not allowed to delete this message")
 	}
 
 	return c.NoContent(http.StatusNoContent)

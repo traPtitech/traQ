@@ -163,8 +163,8 @@ func (r *Repository) AddParticipantToRoomState(room *livekit.Room, participant *
 	r.update(func() bool {
 		i := r.indexOfRoom(room.Name)
 		if i < 0 {
-			roomID, err := uuid.FromString(room.Name)
-			if err != nil {
+			roomID, ok := parseRoomName(room.Name)
+			if !ok {
 				return false
 			}
 			state := RoomStateFromLiveKit(roomID, room)
@@ -303,7 +303,7 @@ func (r *Repository) FinishRoomState(room *livekit.Room) {
 }
 
 func (r *Repository) removeRoom(roomID string) bool {
-	if id, err := uuid.FromString(roomID); err == nil {
+	if id, ok := parseRoomName(roomID); ok {
 		r.recordRemoval(&id, "")
 	}
 	i := r.indexOfRoom(roomID)
@@ -339,12 +339,22 @@ func (r *Repository) GetRoomsByLiveKitServer(ctx context.Context) (*livekit.List
 	return rsClient.ListRooms(ctx, &livekit.ListRoomsRequest{})
 }
 
-// GetParticipantsByLiveKitServer LiveKitサーバーから参加者一覧を取得
-func (r *Repository) GetParticipantsByLiveKitServer(ctx context.Context, roomID string) (*livekit.ListParticipantsResponse, error) {
+// GetParticipantsByLiveKitServer LiveKitサーバーから、ルームに参加している人の一覧を取得
+func (r *Repository) GetParticipantsByLiveKitServer(ctx context.Context, roomID string) ([]*livekit.ParticipantInfo, error) {
 	rsClient := r.NewLiveKitRoomServiceClient()
-	return rsClient.ListParticipants(ctx, &livekit.ListParticipantsRequest{
+	res, err := rsClient.ListParticipants(ctx, &livekit.ListParticipantsRequest{
 		Room: roomID,
 	})
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(res.Participants, func(p *livekit.ParticipantInfo) bool { return !HasJoined(p) }), nil
+}
+
+// HasJoined は参加者がルームにつながっているかどうかを返す。
+// participant_joinedもACTIVEになったときに届き、その前に接続に失敗した人のparticipant_leftは届かない
+func HasJoined(p *livekit.ParticipantInfo) bool {
+	return p.GetState() == livekit.ParticipantInfo_ACTIVE
 }
 
 // GetRoomsWithParticipantsByLiveKitServer LiveKitサーバーからルーム状態と参加者一覧を取得
@@ -356,12 +366,12 @@ func (r *Repository) GetRoomsWithParticipantsByLiveKitServer(ctx context.Context
 
 	roomWithParticipants := make([]RoomWithParticipants, 0, len(roomResp.Rooms))
 	for _, rm := range roomResp.Rooms {
-		roomID, err := uuid.FromString(rm.Name)
-		if err != nil {
+		roomID, ok := parseRoomName(rm.Name)
+		if !ok {
 			continue
 		}
 
-		partResp, err := r.GetParticipantsByLiveKitServer(ctx, rm.Name)
+		joined, err := r.GetParticipantsByLiveKitServer(ctx, rm.Name)
 		if err != nil {
 			var twErr twirp.Error
 			if errors.As(err, &twErr) && twErr.Code() == twirp.NotFound {
@@ -370,8 +380,8 @@ func (r *Repository) GetRoomsWithParticipantsByLiveKitServer(ctx context.Context
 			return nil, err
 		}
 
-		participants := make([]Participant, 0, len(partResp.Participants))
-		for _, p := range partResp.Participants {
+		participants := make([]Participant, 0, len(joined))
+		for _, p := range joined {
 			participants = append(participants, ParticipantFromLiveKit(p))
 		}
 
@@ -396,9 +406,16 @@ func (r *Repository) GetRoomState(roomID string) *RoomWithParticipants {
 	return &room
 }
 
+// parseRoomName はtraQが作ったルームの名前をルームIDに変換する。
+// LiveKitは名前の表記が違えば別のルームとして扱うので、同じUUIDでも表記が違うルームは対象にしない
+func parseRoomName(name string) (uuid.UUID, bool) {
+	id, err := uuid.FromString(name)
+	return id, err == nil && id.String() == name
+}
+
 func (r *Repository) indexOfRoom(roomID string) int {
-	id, err := uuid.FromString(roomID)
-	if err != nil {
+	id, ok := parseRoomName(roomID)
+	if !ok {
 		return -1
 	}
 	return r.indexOfRoomID(id)

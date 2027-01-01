@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -237,6 +238,19 @@ func (w *recordingWriter) snapshot() []recordedMessage {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return slices.Clone(w.messages)
+}
+
+// slowFirstWriter 最初の書き込みにだけ時間がかかる recordingWriter
+type slowFirstWriter struct {
+	recordingWriter
+	started atomic.Bool
+}
+
+func (w *slowFirstWriter) WriteMessage(typeName string, body any, target ws.TargetFunc) {
+	if w.started.CompareAndSwap(false, true) {
+		time.Sleep(time.Second)
+	}
+	w.recordingWriter.WriteMessage(typeName, body, target)
 }
 
 type fcmSend struct {
@@ -1058,5 +1072,25 @@ func TestQallRoomStateChangedNotification(t *testing.T) {
 			"participants":[{"identity":"user_1","name":"User","joinedAt":"2026-11-04T09:00:00Z","canPublish":true}]
 		}]}`, messages[0].body)
 		assert.ElementsMatch(t, []string{"any"}, targetKeys(messages[0].target, fakeSession{key: "any", userID: newID()}))
+	})
+}
+
+// TestQallRoomStateChangedNotification_Order 先に起きた変更の送信が遅れても、変更された順に送ることをテストする
+func TestQallRoomStateChangedNotification_Order(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := hub.New()
+		defer h.Close()
+		writer := &slowFirstWriter{}
+		newService(nil, nil, nil, nil, h, zap.NewNop(), fcm.NewNullClient(), writer, nil, testOrigin)
+
+		h.Publish(qallRoomStateChangedEvent([]qall.RoomWithParticipants{{RoomID: newID(), Participants: []qall.Participant{}}}))
+		synctest.Wait()
+		h.Publish(qallRoomStateChangedEvent([]qall.RoomWithParticipants{}))
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+
+		messages := writer.snapshot()
+		require.Len(t, messages, 2)
+		assert.JSONEq(t, `{"roomStates":[]}`, messages[1].body)
 	})
 }

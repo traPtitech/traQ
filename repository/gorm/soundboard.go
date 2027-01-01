@@ -25,6 +25,17 @@ func (repo *Repository) GetAllSoundboardItems(ctx context.Context) ([]*model.Sou
 	return items, nil
 }
 
+func (repo *Repository) GetSoundboardItem(ctx context.Context, soundID uuid.UUID) (*model.SoundboardItem, error) {
+	if soundID == uuid.Nil {
+		return nil, repository.ErrNotFound
+	}
+	item := &model.SoundboardItem{}
+	if err := repo.db.WithContext(ctx).First(item, &model.SoundboardItem{ID: soundID}).Error; err != nil {
+		return nil, convertError(err)
+	}
+	return item, nil
+}
+
 func (repo *Repository) GetSoundboardByCreatorID(ctx context.Context, creatorID uuid.UUID) ([]*model.SoundboardItem, error) {
 	items := make([]*model.SoundboardItem, 0)
 	if err := repo.db.WithContext(ctx).Where(&model.SoundboardItem{CreatorID: creatorID}).Find(&items).Error; err != nil {

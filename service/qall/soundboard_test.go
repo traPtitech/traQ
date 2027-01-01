@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/traPtitech/traQ/model"
+	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/repository/mock_repository"
 	"github.com/traPtitech/traQ/utils/storage/mock_storage"
 	"go.uber.org/zap"
@@ -39,11 +40,15 @@ func TestSoundboardManager_GetURL(t *testing.T) {
 
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
-		ctrl, _, mockStorage, _, manager := setupSoundboardTest(t)
+		ctrl, mockRepo, mockStorage, _, manager := setupSoundboardTest(t)
 		defer ctrl.Finish()
 
 		soundID := uuid.Must(uuid.NewV7())
 		expectedURL := "https://example.com/soundboard/123.mp3"
+		mockRepo.EXPECT().
+			GetSoundboardItem(gomock.Any(), soundID).
+			Return(&model.SoundboardItem{ID: soundID}, nil).
+			Times(1)
 
 		// GenerateAccessURLが呼ばれることを期待
 		mockStorage.EXPECT().
@@ -52,27 +57,81 @@ func TestSoundboardManager_GetURL(t *testing.T) {
 			Times(1)
 
 		// テスト実行
-		url, err := manager.GetURL(soundID)
+		url, err := manager.GetURL(context.TODO(), soundID)
 		assert.NoError(t, err)
 		assert.Equal(t, expectedURL, url)
 	})
 
 	t.Run("storage_error", func(t *testing.T) {
 		t.Parallel()
-		ctrl, _, mockStorage, _, manager := setupSoundboardTest(t)
+		ctrl, mockRepo, mockStorage, _, manager := setupSoundboardTest(t)
 		defer ctrl.Finish()
 
 		soundID := uuid.Must(uuid.NewV7())
 		mockErr := errors.New("storage error")
 
+		mockRepo.EXPECT().
+			GetSoundboardItem(gomock.Any(), soundID).
+			Return(&model.SoundboardItem{ID: soundID}, nil).
+			Times(1)
 		mockStorage.EXPECT().
 			GenerateAccessURL(soundID.String(), model.FileTypeSoundboardItem).
 			Return("", mockErr).
 			Times(1)
 
 		// テスト実行
-		_, err := manager.GetURL(soundID)
+		_, err := manager.GetURL(context.TODO(), soundID)
 		assert.Error(t, err)
+		assert.Equal(t, mockErr, err)
+	})
+
+	t.Run("storage_without_urls", func(t *testing.T) {
+		t.Parallel()
+		ctrl, mockRepo, mockStorage, _, manager := setupSoundboardTest(t)
+		defer ctrl.Finish()
+
+		soundID := uuid.Must(uuid.NewV7())
+		mockRepo.EXPECT().
+			GetSoundboardItem(gomock.Any(), soundID).
+			Return(&model.SoundboardItem{ID: soundID}, nil).
+			Times(1)
+		mockStorage.EXPECT().
+			GenerateAccessURL(soundID.String(), model.FileTypeSoundboardItem).
+			Return("", nil).
+			Times(1)
+
+		_, err := manager.GetURL(context.TODO(), soundID)
+		assert.Error(t, err)
+	})
+
+	t.Run("not_found", func(t *testing.T) {
+		t.Parallel()
+		ctrl, mockRepo, _, _, manager := setupSoundboardTest(t)
+		defer ctrl.Finish()
+
+		soundID := uuid.Must(uuid.NewV7())
+		mockRepo.EXPECT().
+			GetSoundboardItem(gomock.Any(), soundID).
+			Return(nil, repository.ErrNotFound).
+			Times(1)
+
+		_, err := manager.GetURL(context.TODO(), soundID)
+		assert.ErrorIs(t, err, ErrSoundNotFound)
+	})
+
+	t.Run("repository_error", func(t *testing.T) {
+		t.Parallel()
+		ctrl, mockRepo, _, _, manager := setupSoundboardTest(t)
+		defer ctrl.Finish()
+
+		soundID := uuid.Must(uuid.NewV7())
+		mockErr := errors.New("repository error")
+		mockRepo.EXPECT().
+			GetSoundboardItem(gomock.Any(), soundID).
+			Return(nil, mockErr).
+			Times(1)
+
+		_, err := manager.GetURL(context.TODO(), soundID)
 		assert.Equal(t, mockErr, err)
 	})
 }

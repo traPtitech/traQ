@@ -18,6 +18,10 @@ import (
 	"github.com/traPtitech/traQ/event"
 )
 
+func connected(identity, name string) *livekit.ParticipantInfo {
+	return &livekit.ParticipantInfo{Identity: identity, Name: name, State: livekit.ParticipantInfo_ACTIVE}
+}
+
 func newTestRepository() *Repository {
 	return NewRoomStateManager("", "", "", nil).(*Repository)
 }
@@ -322,8 +326,8 @@ func TestRepository_InitializeRoomStateMergesKnownRooms(t *testing.T) {
 	known := uuid.Must(uuid.NewV4())
 	unknown := uuid.Must(uuid.NewV4())
 	fake := &fakeRoomService{rooms: map[string][]*livekit.ParticipantInfo{
-		known.String():   {{Identity: "connected", Name: "connected"}, {Identity: "current", Name: "old"}},
-		unknown.String(): {{Identity: "new", Name: "new"}},
+		known.String():   {connected("connected", "connected"), connected("current", "old")},
+		unknown.String(): {connected("new", "new")},
 	}}
 	server := httptest.NewServer(livekit.NewRoomServiceServer(fake))
 	t.Cleanup(server.Close)
@@ -437,8 +441,8 @@ func TestRepository_InitializeRoomStateSkipsRemovalsDuringTheLoad(t *testing.T) 
 	ended := uuid.Must(uuid.NewV4())
 	active := uuid.Must(uuid.NewV4())
 	fake := &fakeRoomService{rooms: map[string][]*livekit.ParticipantInfo{
-		ended.String():  {{Identity: "a", Name: "a"}},
-		active.String(): {{Identity: "left", Name: "left"}, {Identity: "stays", Name: "stays"}},
+		ended.String():  {connected("a", "a")},
+		active.String(): {connected("left", "left"), connected("stays", "stays")},
 	}}
 	server := httptest.NewServer(livekit.NewRoomServiceServer(fake))
 	t.Cleanup(server.Close)
@@ -458,23 +462,79 @@ func TestRepository_InitializeRoomStateSkipsRemovalsDuringTheLoad(t *testing.T) 
 	assert.Equal(t, "stays", activeRoom.Participants[0].Identity)
 }
 
-func TestRepository_RoomIDsAreCaseInsensitive(t *testing.T) {
+func TestRepository_LoadsOnlyConnectedParticipants(t *testing.T) {
 	t.Parallel()
 
 	roomID := uuid.Must(uuid.NewV4())
-	upper := strings.ToUpper(roomID.String())
-	r := newTestRepository()
+	fake := &fakeRoomService{rooms: map[string][]*livekit.ParticipantInfo{
+		roomID.String(): {
+			{Identity: "joining", State: livekit.ParticipantInfo_JOINING},
+			{Identity: "joined", State: livekit.ParticipantInfo_JOINED},
+			connected("active", "active"),
+			{Identity: "disconnected", State: livekit.ParticipantInfo_DISCONNECTED},
+		},
+	}}
+	server := httptest.NewServer(livekit.NewRoomServiceServer(fake))
+	t.Cleanup(server.Close)
+	r := NewRoomStateManager(server.URL, "key", "secret-secret-secret-secret-secret", nil).(*Repository)
 
-	r.AddParticipantToRoomState(&livekit.Room{Name: upper}, &livekit.ParticipantInfo{Identity: "a"})
-	r.AddParticipantToRoomState(&livekit.Room{Name: roomID.String()}, &livekit.ParticipantInfo{Identity: "b"})
-	require.Len(t, r.GetState(), 1)
+	require.NoError(t, r.InitializeRoomState(context.Background()))
 
-	state := r.GetRoomState(upper)
+	state := r.GetRoomState(roomID.String())
 	require.NotNil(t, state)
-	assert.Len(t, state.Participants, 2)
+	require.Len(t, state.Participants, 1)
+	assert.Equal(t, "active", state.Participants[0].Identity)
+}
 
-	r.RemoveRoomState(upper)
-	assert.Empty(t, r.GetState())
+func TestRepository_IgnoresRoomsWithAnotherSpellingOfTheID(t *testing.T) {
+	t.Parallel()
+
+	roomID := uuid.Must(uuid.FromString("0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"))
+	onlyInUpper := uuid.Must(uuid.FromString("0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c"))
+	upper := strings.ToUpper(roomID.String())
+	room := &livekit.Room{Name: roomID.String()}
+	identities := func(r *Repository) []string {
+		state := r.GetRoomState(roomID.String())
+		if state == nil {
+			return nil
+		}
+		res := []string{}
+		for _, p := range state.Participants {
+			res = append(res, p.Identity)
+		}
+		return res
+	}
+
+	t.Run("events", func(t *testing.T) {
+		t.Parallel()
+		r := newTestRepository()
+		r.AddParticipantToRoomState(&livekit.Room{Name: upper}, &livekit.ParticipantInfo{Identity: "a"})
+		assert.Empty(t, r.GetState())
+
+		r.AddParticipantToRoomState(room, &livekit.ParticipantInfo{Identity: "a"})
+		r.AddParticipantToRoomState(&livekit.Room{Name: upper}, &livekit.ParticipantInfo{Identity: "b"})
+		r.RemoveParticipant(upper, "a")
+		r.RemoveRoomState(upper)
+		assert.Equal(t, []string{"a"}, identities(r))
+	})
+
+	t.Run("loading", func(t *testing.T) {
+		t.Parallel()
+		fake := &fakeRoomService{rooms: map[string][]*livekit.ParticipantInfo{
+			roomID.String():                       {connected("a", "a")},
+			upper:                                 {connected("b", "b")},
+			strings.ToUpper(onlyInUpper.String()): {connected("c", "c")},
+		}}
+		server := httptest.NewServer(livekit.NewRoomServiceServer(fake))
+		t.Cleanup(server.Close)
+		r := NewRoomStateManager(server.URL, "key", "secret-secret-secret-secret-secret", nil).(*Repository)
+		fake.onListParticipants = func(string) { r.RemoveRoomState(upper) }
+
+		require.NoError(t, r.InitializeRoomState(context.Background()))
+
+		assert.Len(t, r.GetState(), 1)
+		assert.Equal(t, []string{"a"}, identities(r))
+	})
 }
 
 func TestRoomWithParticipants_IsVacant(t *testing.T) {

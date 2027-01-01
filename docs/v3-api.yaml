@@ -1673,7 +1673,7 @@ paths:
             type: string
           in: header
           name: X-TRAQ-Signature
-          description: リクエストボディシグネチャ(Secretが設定されている場合は必須)
+          description: リクエストボディを、WebhookのSecretを鍵としてHMAC-SHA1で計算し、16進数にしたもの(Secretが設定されている場合は必須)
         - schema:
             type: string
           in: header
@@ -3855,10 +3855,20 @@ paths:
       summary: Webhookの投稿メッセージを削除
       description: |-
         指定されたWebhookが投稿したメッセージを削除します。
+        `X-TRAQ-Signature`ヘッダーが必須です。
         アーカイブされているチャンネルのメッセージを削除することはできません。
+        このAPIでは、SecretのないWebhookのメッセージを削除することはできません。
       tags:
         - webhook
       operationId: DeleteWebhookMessage
+      security: []
+      parameters:
+        - schema:
+            type: string
+          in: header
+          name: X-TRAQ-Signature
+          description: 削除するメッセージのID(小文字・ハイフン付きのUUID文字列)を、WebhookのSecretを鍵としてHMAC-SHA1で計算し、16進数にしたもの
+          required: true
       responses:
         "204":
           description: |-
@@ -3867,15 +3877,15 @@ paths:
         "400":
           description: |-
             Bad Request
-            チャンネルがアーカイブされています。
+            署名がないか間違っている、またはチャンネルがアーカイブされています。
         "403":
           description: |-
             Forbidden
-            メッセージを削除する権限がありません。
+            WebhookにSecretが設定されていません。
         "404":
           description: |-
             Not Found
-            webhookまたはメッセージが見つかりません
+            Webhookが見つからないか、指定されたWebhookが投稿したメッセージが見つかりません。
   "/channels/{channelId}/events":
     parameters:
       - $ref: "#/components/parameters/channelIdInPath"
@@ -6293,16 +6303,20 @@ components:
           format: date-time
         oldestMessageId:
           type: string
-          description: そのチャンネルの未読の中で最も古いメッセージのid
+          description: チャンネルの最古の未読メッセージのID。同時刻の場合は最小のID
+          format: uuid
+        latestMessageId:
+          type: string
+          description: チャンネルの最新の未読メッセージのID。同時刻の場合は最大のID
           format: uuid
       required:
         - channelId
         - count
         - noticeable
         - since
-        - until
         - updatedAt
         - oldestMessageId
+        - latestMessageId
     PostLoginRequest:
       title: PostLoginRequest
       type: object
