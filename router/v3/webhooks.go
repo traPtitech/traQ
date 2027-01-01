@@ -161,10 +161,26 @@ func (h *Handlers) EditWebhook(c *echo.Context) error {
 	return c.NoContent(http.StatusNoContent)
 }
 
+// リクエストの署名が、dataをsecretで計算したものと一致するか確かめる。何をdataとして署名するか、secretが空のときにどうするかは呼び出し側に任せる
+func verifyWebhookSignature(c *echo.Context, data []byte, secret string) error {
+	sig, err := hex.DecodeString(c.Request().Header.Get(consts.HeaderSignature))
+	if err != nil {
+		return herror.BadRequest("X-TRAQ-Signature is not a valid hex string")
+	}
+	if len(sig) == 0 {
+		return herror.BadRequest("missing X-TRAQ-Signature header")
+	}
+	if subtle.ConstantTimeCompare(hmacutil.SHA1(data, secret), sig) != 1 {
+		return herror.BadRequest("X-TRAQ-Signature is wrong")
+	}
+	return nil
+}
+
 // PostWebhook POST /webhooks/:webhookID
 func (h *Handlers) PostWebhook(c *echo.Context) error {
 	ctx := c.Request().Context()
 	w := getParamWebhook(c)
+	secret := w.GetSecret()
 	channelID := w.GetChannelID()
 
 	// text/plainのみ受け付ける
@@ -184,13 +200,9 @@ func (h *Handlers) PostWebhook(c *echo.Context) error {
 	}
 
 	// Webhookシークレット確認
-	if len(w.GetSecret()) > 0 {
-		sig, _ := hex.DecodeString(c.Request().Header.Get(consts.HeaderSignature))
-		if len(sig) == 0 {
-			return herror.BadRequest("missing X-TRAQ-Signature header")
-		}
-		if subtle.ConstantTimeCompare(hmacutil.SHA1(body, w.GetSecret()), sig) != 1 {
-			return herror.BadRequest("X-TRAQ-Signature is wrong")
+	if len(secret) > 0 {
+		if err := verifyWebhookSignature(c, body, secret); err != nil {
+			return err
 		}
 	}
 
@@ -252,6 +264,7 @@ func (h *Handlers) GetWebhookMessages(c *echo.Context) error {
 // DeleteWebhookMessage DELETE /webhooks/:webhookID/messages/:messageID
 func (h *Handlers) DeleteWebhookMessage(c *echo.Context) error {
 	w := getParamWebhook(c)
+	secret := w.GetSecret()
 	ctx := c.Request().Context()
 
 	// ログインユーザーがいないため、router/v3/utils.goのgetAccessibleMessageは使わず、IDの変換とメッセージの取得だけをここで行う。
@@ -261,16 +274,12 @@ func (h *Handlers) DeleteWebhookMessage(c *echo.Context) error {
 		return herror.NotFound()
 	}
 
-	if len(w.GetSecret()) == 0 {
+	if len(secret) == 0 {
 		return herror.Forbidden("this api cannot be used for insecure webhooks")
 	}
 
-	sig, _ := hex.DecodeString(c.Request().Header.Get(consts.HeaderSignature))
-	if len(sig) == 0 {
-		return herror.BadRequest("missing X-TRAQ-Signature header")
-	}
-	if subtle.ConstantTimeCompare(hmacutil.SHA1([]byte(id.String()), w.GetSecret()), sig) != 1 {
-		return herror.BadRequest("X-TRAQ-Signature is wrong")
+	if err := verifyWebhookSignature(c, []byte(id.String()), secret); err != nil {
+		return err
 	}
 
 	m, err := h.MessageManager.Get(ctx, id)

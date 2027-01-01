@@ -572,6 +572,15 @@ func TestHandlers_DeleteWebhookMessage(t *testing.T) {
 			Status(http.StatusBadRequest)
 	})
 
+	t.Run("bad request (signature is not hex)", func(t *testing.T) {
+		t.Parallel()
+		e := env.R(t)
+		e.DELETE(path, wh.GetID(), message.GetID()).
+			WithHeader("X-TRAQ-Signature", "zz").
+			Expect().
+			Status(http.StatusBadRequest)
+	})
+
 	t.Run("bad request (wrong secret)", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
