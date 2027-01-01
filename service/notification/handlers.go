@@ -39,6 +39,7 @@ var handlerMap = map[string]eventHandler{
 	event.ChannelRead:               channelReadHandler,
 	event.ChannelViewersChanged:     channelViewersChangedHandler,
 	event.ChannelSubscribersChanged: channelSubscribersChangedHandler,
+	event.SubscriptionChanged:       subscriptionChangedHandler,
 	event.UserCreated:               userCreatedHandler,
 	event.UserUpdated:               userUpdatedHandler,
 	event.UserIconUpdated:           userIconUpdatedHandler,
@@ -457,6 +458,15 @@ func channelSubscribersChangedHandler(ns *Service, ev hub.Message) {
 			"id": cid,
 		},
 		ws.Or(ws.TargetChannelViewers(cid), ws.TargetUsers(uids...)),
+	)
+}
+
+func subscriptionChangedHandler(ns *Service, ev hub.Message) {
+	p := event.MustPayload[event.SubscriptionChangedPayload](ev.Fields)
+	ns.messageWriter.WriteMessage(
+		"MY_SUBSCRIPTION_CHANGED",
+		map[string]interface{}{"type": p.Type, "id": p.ChannelID},
+		ws.TargetUserSets(set.UUIDSetFromArray(p.UserIDs)),
 	)
 }
 

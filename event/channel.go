@@ -82,6 +82,19 @@ type ChannelSubscribersChangedPayload struct {
 
 func (ChannelSubscribersChangedPayload) TopicName() string { return ChannelSubscribersChanged }
 
+type SubscriptionType string
+
+const SubscriptionTypeChannel SubscriptionType = "channel"
+
+// SubscriptionChangedPayload SubscriptionChanged のペイロード
+type SubscriptionChangedPayload struct {
+	ChannelID uuid.UUID        `hub:"channel_id"`
+	UserIDs   []uuid.UUID      `hub:"user_ids"`
+	Type      SubscriptionType `hub:"type"`
+}
+
+func (SubscriptionChangedPayload) TopicName() string { return SubscriptionChanged }
+
 var (
 	_ Payload = ChannelCreatedPayload{}
 	_ Payload = ChannelUpdatedPayload{}
@@ -91,4 +104,5 @@ var (
 	_ Payload = ChannelStaredPayload{}
 	_ Payload = ChannelUnstaredPayload{}
 	_ Payload = ChannelSubscribersChangedPayload{}
+	_ Payload = SubscriptionChangedPayload{}
 )

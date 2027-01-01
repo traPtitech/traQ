@@ -263,6 +263,7 @@ func (repo *Repository) ChangeChannelSubscription(ctx context.Context, channelID
 
 	on = make([]uuid.UUID, 0)
 	off = make([]uuid.UUID, 0)
+	var changed []uuid.UUID
 
 	uids := make([]uuid.UUID, 0)
 	for uid := range args.Subscription {
@@ -352,7 +353,11 @@ func (repo *Repository) ChangeChannelSubscription(ctx context.Context, channelID
 					}
 				}
 				on = append(on, uid)
+			default:
+				continue
 			}
+
+			changed = append(changed, uid)
 		}
 		return nil
 	})
@@ -366,6 +371,15 @@ func (repo *Repository) ChangeChannelSubscription(ctx context.Context, channelID
 			SubscriberIDs: append(on, off...),
 		})
 	}
+
+	if len(changed) > 0 {
+		event.Publish(repo.hub, event.SubscriptionChangedPayload{
+			ChannelID: channelID,
+			UserIDs:   changed,
+			Type:      event.SubscriptionTypeChannel,
+		})
+	}
+
 	return on, off, nil
 }
 
