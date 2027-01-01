@@ -315,7 +315,7 @@ func TestRepositoryImpl_GetMessages(t *testing.T) {
 		parent := mustMakeChannel(t, repo, rand)
 		require.NoError(repo.SetThreadSubscriptionDefault(ctx, id, parent.ID, 1))
 
-		createReply := func(t *testing.T, name string, level int) *model.Message {
+		createReply := func(t *testing.T, name string, level model.ChannelSubscribeLevel) *model.Message {
 			t.Helper()
 
 			root := mustMakeMessage(t, repo, id, parent.ID)
@@ -673,7 +673,7 @@ func TestRepositoryImpl_GetChannelLatestMessages(t *testing.T) {
 		parent := mustMakeChannel(t, repo, rand)
 		require.NoError(repo.SetThreadSubscriptionDefault(ctx, id, parent.ID, 1))
 
-		createReply := func(t *testing.T, name string, level int) *model.Message {
+		createReply := func(t *testing.T, name string, level model.ChannelSubscribeLevel) *model.Message {
 			t.Helper()
 
 			root := mustMakeMessage(t, repo, id, parent.ID)

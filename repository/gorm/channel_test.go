@@ -1433,7 +1433,7 @@ func TestGormRepository_GetThreadSubscribers(t *testing.T) {
 	})
 
 	// 各ケースで独立した親・スレッド・ユーザーを作成する。
-	checkSubscriber := func(t *testing.T, threadLevel, defaultLevel, parentLevel int, forced, subscribed bool) {
+	checkSubscriber := func(t *testing.T, threadLevel, defaultLevel model.ChannelSubscribeLevel, parentLevel int, forced, subscribed bool) {
 		t.Helper()
 
 		parent := mustMakeChannel(t, repo, rand)
@@ -1616,7 +1616,7 @@ func TestGormRepository_ChangeThreadSubscription(t *testing.T) {
 		assert.ErrorIs(t, err, repository.ErrNotFound)
 	})
 
-	checkOff := func(t *testing.T, threadLevel, defaultLevel, parentLevel int, forced, removed bool) {
+	checkOff := func(t *testing.T, threadLevel, defaultLevel model.ChannelSubscribeLevel, parentLevel int, forced, removed bool) {
 		t.Helper()
 
 		parent, thread := newThread(t)
@@ -1643,7 +1643,7 @@ func TestGormRepository_ChangeThreadSubscription(t *testing.T) {
 		}
 
 		setting, err := repo.GetThreadSubscription(ctx, id, thread.ChannelID)
-		if threadLevel == -1 {
+		if threadLevel == model.ChannelSubscribeLevelInherit {
 			assert.ErrorIs(t, err, repository.ErrNotFound)
 		} else {
 			require.NoError(t, err)
@@ -1750,7 +1750,7 @@ func TestGormRepository_ChangeThreadSubscription(t *testing.T) {
 func TestGormRepository_SetThreadSubscriptionEvents(t *testing.T) {
 	t.Parallel()
 
-	checkEvent := func(t *testing.T, previous, next int, wantEvent bool) {
+	checkEvent := func(t *testing.T, previous, next model.ChannelSubscribeLevel, wantEvent bool) {
 		t.Helper()
 
 		base, _, _, user := setupWithUser(t, common, false)
@@ -1773,7 +1773,7 @@ func TestGormRepository_SetThreadSubscriptionEvents(t *testing.T) {
 			require.ErrorIs(t, err, repository.ErrNotFound)
 		} else {
 			require.NoError(t, err)
-			assert.Equal(t, model.ChannelSubscribeLevel(next), setting.Level)
+			assert.Equal(t, next, setting.Level)
 		}
 
 		if wantEvent {
@@ -1900,7 +1900,7 @@ func TestGormRepository_SetThreadSubscriptionEvents(t *testing.T) {
 func TestGormRepository_SetThreadSubscriptionDefaultEvents(t *testing.T) {
 	t.Parallel()
 
-	checkEvent := func(t *testing.T, previous, next int, wantEvent bool) {
+	checkEvent := func(t *testing.T, previous, next model.ChannelSubscribeLevel, wantEvent bool) {
 		t.Helper()
 
 		base, _, _, user := setupWithUser(t, common, false)
@@ -1924,7 +1924,7 @@ func TestGormRepository_SetThreadSubscriptionDefaultEvents(t *testing.T) {
 			assert.Empty(t, settings)
 		} else {
 			require.Len(t, settings, 1)
-			assert.Equal(t, model.ChannelSubscribeLevel(next), settings[0].Level)
+			assert.Equal(t, next, settings[0].Level)
 		}
 
 		if wantEvent {
@@ -2051,7 +2051,7 @@ func TestGormRepository_SetThreadSubscriptionDefaultEvents(t *testing.T) {
 func TestGormRepository_ChangeThreadSubscriptionEvents(t *testing.T) {
 	t.Parallel()
 
-	checkEvent := func(t *testing.T, previous, next int, wantEvent bool) {
+	checkEvent := func(t *testing.T, previous, next model.ChannelSubscribeLevel, wantEvent bool) {
 		t.Helper()
 
 		base, _, _, user := setupWithUser(t, common, false)
@@ -2072,7 +2072,7 @@ func TestGormRepository_ChangeThreadSubscriptionEvents(t *testing.T) {
 		sub := repo.hub.Subscribe(8, event.ThreadSubscribersChanged, event.ChannelSubscribersChanged)
 
 		_, _, err = repo.ChangeThreadSubscription(ctx, thread.ChannelID, repository.ChangeChannelSubscriptionArgs{
-			Subscription: map[uuid.UUID]model.ChannelSubscribeLevel{user.GetID(): model.ChannelSubscribeLevel(next)},
+			Subscription: map[uuid.UUID]model.ChannelSubscribeLevel{user.GetID(): next},
 		})
 		require.NoError(t, err)
 
@@ -2173,7 +2173,7 @@ func TestGormRepository_SubscribedChannelsScope(t *testing.T) {
 	repo, _, _ := setup(t, common)
 	ctx := context.Background()
 
-	checkSubscription := func(t *testing.T, threadLevel, defaultLevel, parentLevel int, forced, included bool) {
+	checkSubscription := func(t *testing.T, threadLevel, defaultLevel model.ChannelSubscribeLevel, parentLevel int, forced, included bool) {
 		t.Helper()
 
 		user := mustMakeUser(t, repo, rand, false)

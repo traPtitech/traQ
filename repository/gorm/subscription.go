@@ -177,17 +177,17 @@ func (repo *Repository) GetThreadSubscriptionDefaults(ctx context.Context, userI
 }
 
 // SetThreadSubscriptionDefault implements ChannelRepository interface.
-func (repo *Repository) SetThreadSubscriptionDefault(ctx context.Context, userID, channelID uuid.UUID, level int) error {
+func (repo *Repository) SetThreadSubscriptionDefault(ctx context.Context, userID, channelID uuid.UUID, level model.ChannelSubscribeLevel) error {
 	if userID == uuid.Nil || channelID == uuid.Nil {
 		return repository.ErrNilID
 	}
-	if level < -1 || level > 2 {
+	if level < model.ChannelSubscribeLevelInherit || level > model.ChannelSubscribeLevelMarkAndNotify {
 		return repository.ArgError("level", "level must be between -1 and 2")
 	}
 	setting := model.UserThreadSubscriptionDefault{
 		UserID:    userID,
 		ChannelID: channelID,
-		Level:     model.ChannelSubscribeLevel(level),
+		Level:     level,
 	}
 
 	var changed bool
@@ -195,12 +195,12 @@ func (repo *Repository) SetThreadSubscriptionDefault(ctx context.Context, userID
 		if err := lockSubscriptionChannel(tx, channelID); err != nil {
 			return convertError(err)
 		}
-		var levels []int
+		var levels []model.ChannelSubscribeLevel
 		if err := tx.Model(&setting).Where("user_id = ? AND channel_id = ?", userID, channelID).
 			Pluck("level", &levels).Error; err != nil {
 			return err
 		}
-		previous := -1
+		previous := model.ChannelSubscribeLevelInherit
 		if len(levels) > 0 {
 			previous = levels[0]
 		}
@@ -209,7 +209,7 @@ func (repo *Repository) SetThreadSubscriptionDefault(ctx context.Context, userID
 		if previous == level {
 			return nil
 		}
-		if level == -1 {
+		if level == model.ChannelSubscribeLevelInherit {
 			return tx.Delete(&model.UserThreadSubscriptionDefault{}, "user_id = ? AND channel_id = ?", userID, channelID).Error
 		}
 		return tx.Clauses(clause.OnConflict{
@@ -253,17 +253,17 @@ func (repo *Repository) GetThreadSubscription(ctx context.Context, userID, chann
 }
 
 // SetThreadSubscription implements ChannelRepository interface.
-func (repo *Repository) SetThreadSubscription(ctx context.Context, userID, channelID uuid.UUID, level int) error {
+func (repo *Repository) SetThreadSubscription(ctx context.Context, userID, channelID uuid.UUID, level model.ChannelSubscribeLevel) error {
 	if userID == uuid.Nil || channelID == uuid.Nil {
 		return repository.ErrNilID
 	}
-	if level < -1 || level > 2 {
+	if level < model.ChannelSubscribeLevelInherit || level > model.ChannelSubscribeLevelMarkAndNotify {
 		return repository.ArgError("level", "level must be between -1 and 2")
 	}
 	setting := model.UserThreadSubscription{
 		UserID:    userID,
 		ChannelID: channelID,
-		Level:     model.ChannelSubscribeLevel(level),
+		Level:     level,
 	}
 
 	var changed bool
@@ -271,12 +271,12 @@ func (repo *Repository) SetThreadSubscription(ctx context.Context, userID, chann
 		if err := lockSubscriptionChannel(tx, channelID); err != nil {
 			return convertError(err)
 		}
-		var levels []int
+		var levels []model.ChannelSubscribeLevel
 		if err := tx.Model(&setting).Where("user_id = ? AND channel_id = ?", userID, channelID).
 			Pluck("level", &levels).Error; err != nil {
 			return err
 		}
-		previous := -1
+		previous := model.ChannelSubscribeLevelInherit
 		if len(levels) > 0 {
 			previous = levels[0]
 		}
@@ -285,7 +285,7 @@ func (repo *Repository) SetThreadSubscription(ctx context.Context, userID, chann
 		if previous == level {
 			return nil
 		}
-		if level == -1 {
+		if level == model.ChannelSubscribeLevelInherit {
 			return tx.Delete(&model.UserThreadSubscription{}, "user_id = ? AND channel_id = ?", userID, channelID).Error
 		}
 		return tx.Clauses(clause.OnConflict{
@@ -306,9 +306,9 @@ func (repo *Repository) SetThreadSubscription(ctx context.Context, userID, chann
 	return nil
 }
 
-func subscriptionClass(level int) int {
-	if level == 1 {
-		return 0
+func subscriptionClass(level model.ChannelSubscribeLevel) model.ChannelSubscribeLevel {
+	if level == model.ChannelSubscribeLevelMark {
+		return model.ChannelSubscribeLevelNone
 	}
 	return level
 }
@@ -485,9 +485,9 @@ func (repo *Repository) ChangeThreadSubscription(ctx context.Context, threadID u
 		if err := tx.Where("channel_id = ? AND user_id IN (?)", threadID, existingUsers).Find(&currentSettings).Error; err != nil {
 			return err
 		}
-		currentLevels := make(map[uuid.UUID]int, len(currentSettings))
+		currentLevels := make(map[uuid.UUID]model.ChannelSubscribeLevel, len(currentSettings))
 		for _, setting := range currentSettings {
-			currentLevels[setting.UserID] = int(setting.Level)
+			currentLevels[setting.UserID] = setting.Level
 		}
 		settings := make([]model.UserThreadSubscription, 0, len(existingUsers))
 		for _, id := range existingUsers {
@@ -499,9 +499,9 @@ func (repo *Repository) ChangeThreadSubscription(ctx context.Context, threadID u
 			settings = append(settings, model.UserThreadSubscription{UserID: id, ChannelID: threadID, Level: level})
 			previous, ok := currentLevels[id]
 			if !ok {
-				previous = -1
+				previous = model.ChannelSubscribeLevelInherit
 			}
-			if subscriptionClass(previous) != subscriptionClass(int(level)) {
+			if subscriptionClass(previous) != subscriptionClass(level) {
 				changed = append(changed, id)
 			}
 			if level == model.ChannelSubscribeLevelMarkAndNotify && !current[id] {
