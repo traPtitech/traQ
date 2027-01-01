@@ -4971,7 +4971,7 @@ paths:
       - $ref: "#/components/parameters/channelIdInPath"
     get:
       summary: 指定したチャンネルパスを取得
-      description: 指定されたチャンネルのパスを取得します。このapiの利用は現在非推奨です。
+      description: 指定されたチャンネルのパスを取得します。スレッドの場合、path は空文字列になります。この API は非推奨です。
       deprecated: true
       tags:
         - channel
