@@ -197,7 +197,6 @@ func makeChannelTree(channels []*model.Channel) (*treeImpl, error) {
 			ct.roots[cid] = n
 		}
 	}
-	ct.regenerateJSON()
 	return ct, nil
 }
 
@@ -228,7 +227,7 @@ func (ct *treeImpl) add(ch *model.Channel) {
 		ct.paths[n.id] = ct.paths[p.id] + "/" + n.name
 	}
 	ct.nodes[n.id] = n
-	ct.regenerateJSON()
+	ct.invalidateJSON()
 }
 
 func (ct *treeImpl) move(id uuid.UUID, newParent optional.Of[uuid.UUID], newName optional.Of[string]) {
@@ -259,12 +258,12 @@ func (ct *treeImpl) move(id uuid.UUID, newParent optional.Of[uuid.UUID], newName
 		}
 	}
 	ct.recalculatePath(n)
-	ct.regenerateJSON()
+	ct.invalidateJSON()
 }
 
 func (ct *treeImpl) updateSingle(id uuid.UUID, ch *model.Channel) {
 	ct.update(id, ch)
-	ct.regenerateJSON()
+	ct.invalidateJSON()
 }
 
 func (ct *treeImpl) addThread(parentID uuid.UUID) {
@@ -274,7 +273,7 @@ func (ct *treeImpl) addThread(parentID uuid.UUID) {
 	}
 	parent.visibleThreadCount++
 	parent.totalThreadCount++
-	ct.regenerateJSON()
+	ct.invalidateJSON()
 }
 
 func (ct *treeImpl) updateThreadVisibility(parentID uuid.UUID, visible bool) {
@@ -287,7 +286,7 @@ func (ct *treeImpl) updateThreadVisibility(parentID uuid.UUID, visible bool) {
 	} else {
 		parent.visibleThreadCount--
 	}
-	ct.regenerateJSON()
+	ct.visibleThreadsJSON = nil
 }
 
 func (ct *treeImpl) archiveChannels(chs []*model.Channel) {
@@ -300,7 +299,7 @@ func (ct *treeImpl) archiveChannels(chs []*model.Channel) {
 			}
 		}
 	}
-	ct.regenerateJSON()
+	ct.invalidateJSON()
 }
 
 func (ct *treeImpl) update(id uuid.UUID, ch *model.Channel) {
@@ -329,7 +328,12 @@ func (ct *treeImpl) recalculatePath(n *channelNode) {
 	}
 }
 
-func (ct *treeImpl) regenerateJSON() {
+func (ct *treeImpl) invalidateJSON() {
+	ct.visibleThreadsJSON = nil
+	ct.allThreadsJSON = nil
+}
+
+func (ct *treeImpl) generateJSON(includeArchivedThreads bool) json.RawMessage {
 	ids := make([]uuid.UUID, 0, len(ct.nodes))
 	for id := range ct.nodes {
 		ids = append(ids, id)
@@ -339,12 +343,11 @@ func (ct *treeImpl) regenerateJSON() {
 	entries := make([]channelJSON, len(ids))
 	for i, id := range ids {
 		entries[i] = ct.nodes[id].jsonEntry()
+		if includeArchivedThreads {
+			entries[i].ThreadCount = ct.nodes[id].totalThreadCount
+		}
 	}
-	ct.visibleThreadsJSON = marshalChannelEntries(entries)
-	for i, id := range ids {
-		entries[i].ThreadCount = ct.nodes[id].totalThreadCount
-	}
-	ct.allThreadsJSON = marshalChannelEntries(entries)
+	return marshalChannelEntries(entries)
 }
 
 func compareChannelIDs(a, b uuid.UUID) int {
@@ -550,10 +553,21 @@ func (ct *treeImpl) isArchivedChannel(id uuid.UUID) bool {
 }
 
 func (ct *treeImpl) CachedJSON(includeArchivedThreads bool) json.RawMessage {
-	ct.RLock()
-	defer ct.RUnlock()
+	cached := &ct.visibleThreadsJSON
 	if includeArchivedThreads {
-		return ct.allThreadsJSON
+		cached = &ct.allThreadsJSON
 	}
-	return ct.visibleThreadsJSON
+	ct.RLock()
+	data := *cached
+	ct.RUnlock()
+	if data != nil {
+		return data
+	}
+
+	ct.Lock()
+	defer ct.Unlock()
+	if *cached == nil {
+		*cached = ct.generateJSON(includeArchivedThreads)
+	}
+	return *cached
 }

@@ -110,6 +110,25 @@ func TestMakeChannelTree(t *testing.T) {
 	})
 }
 
+func TestTreeImpl_threadJSONCache(t *testing.T) {
+	t.Parallel()
+	tree := makeTestChannelTree(t)
+	tree.CachedJSON(false)
+	tree.CachedJSON(true)
+
+	tree.addThread(cA)
+	assert.Nil(t, tree.visibleThreadsJSON)
+	assert.Nil(t, tree.allThreadsJSON)
+	assert.Contains(t, string(tree.CachedJSON(false)), `"threadCount":1`)
+	assert.Nil(t, tree.allThreadsJSON)
+	all := tree.CachedJSON(true)
+
+	tree.updateThreadVisibility(cA, false)
+	assert.Nil(t, tree.visibleThreadsJSON)
+	assert.Equal(t, all, tree.allThreadsJSON)
+	assert.NotContains(t, string(tree.CachedJSON(false)), `"threadCount":1`)
+}
+
 func TestTreeImpl_missingThreadParent(t *testing.T) {
 	t.Parallel()
 	tree := makeTestChannelTree(t)
