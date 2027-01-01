@@ -1673,7 +1673,7 @@ paths:
             type: string
           in: header
           name: X-TRAQ-Signature
-          description: リクエストボディシグネチャ(Secretが設定されている場合は必須)
+          description: リクエストボディを、WebhookのSecretを鍵としてHMAC-SHA1で計算し、16進数にしたもの(Secretが設定されている場合は必須)
         - schema:
             type: string
           in: header
