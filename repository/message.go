@@ -139,4 +139,5 @@ type UserUnreadChannel struct {
 	Since           time.Time `json:"since"`
 	UpdatedAt       time.Time `json:"updatedAt"`
 	OldestMessageID uuid.UUID `json:"oldestMessageId"`
+	LatestMessageID uuid.UUID `json:"latestMessageId"`
 }
