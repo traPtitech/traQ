@@ -73,6 +73,7 @@ func init() {
 		versionCommand(),
 		healthcheckCommand(),
 		seedCommand(),
+		imageIndexCommand(),
 	)
 
 	flags := rootCommand.PersistentFlags()

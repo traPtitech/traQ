@@ -31,8 +31,9 @@ type esSearchResponse struct {
 			Value    int64  `json:"value"`
 		} `json:"total"`
 	} `json:"hits"`
-	TimedOut bool  `json:"timed_out"`
-	Took     int64 `json:"took"`
+	TimedOut bool   `json:"timed_out"`
+	Took     int64  `json:"took"`
+	PitID    string `json:"pit_id"`
 }
 
 type esSearchHit struct {
@@ -41,7 +42,7 @@ type esSearchHit struct {
 	Score  any          `json:"_score"`
 	Source esMessageDoc `json:"_source"`
 	Type   string       `json:"_type"`
-	Sort   []int64      `json:"sort"`
+	Sort   []any        `json:"sort"`
 }
 
 func (e *esEngine) parseResultFromResponse(ctx context.Context, searchRes esSearchResponse) (Result, error) {

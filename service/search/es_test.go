@@ -501,6 +501,36 @@ func TestNewESEngine_Close(t *testing.T) {
 	assert.NoError(t, engine.Close(), "Close must be idempotent")
 }
 
+func TestNewImageIndexer_DoesNotStartSyncLoop(t *testing.T) {
+	t.Parallel()
+
+	var searchCalled atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Elastic-Product", "Elasticsearch")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"version":{"number":"8.12.0"}}`))
+		case r.URL.Path == "/traq_message/_search":
+			searchCalled.Store(true)
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"hits":{"total":{"value":0},"hits":[]}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	idx, err := NewImageIndexer(&searchTestRepository{}, nil, zap.NewNop(), ESEngineConfig{
+		URL: srv.URL,
+	})
+	if assert.NoError(t, err) {
+		assert.NotNil(t, idx)
+		time.Sleep(30 * time.Millisecond)
+		assert.False(t, searchCalled.Load(), "NewImageIndexer must not start syncLoop")
+	}
+}
+
 type searchTestRepository struct {
 	repository.Repository
 	groups             map[uuid.UUID]*model.UserGroup

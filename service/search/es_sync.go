@@ -142,6 +142,10 @@ func collectAttributes(ctx context.Context, repo repository.Repository, logger *
 	return attr
 }
 
+func collectEmbeddableImageFileIDs(ctx context.Context, repo repository.Repository, logger *zap.Logger, msg *model.Message) []uuid.UUID {
+	return collectAttributes(ctx, repo, logger, msg, message.Parse(msg.Text)).ImageFileIDs
+}
+
 func isEmbeddableImage(meta *model.FileMeta) bool {
 	if meta.IsAnimatedImage {
 		return false
