@@ -50,6 +50,8 @@ paths:
         指定したチャンネルにメッセージを投稿します。
         embedをtrueに指定すると、メッセージ埋め込みが自動で行われます。
         アーカイブされているチャンネルに投稿することはできません。
+
+        channelIdにはPublicチャンネル、DMチャンネル、ThreadチャンネルのIDを指定することができます。
       operationId: postMessage
       requestBody:
         content:
@@ -62,7 +64,10 @@ paths:
         - channel
     get:
       summary: チャンネルメッセージのリストを取得
-      description: 指定したチャンネルのメッセージのリストを取得します。
+      description: |-
+        指定したチャンネルのメッセージのリストを取得します。
+
+        channelIdにはPublicチャンネル、DMチャンネル、ThreadチャンネルのIDを指定することができます。
       operationId: getMessages
       tags:
         - channel
@@ -94,6 +99,43 @@ paths:
             Not Found
             チャンネルが見つかりません。
   "/messages":
+    description: GET でメッセージを検索し、QUERY で指定したIDのメッセージを一括取得します。
+    # OpenAPI 3.0 は QUERY メソッドをサポートしていないため拡張として定義されています。
+    x-query:
+      summary: メッセージを一括取得
+      operationId: queryMessages
+      tags:
+        - message
+      description: |-
+        閲覧できるメッセージを指定されたID順に返します。重複したIDは最初の1件のみ返します。
+        存在しないメッセージ、削除済みのメッセージ、閲覧権限のないメッセージは除外します。
+        該当するメッセージがない場合は空配列を返します。
+        `QUERY /messages` は独自拡張 `x-query` で定義しているため、OpenAPI Generator の標準設定では対応するクライアントメソッドは生成されません。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/QueryMessagesRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Message"
+        "400":
+          description: Bad Request
+        "401":
+          description: Unauthorized
+        "403":
+          description: Forbidden
+        "411":
+          description: Length Required
+        "413":
+          description: リクエストボディが16KiBを超えています。
     get:
       summary: メッセージを検索
       description: メッセージを検索します。
@@ -397,7 +439,10 @@ paths:
             Not Found
             チャンネルが見つかりません。
       operationId: getChannelStats
-      description: 指定したチャンネルの統計情報を取得します。
+      description: |-
+        指定したチャンネルの統計情報を取得します。
+
+        channelIdにはPublicチャンネル、DMチャンネル、ThreadチャンネルのIDを指定することができます。
   "/channels/{channelId}/topic":
     parameters:
       - $ref: "#/components/parameters/channelIdInPath"
@@ -415,13 +460,16 @@ paths:
         "400":
           description: |-
             Bad Request
-            Publicチャンネルではありません。
+            指定したチャンネルがこの操作に対応していない場合に返されます。
         "404":
           description: |-
             Not Found
             チャンネルが見つかりません。
       operationId: getChannelTopic
-      description: 指定したチャンネルのトピックを取得します。
+      description: |-
+        指定したチャンネルのトピックを取得します。
+
+        channelIdにはPublicチャンネルのIDのみを指定することができます。
     put:
       summary: チャンネルトピックを編集
       responses:
@@ -430,7 +478,9 @@ paths:
             No Content
             チャンネルトピックが編集されました
         "400":
-          description: Bad Request
+          description: |-
+            Bad Request
+            指定したチャンネルがこの操作に対応していない場合などに返されます。
         "404":
           description: |-
             Not Found
@@ -440,6 +490,8 @@ paths:
       description: |-
         指定したチャンネルのトピックを編集します。
         アーカイブされているチャンネルのトピックは編集できません。
+
+        channelIdにはPublicチャンネルのIDのみを指定することができます。
       requestBody:
         content:
           application/json:
@@ -468,7 +520,10 @@ paths:
             Not Found
             チャンネルが見つかりません。
       operationId: getChannelViewers
-      description: 指定したチャンネルの閲覧者のリストを取得します。
+      description: |-
+        指定したチャンネルの閲覧者のリストを取得します。
+
+        channelIdにはPublicチャンネル、DMチャンネル、ThreadチャンネルのIDを指定することができます。
   /files:
     post:
       summary: ファイルをアップロード
@@ -676,7 +731,10 @@ paths:
             Not Found
             チャンネルが見つかりません。
       operationId: getChannelPins
-      description: 指定したチャンネルにピン留めされているピンメッセージのリストを取得します。
+      description: |-
+        指定したチャンネルにピン留めされているピンメッセージのリストを取得します。
+
+        channelIdにはPublicチャンネル、DMチャンネル、ThreadチャンネルのIDを指定することができます。
   "/messages/{messageId}/stamps":
     parameters:
       - $ref: "#/components/parameters/messageIdInPath"
@@ -1479,7 +1537,20 @@ paths:
             Not Found
             チャンネルが見つかりません。
       operationId: getChannelSubscribers
-      description: 指定したチャンネルを通知購読しているユーザーのUUIDのリストを取得します。
+      description: |-
+        指定したチャンネルを通知購読しているユーザーのUUIDのリストを取得します。
+
+        channelIdにはPublicチャンネル、ThreadチャンネルのIDを指定することができます。
+
+        Publicチャンネルでは、購読レベルが2（通知）のユーザーを返します。
+        Threadチャンネルでは、購読設定によりスレッドのメッセージが通知されるユーザーを返します。
+        具体的には、以下のいずれかの条件を満たすユーザーです。
+
+        - スレッドの購読レベルが2。
+        - スレッドの購読レベルが継承（-1）で、親チャンネルに対するスレッドのデフォルト購読レベルが2。
+        - スレッドの購読レベルと、親チャンネルのスレッドのデフォルト購読レベルがともに継承（-1）で、親チャンネルが次のいずれかに該当する。
+          - 購読レベルが2。
+          - 強制通知チャンネル。
     patch:
       summary: チャンネルの通知購読者を編集
       responses:
@@ -1511,6 +1582,23 @@ paths:
         指定したチャンネルの通知購読者を編集します。
         リクエストに含めなかったユーザーの通知購読状態は変更しません。
         また、存在しないユーザーを指定した場合は無視されます。
+
+        channelIdにはPublicチャンネル、ThreadチャンネルのIDを指定することができます。
+
+        Publicチャンネルでは、`on`に指定したユーザーの購読レベルを2（通知）にします。
+        `off`に指定したユーザーは、購読レベルが2の場合のみ0（無し）にします。購読レベルが1（未読管理）のユーザーには影響しません。
+
+        Threadチャンネルでは、`on`に指定したユーザーのスレッド購読レベルを2にします。
+        `off`に指定したユーザーは、変更前の購読設定によりスレッドのメッセージが通知される場合のみ、スレッド購読レベルを0にします。それ以外のユーザーには影響しません。
+        具体的には、変更前に以下のいずれかの条件を満たすユーザーが対象です。
+
+        - スレッドの購読レベルが2。
+        - スレッドの購読レベルが継承（-1）で、親チャンネルに対するスレッドのデフォルト購読レベルが2。
+        - スレッドの購読レベルと、親チャンネルのスレッドのデフォルト購読レベルがともに継承（-1）で、親チャンネルが次のいずれかに該当する。
+          - 購読レベルが2。
+          - 強制通知チャンネル。
+
+        `on`と`off`の両方に指定したユーザーの購読状態は変更しません。
     put:
       summary: チャンネルの通知購読者を設定
       responses:
@@ -1536,8 +1624,22 @@ paths:
               $ref: "#/components/schemas/PutChannelSubscribersRequest"
       description: |-
         指定したチャンネルの通知購読者を設定します。
-        リクエストに含めなかったユーザーの通知購読状態はオフになります。
         また、存在しないユーザーを指定した場合は無視されます。
+
+        channelIdにはPublicチャンネル、ThreadチャンネルのIDを指定することができます。
+
+        Publicチャンネルでは、`on`に指定したユーザーの購読レベルを2（通知）にします。
+        `on`に含まれないユーザーは、購読レベルが2の場合のみ0（無し）にします。購読レベルが1（未読管理）のユーザーには影響しません。
+
+        Threadチャンネルでは、`on`に指定したユーザーのスレッド購読レベルを2にします。
+        `on`に含まれないユーザーは、変更前の購読設定によりスレッドのメッセージが通知される場合のみ、スレッド購読レベルを0にします。それ以外のユーザーには影響しません。
+        具体的には、変更前に以下のいずれかの条件を満たすユーザーが対象です。
+
+        - スレッドの購読レベルが2。
+        - スレッドの購読レベルが継承（-1）で、親チャンネルに対するスレッドのデフォルト購読レベルが2。
+        - スレッドの購読レベルと、親チャンネルのスレッドのデフォルト購読レベルがともに継承（-1）で、親チャンネルが次のいずれかに該当する。
+          - 購読レベルが2。
+          - 強制通知チャンネル。
       tags:
         - channel
         - notification
@@ -1558,8 +1660,16 @@ paths:
                 description: チャンネル購読状態の配列
                 items:
                   $ref: "#/components/schemas/UserSubscribeState"
+              example:
+                - channelId: "550e8400-e29b-41d4-a716-446655440000"
+                  level: 1
+                - channelId: "550e8400-e29b-41d4-a716-446655440001"
+                  level: 2
       operationId: getMyChannelSubscriptions
-      description: 自身のチャンネル購読状態を取得します。
+      description: |-
+        自身のPublicチャンネルの購読状態を取得します。
+
+        購読レベルが0のチャンネルは返しません。
   "/users/me/subscriptions/{channelId}":
     parameters:
       - $ref: "#/components/parameters/channelIdInPath"
@@ -1589,7 +1699,149 @@ paths:
           application/json:
             schema:
               $ref: "#/components/schemas/PutChannelSubscribeLevelRequest"
-      description: 自身の指定したチャンネルの購読レベルを設定します。
+      description: |-
+        自身の指定したチャンネルの購読レベルを設定します。
+
+        `level`に`0`を指定すると購読を解除します。
+
+        channelIdにはPublicチャンネルのIDのみを指定することができます。
+  /users/me/thread-subscriptions:
+    get:
+      summary: 自分のスレッド購読設定を取得
+      tags:
+        - me
+        - notification
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                description: スレッド購読設定の配列
+                items:
+                  allOf:
+                    - $ref: "#/components/schemas/UserThreadSubscription"
+                    - type: object
+                      properties:
+                        level:
+                          type: integer
+                          enum: [0, 1, 2]
+      operationId: getMyThreadSubscriptions
+      description: |-
+        自身のスレッド購読設定を取得します。
+
+        継承（-1）のスレッドは返しません。省略されたスレッドでは、親チャンネルに対する自分のスレッドのデフォルト購読設定に従います。
+  "/users/me/thread-subscriptions/{channelId}":
+    parameters:
+      - $ref: "#/components/parameters/channelIdInPath"
+    get:
+      summary: 自分のスレッド購読設定を取得
+      tags:
+        - me
+        - notification
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserThreadSubscription"
+        "400":
+          description: Bad Request
+        "404":
+          description: |-
+            Not Found
+            チャンネルが見つかりません。
+      operationId: getMyThreadSubscription
+      description: |-
+        指定したスレッドに対する自分の購読設定を取得します。
+
+        `level`が`-1`の場合、親チャンネルに対する自分のスレッドのデフォルト購読設定に従います。
+
+        channelIdにはThreadチャンネルのIDのみを指定することができます。
+    put:
+      summary: スレッド購読設定を変更
+      responses:
+        "204":
+          description: |-
+            No Content
+            変更されました。
+        "400":
+          description: Bad Request
+        "404":
+          description: |-
+            Not Found
+            チャンネルが見つかりません。
+      tags:
+        - me
+        - notification
+      operationId: setMyThreadSubscription
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PutThreadSubscriptionRequest"
+      description: |-
+        指定したスレッドに対する自分の購読レベルを設定します。
+
+        `level`が`-1`の場合、親チャンネルに対する自分のスレッドのデフォルト購読設定に従います。
+
+        channelIdにはThreadチャンネルのIDのみを指定することができます。
+  /users/me/thread-subscription-defaults:
+    get:
+      summary: 自分のスレッドのデフォルト購読設定を取得
+      tags:
+        - me
+        - notification
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                description: チャンネルごとのスレッドのデフォルト購読設定の配列
+                items:
+                  $ref: "#/components/schemas/UserThreadSubscriptionDefault"
+      operationId: getMyThreadSubscriptionDefaults
+      description: |-
+        チャンネルごとの、自分のスレッドのデフォルト購読設定を取得します。
+
+        継承（-1）のチャンネルは返しません。省略されたチャンネルでは、そのチャンネルに対する自分の購読レベルを継承します。
+  "/users/me/thread-subscription-defaults/{channelId}":
+    parameters:
+      - $ref: "#/components/parameters/channelIdInPath"
+    put:
+      summary: スレッドのデフォルト購読設定を変更
+      responses:
+        "204":
+          description: |-
+            No Content
+            変更されました。
+        "400":
+          description: Bad Request
+        "404":
+          description: |-
+            Not Found
+            チャンネルが見つかりません。
+      tags:
+        - me
+        - notification
+      operationId: setMyThreadSubscriptionDefault
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PutThreadSubscriptionDefaultRequest"
+      description: |-
+        指定したチャンネル内のスレッドに適用する、自分のデフォルト購読レベルを設定します。
+
+        `level`に`-1`を指定すると設定を解除し、そのチャンネルに対する自分の購読レベルを継承します。
+
+        channelIdにはPublicチャンネルのIDのみを指定することができます。
   /webhooks:
     get:
       summary: Webhook情報のリストを取得します
@@ -1637,6 +1889,7 @@ paths:
               $ref: "#/components/schemas/PostWebhookRequest"
       description: |-
         Webhookを新規作成します。
+        投稿先には公開チャンネルまたはスレッドを指定できます。
         `secret`が空文字の場合、insecureウェブフックが作成されます。
   "/webhooks/{webhookId}":
     parameters:
@@ -1736,7 +1989,9 @@ paths:
               $ref: "#/components/schemas/PatchWebhookRequest"
       tags:
         - webhook
-      description: 指定したWebhookの情報を変更します。
+      description: |-
+        指定したWebhookの情報を変更します。
+        投稿先には公開チャンネルまたはスレッドを指定できます。
   "/webhooks/{webhookId}/icon":
     parameters:
       - $ref: "#/components/parameters/webhookIdInPath"
@@ -2106,6 +2361,12 @@ paths:
             type: boolean
             default: false
           in: query
+          name: include-archived-threads
+          description: threadCountにアーカイブ済みのスレッドも含めるかどうか
+        - schema:
+            type: boolean
+            default: false
+          in: query
           name: include-dm
           description: ダイレクトメッセージチャンネルをレスポンスに含めるかどうか
         - schema:
@@ -2365,6 +2626,7 @@ paths:
               $ref: "#/components/schemas/PostStarRequest"
       description: |-
         指定したチャンネルをスターチャンネルに追加します。
+        対象は公開チャンネルのみです。
         スター済みのチャンネルIDを指定した場合、204を返します。
         不正なチャンネルIDを指定した場合、400を返します。
   "/users/me/stars/{channelId}":
@@ -2752,14 +3014,47 @@ paths:
         ### `CHANNEL_SUBSCRIBERS_CHANGED`
         チャンネルの購読者が変化した。
 
-        対象: 該当チャンネルを閲覧しているユーザー
+        対象: 該当チャンネルを閲覧しているユーザー・該当チャンネル直下のスレッド（アーカイブ済みを含む）を閲覧しているユーザー・設定が変化したユーザー
 
         + `id`: 変化したチャンネルのId
+
+        ### `THREAD_CREATED`
+        スレッドが作成された。
+
+        対象: 全員
+
+        + `id`: 作成されたスレッドのId
+        + `parentChannelId`: スレッドの親チャンネルのId
+        + `parentMessageId`: スレッドの起点となったメッセージのId
+
+        ### `THREAD_UPDATED`
+        スレッドの情報が変更された。
+
+        対象: 全員
+
+        + `id`: 変更があったスレッドのId
+        + `parentChannelId`: スレッドの親チャンネルのId
+        + `parentMessageId`: スレッドの起点となったメッセージのId
+
+        ### `THREAD_SUBSCRIBERS_CHANGED`
+        スレッドの通知設定が、継承（-1）・通知なし（0/1）・通知あり（2）の通知クラス間で変化した。
+
+        対象: 該当スレッドを閲覧しているユーザー・設定が変化したユーザー
+
+        + `id`: 設定が変化したスレッドのId
+
+        ### `THREAD_DEFAULT_SUBSCRIBERS_CHANGED`
+        スレッドのデフォルトの通知設定が、継承（-1）・通知なし（0/1）・通知あり（2）の通知クラス間で変化した。
+
+        対象: 該当する親チャンネルを閲覧しているユーザー・その直下のスレッド（アーカイブ済みを含む）を閲覧しているユーザー・設定が変化したユーザー
+
+        + `id`: デフォルトの設定が変化した親チャンネルのId
 
         ### `MESSAGE_CREATED`
         メッセージが投稿された。
 
         対象: 投稿チャンネルを閲覧しているユーザー・投稿チャンネルに通知をつけているユーザー・メンションを受けたユーザー
+        スレッド内のメッセージの場合、そのスレッドの親チャンネルを閲覧しているユーザーにも配信される。
 
         + `id`: 投稿されたメッセージのId
         + `is_citing`: 投稿されたメッセージがWebSocketを接続しているユーザーの投稿を引用しているかどうか
@@ -2768,6 +3063,7 @@ paths:
         メッセージが更新された。
 
         対象: 投稿チャンネルを閲覧しているユーザー
+        スレッド内のメッセージの場合、そのスレッドの親チャンネルを閲覧しているユーザーにも配信される。
 
         + `id`: 更新されたメッセージのId
 
@@ -2775,6 +3071,7 @@ paths:
         メッセージが削除された。
 
         対象: 投稿チャンネルを閲覧しているユーザー
+        スレッド内のメッセージの場合、そのスレッドの親チャンネルを閲覧しているユーザーにも配信される。
 
         + `id`: 削除されたメッセージのId
 
@@ -3492,6 +3789,7 @@ paths:
             BOTが見つかりません。
       description: |-
         指定したBOTを指定したチャンネルに参加させます。
+        参加先には公開チャンネルまたはスレッドを指定できます。
         チャンネルに参加したBOTは、そのチャンネルの各種イベントを受け取るようになります。
         対象のBOTの管理権限が必要です。
       operationId: letBotJoinChannel
@@ -3554,7 +3852,10 @@ paths:
             Not Found
             チャンネルが見つかりません。
       operationId: getChannelBots
-      description: 指定したチャンネルに参加しているBOTのリストを取得します。
+      description: |-
+        指定したチャンネルに参加しているBOTのリストを取得します。
+
+        channelIdにはPublicチャンネル、ThreadチャンネルのIDを指定することができます。
   /webrtc/authenticate:
     post:
       summary: Skyway用認証API
@@ -3585,6 +3886,13 @@ paths:
       - $ref: "#/components/parameters/channelIdInPath"
     get:
       summary: チャンネル情報を取得
+      parameters:
+        - schema:
+            type: boolean
+            default: false
+          in: query
+          name: include-archived-threads
+          description: threadCountにアーカイブ済みのスレッドも含めるかどうか
       tags:
         - channel
       responses:
@@ -3597,14 +3905,19 @@ paths:
         "404":
           description: Not Found
       operationId: getChannel
-      description: 指定したチャンネルの情報を取得します。
+      description: |-
+        指定したチャンネルの情報を取得します。
+
+        channelIdにはPublicチャンネル、DMチャンネル、ThreadチャンネルのIDを指定することができます。
     patch:
       summary: チャンネル情報を変更
       responses:
         "204":
           description: No Content
         "400":
-          description: Bad Request
+          description: |-
+            Bad Request
+            指定したチャンネルがこの操作に対応していない場合などに返されます。
         "403":
           description: Forbidden
         "404":
@@ -3625,6 +3938,122 @@ paths:
         指定したチャンネルの情報を変更します。
         変更には権限が必要です。
         ルートチャンネルに移動させる場合は、`parent`に`00000000-0000-0000-0000-000000000000`を指定してください。
+
+        channelIdにはPublicチャンネルのIDのみを指定することができます。
+  /channels/{channelId}/threads:
+    parameters:
+      - $ref: "#/components/parameters/channelIdInPath"
+    get:
+      summary: スレッドリストを取得
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                title: ThreadList
+                type: array
+                description: スレッド取得結果
+                items:
+                  $ref: "#/components/schemas/ThreadChannel"
+        "400":
+          description: Bad Request
+        "404":
+          description: Not Found
+      operationId: getThreads
+      tags:
+        - channel
+      description: |-
+        スレッドのリストを取得します。
+
+        channelIdにはPublicチャンネルのIDのみを指定することができます。
+      parameters:
+        - schema:
+            type: boolean
+          in: query
+          name: archived
+          description: アーカイブされたスレッドを含めるかどうか
+        - schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+          in: query
+          name: limit
+          description: 取得するスレッドの最大件数
+        - schema:
+            type: integer
+            minimum: 0
+          in: query
+          name: offset
+          description: 取得するスレッドのオフセット
+        - in: query
+          name: sort
+          schema:
+            type: string
+            default: createdAt
+            enum:
+              - createdAt
+              - "-createdAt"
+          description: "ソート順 (`createdAt` は作成日時の新しい順、`-createdAt` は古い順)"
+  /threads:
+    post:
+      summary: スレッドを作成
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ThreadChannel"
+        "400":
+          description: Bad Request
+        "403":
+          description: Forbidden
+        "404":
+          description: Not Found
+        "409":
+          description: |-
+            Conflict
+            指定したメッセージにすでにスレッドが作成されている、もしくは親を同じくする同名の子チャンネルまたはスレッドが存在しています。
+      operationId: createThread
+      tags:
+        - channel
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PostThreadRequest"
+      description: |-
+        スレッドを作成します。
+        指定したメッセージにすでにスレッドが作成されている場合はエラーになります。
+        スレッドを作成するチャンネルの、既存の子チャンネルおよびスレッドと重複する名前で作成しようとした場合はエラーになります。
+  /threads/{channelId}:
+    parameters:
+      - $ref: "#/components/parameters/channelIdInPath"
+    patch:
+      summary: スレッド情報を変更
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+        "404":
+          description: Not Found
+        "409":
+          description: 同じ親チャンネル内で名前が重複しています。
+      operationId: editThread
+      tags:
+        - channel
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PatchThreadRequest"
+      description: |-
+        指定したスレッドの情報を変更します。
+
+        channelIdにはThreadチャンネルのIDのみを指定することができます。
   /webrtc/state:
     get:
       summary: WebRTC状態を取得
@@ -3867,7 +4296,7 @@ paths:
         "400":
           description: |-
             Bad Request
-            チャンネルがアーカイブされています。
+            メッセージの投稿先がアーカイブされています。
         "403":
           description: |-
             Forbidden
@@ -3910,7 +4339,10 @@ paths:
         - $ref: "#/components/parameters/untilInQuery"
         - $ref: "#/components/parameters/inclusiveInQuery"
         - $ref: "#/components/parameters/orderInQuery"
-      description: 指定したチャンネルのイベントリストを取得します。
+      description: |-
+        指定したチャンネルのイベントリストを取得します。
+
+        channelIdにはPublicチャンネル、DMチャンネル、ThreadチャンネルのIDを指定することができます。
   /stamp-palettes:
     get:
       summary: スタンプパレットのリストを取得
@@ -4112,6 +4544,8 @@ paths:
         自分の未読を指定したメッセージまで既読にします。until を省略するとチャンネル全体が対象です。
         メッセージは作成日時の昇順、同一日時の場合はメッセージIDの昇順で扱います。
         同じチャンネルの既読済みの投稿、自分の投稿、削除済みの投稿も指定できます。
+
+        channelIdにはPublicチャンネル、DMチャンネル、ThreadチャンネルのIDを指定することができます。
       tags:
         - me
         - notification
@@ -4826,7 +5260,7 @@ components:
           format: uuid
         channelId:
           type: string
-          description: チャンネルUUID
+          description: 投稿先のチャンネルUUID。スレッド内のメッセージではスレッドのUUIDです。
           format: uuid
         content:
           type: string
@@ -4850,7 +5284,7 @@ components:
         threadId:
           type: string
           format: uuid
-          description: スレッドUUID
+          description: このメッセージを起点とするスレッドのUUID。スレッドがない場合はnullです。
           nullable: true
         nonce:
           type: string
@@ -4946,6 +5380,14 @@ components:
           format: uuid
           description: 親チャンネルUUID
           nullable: true
+        parentMessageId:
+          type: string
+          format: uuid
+          description: 親メッセージUUID(スレッドチャンネルの場合)
+        creatorId:
+          type: string
+          format: uuid
+          description: 作成者UUID(スレッドチャンネルの場合)
         archived:
           type: boolean
           description: チャンネルがアーカイブされているかどうか
@@ -4957,14 +5399,20 @@ components:
           description: チャンネルトピック
         name:
           type: string
-          description: チャンネル名
-          pattern: "^[a-zA-Z0-9-_]{1,20}$"
+          description: チャンネル名。スレッドは最大191文字、それ以外は最大20文字です。
+          minLength: 1
+          maxLength: 191
         children:
           type: array
           description: 子チャンネルのUUID配列
           items:
             type: string
             format: uuid
+        threadCount:
+          type: integer
+          format: int64
+          minimum: 0
+          description: 直下のスレッド数(パブリックチャンネルの場合のみ)
       required:
         - id
         - parentId
@@ -4973,6 +5421,21 @@ components:
         - topic
         - name
         - children
+    QueryMessagesRequest:
+      title: QueryMessagesRequest
+      type: object
+      description: メッセージ一括取得リクエスト
+      properties:
+        messageIds:
+          type: array
+          description: 取得するメッセージのUUIDの配列。全てのビットが0のUUIDは指定できません。
+          minItems: 1
+          maxItems: 200
+          items:
+            type: string
+            format: uuid
+      required:
+        - messageIds
     PostMessageRequest:
       title: PostMessageRequest
       type: object
@@ -5932,7 +6395,13 @@ components:
           description: チャンネルUUID
           format: uuid
         level:
-          $ref: "#/components/schemas/ChannelSubscribeLevel"
+          allOf:
+            - $ref: "#/components/schemas/ChannelSubscribeLevel"
+          description: 購読レベル。0のチャンネルは取得結果に含まれません。
+          enum:
+            - 1
+            - 2
+          example: 1
       required:
         - channelId
         - level
@@ -5963,6 +6432,100 @@ components:
       properties:
         level:
           $ref: "#/components/schemas/ChannelSubscribeLevel"
+      required:
+        - level
+    UserThreadSubscription:
+      title: UserThreadSubscription
+      type: object
+      description: ユーザーのスレッド購読設定
+      properties:
+        channelId:
+          type: string
+          format: uuid
+          description: ThreadチャンネルのUUID
+        level:
+          $ref: "#/components/schemas/ThreadSubscribeLevel"
+      required:
+        - channelId
+        - level
+    ThreadSubscribeLevel:
+      title: ThreadSubscribeLevel
+      type: integer
+      description: |-
+        スレッド購読レベル
+        -1：親チャンネルのスレッドのデフォルト購読設定に従う
+        0：無し
+        1：未読管理
+        2：未読管理+通知
+      enum:
+        - -1
+        - 0
+        - 1
+        - 2
+      x-enum-varnames:
+        - inherit
+        - none
+        - subscribed
+        - notified
+      x-enum-descriptions:
+        - 親チャンネルのスレッドのデフォルト購読設定に従う
+        - 無し
+        - 未読管理
+        - 未読管理+通知
+    PutThreadSubscriptionRequest:
+      title: PutThreadSubscriptionRequest
+      type: object
+      description: スレッド購読設定変更リクエスト
+      properties:
+        level:
+          $ref: "#/components/schemas/ThreadSubscribeLevel"
+      required:
+        - level
+    UserThreadSubscriptionDefault:
+      title: UserThreadSubscriptionDefault
+      type: object
+      description: ユーザーの、チャンネルごとのスレッドのデフォルト購読設定
+      properties:
+        channelId:
+          type: string
+          format: uuid
+          description: スレッドの親となるPublicチャンネルのUUID
+        level:
+          $ref: "#/components/schemas/ChannelSubscribeLevel"
+      required:
+        - channelId
+        - level
+    ThreadSubscriptionDefaultLevel:
+      title: ThreadSubscriptionDefaultLevel
+      type: integer
+      description: |-
+        スレッドのデフォルト購読レベル
+        -1：親チャンネルの購読レベルを継承
+        0：無し
+        1：未読管理
+        2：未読管理+通知
+      enum:
+        - -1
+        - 0
+        - 1
+        - 2
+      x-enum-varnames:
+        - inherit
+        - none
+        - subscribed
+        - notified
+      x-enum-descriptions:
+        - 親チャンネルの購読レベルを継承
+        - 無し
+        - 未読管理
+        - 未読管理+通知
+    PutThreadSubscriptionDefaultRequest:
+      title: PutThreadSubscriptionDefaultRequest
+      type: object
+      description: スレッドのデフォルト購読設定変更リクエスト
+      properties:
+        level:
+          $ref: "#/components/schemas/ThreadSubscriptionDefaultLevel"
       required:
         - level
     Webhook:
@@ -6192,6 +6755,35 @@ components:
       required:
         - name
         - parent
+    ThreadName:
+      type: string
+      maxLength: 191
+      pattern: "^[^/#\\r\\n\\v\\f\\x85\u2028\u2029]+$"
+      description: スレッド名。改行文字と/と#は使用できません。
+    PostThreadRequest:
+      title: PostThreadRequest
+      type: object
+      description: スレッド作成リクエスト
+      properties:
+        name:
+          $ref: "#/components/schemas/ThreadName"
+        parentMessageId:
+          type: string
+          format: uuid
+          description: 親メッセージのUUID
+      required:
+        - name
+        - parentMessageId
+    PatchThreadRequest:
+      title: PatchThreadRequest
+      type: object
+      description: スレッド情報変更リクエスト
+      properties:
+        name:
+          $ref: "#/components/schemas/ThreadName"
+        archived:
+          type: boolean
+          description: アーカイブされているかどうか
     PostUserTagRequest:
       title: PostUserTagRequest
       type: object
@@ -6258,6 +6850,13 @@ components:
           type: string
           description: チャンネルUUID
           format: uuid
+        parentId:
+          type: string
+          description: 親チャンネルUUID
+          format: uuid
+        name:
+          type: string
+          description: チャンネル名
         count:
           type: integer
           description: 未読メッセージ数
@@ -6283,6 +6882,8 @@ components:
           format: uuid
       required:
         - channelId
+        - parentId
+        - name
         - count
         - noticeable
         - since
@@ -7441,6 +8042,39 @@ components:
       required:
         - id
         - userId
+    ThreadChannel:
+      title: ThreadChannel
+      type: object
+      description: スレッドチャンネル
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: チャンネルUUID
+        creatorId:
+          type: string
+          format: uuid
+          description: スレッドを作成したアカウントのUUID
+        parentChannelId:
+          type: string
+          description: 親チャンネルUUID
+          format: uuid
+        parentMessageId:
+          type: string
+          description: 親メッセージUUID
+          format: uuid
+        archived:
+          type: boolean
+          description: スレッドがアーカイブされているかどうか
+        name:
+          $ref: "#/components/schemas/ThreadName"
+      required:
+        - id
+        - creatorId
+        - parentChannelId
+        - parentMessageId
+        - archived
+        - name
     ActivityTimelineMessage:
       title: ActivityTimelineMessage
       type: object
@@ -7629,6 +8263,7 @@ components:
         - create_channel
         - get_channel
         - edit_channel
+        - edit_thread
         - delete_channel
         - change_parent_channel
         - edit_channel_topic
@@ -7714,6 +8349,7 @@ components:
         - CreateChannel
         - GetChannel
         - EditChannel
+        - EditThread
         - DeleteChannel
         - ChangeParentChannel
         - EditChannelTopic

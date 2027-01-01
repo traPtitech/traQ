@@ -4,10 +4,10 @@ import (
 	"context"
 
 	"github.com/gofrs/uuid"
-	"github.com/samber/lo"
 
 	"github.com/traPtitech/traQ/service/message"
 	"github.com/traPtitech/traQ/utils"
+	"github.com/traPtitech/traQ/utils/optional"
 )
 
 // esResult search.Result 実装
@@ -45,36 +45,18 @@ type esSearchHit struct {
 }
 
 func (e *esEngine) parseResultFromResponse(ctx context.Context, searchRes esSearchResponse) (Result, error) {
-	totalHits := searchRes.Hits.Total.Value
-	hits := searchRes.Hits.Hits
-
-	r := &esResult{
-		totalHits: totalHits,
-		messages:  make([]message.Message, 0, len(hits)),
-	}
-
-	messageIDs := utils.Map(hits, func(hit esSearchHit) uuid.UUID {
+	messageIDs := utils.Map(searchRes.Hits.Hits, func(hit esSearchHit) uuid.UUID {
 		return uuid.Must(uuid.FromString(hit.ID))
 	})
 
-	messages, err := e.mm.GetIn(ctx, messageIDs)
+	messages, err := e.mm.GetIn(ctx, messageIDs, optional.Of[uuid.UUID]{})
 	if err != nil {
 		return nil, err
 	}
-
-	messagesMap := lo.SliceToMap(messages, func(m message.Message) (uuid.UUID, message.Message) {
-		return m.GetID(), m
-	})
-	// sort result
-	for _, id := range messageIDs {
-		msg, ok := messagesMap[id]
-		if !ok {
-			continue
-		}
-		r.messages = append(r.messages, msg)
-	}
-
-	return r, nil
+	return &esResult{
+		totalHits: searchRes.Hits.Total.Value,
+		messages:  messages,
+	}, nil
 }
 
 func (e *esResult) TotalHits() int64 {

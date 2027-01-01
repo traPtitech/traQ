@@ -35,19 +35,19 @@ type TimelineQuery struct {
 }
 
 type Manager interface {
+	// InvalidateCache 指定したIDのメッセージのキャッシュを破棄します
+	InvalidateCache(id uuid.UUID)
 	// Get 指定したIDのメッセージを取得します
 	//
 	// 成功した場合、メッセージとnilを返します。
 	// 存在しないメッセージを指定した場合、ErrNotFoundを返します。
 	// DBによるエラーを返すことがあります。
 	Get(ctx context.Context, id uuid.UUID) (Message, error)
-	// GetIn 指定したIDのメッセージをすべて取得します
-	// 存在チェックはせず、存在するメッセージだけを返します。
-	// キャッシュをバイパスすることに気をつけてください。
-	//
-	// 成功した場合、メッセージとnilを返します。
-	// DBによるエラーを返すことがあります。
-	GetIn(ctx context.Context, ids []uuid.UUID) ([]Message, error)
+	// GetIn 指定したIDのメッセージをキャッシュを経由せずに取得します。
+	// accessibleTo を指定すると、そのユーザーが閲覧できるメッセージに限定します。
+	// 未指定の場合は閲覧権限を確認しません。
+	// 取得できたメッセージを、各IDが最初に指定された順に1件ずつ返します。
+	GetIn(ctx context.Context, ids []uuid.UUID, accessibleTo optional.Of[uuid.UUID]) ([]Message, error)
 	// GetTimeline タイムラインを取得します
 	//
 	// 成功した場合、タイムラインとnilを返します。

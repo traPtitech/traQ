@@ -22,6 +22,8 @@ var eventHandlerSet = map[string]eventHandler{
 	event.UserActivated:          handler.UserActivated,
 	event.ChannelCreated:         handler.ChannelCreated,
 	event.ChannelTopicUpdated:    handler.ChannelTopicUpdated,
+	event.ThreadCreated:          handler.ThreadCreated,
+	event.ThreadUpdated:          handler.ThreadUpdated,
 	event.StampCreated:           handler.StampCreated,
 	event.StampUpdated:           handler.StampUpdated,
 	event.StampDeleted:           handler.StampDeleted,

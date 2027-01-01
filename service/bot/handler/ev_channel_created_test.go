@@ -32,7 +32,7 @@ func TestChannelCreated(t *testing.T) {
 	ch := &model.Channel{
 		ID:        uuid.NewV3(uuid.Nil, "c"),
 		Name:      "test",
-		IsPublic:  true,
+		Type:      model.ChannelTypePublic,
 		CreatorID: u.ID,
 	}
 
@@ -53,7 +53,7 @@ func TestChannelCreated(t *testing.T) {
 		assert.NoError(t, ChannelCreated(handlerCtx, et, event.ChannelCreated, hub.Fields{
 			"channel_id": ch.ID,
 			"channel":    ch,
-			"private":    !ch.IsPublic,
+			"private":    ch.IsDMChannel(),
 		}))
 	})
 
@@ -65,13 +65,13 @@ func TestChannelCreated(t *testing.T) {
 		pc := &model.Channel{
 			ID:        uuid.NewV3(uuid.Nil, "pc"),
 			Name:      "private channel",
-			IsPublic:  false,
+			Type:      model.ChannelTypeDM,
 			CreatorID: u.ID,
 		}
 		assert.NoError(t, ChannelCreated(handlerCtx, time.Now(), event.ChannelCreated, hub.Fields{
 			"channel_id": pc.ID,
 			"channel":    pc,
-			"private":    !pc.IsPublic,
+			"private":    pc.IsDMChannel(),
 		}))
 	})
 

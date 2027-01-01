@@ -11,24 +11,59 @@ import (
 )
 
 type Channel struct {
-	ID       uuid.UUID              `json:"id"`
-	Name     string                 `json:"name"`
-	ParentID optional.Of[uuid.UUID] `json:"parentId"`
-	Topic    string                 `json:"topic"`
-	Children []uuid.UUID            `json:"children"`
-	Archived bool                   `json:"archived"`
-	Force    bool                   `json:"force"`
+	ID              uuid.UUID              `json:"id"`
+	Name            string                 `json:"name"`
+	ParentID        optional.Of[uuid.UUID] `json:"parentId"`
+	ParentMessageID *uuid.UUID             `json:"parentMessageId,omitempty"`
+	CreatorID       *uuid.UUID             `json:"creatorId,omitempty"`
+	Topic           string                 `json:"topic"`
+	Children        []uuid.UUID            `json:"children"`
+	Archived        bool                   `json:"archived"`
+	Force           bool                   `json:"force"`
+	ThreadCount     *int64                 `json:"threadCount,omitempty"`
 }
 
-func formatChannel(channel *model.Channel, childrenID []uuid.UUID) *Channel {
-	return &Channel{
+func formatChannel(channel *model.Channel, includeArchivedThreads bool) *Channel {
+	children := channel.ChildrenID
+	if children == nil {
+		children = []uuid.UUID{}
+	}
+	res := &Channel{
 		ID:       channel.ID,
 		Name:     channel.Name,
 		ParentID: optional.New(channel.ParentID, channel.ParentID != uuid.Nil),
 		Topic:    channel.Topic,
-		Children: childrenID,
+		Children: children,
 		Archived: channel.IsArchived(),
 		Force:    channel.IsForced,
+	}
+	if channel.IsPublic() {
+		if includeArchivedThreads {
+			res.ThreadCount = new(channel.TotalThreadCount)
+		} else {
+			res.ThreadCount = new(channel.VisibleThreadCount)
+		}
+	}
+	return res
+}
+
+type Thread struct {
+	ID              uuid.UUID `json:"id"`
+	CreatorID       uuid.UUID `json:"creatorId"`
+	ParentChannelID uuid.UUID `json:"parentChannelId"`
+	ParentMessageID uuid.UUID `json:"parentMessageId"`
+	Archived        bool      `json:"archived"`
+	Name            string    `json:"name"`
+}
+
+func formatThreadChannel(thread *model.Thread) *Thread {
+	return &Thread{
+		ID:              thread.ChannelID,
+		CreatorID:       thread.Channel.CreatorID,
+		ParentChannelID: thread.Channel.ParentID,
+		ParentMessageID: thread.MessageID,
+		Archived:        thread.Channel.IsArchived(),
+		Name:            thread.Channel.Name,
 	}
 }
 
@@ -294,6 +329,11 @@ type Message struct {
 }
 
 func formatMessage(m *model.Message) *Message {
+	thread := m.Thread
+	threadID := optional.Of[uuid.UUID]{}
+	if thread != nil {
+		threadID = optional.From(thread.ChannelID)
+	}
 	return &Message{
 		ID:        m.ID,
 		UserID:    m.UserID,
@@ -303,6 +343,7 @@ func formatMessage(m *model.Message) *Message {
 		UpdatedAt: m.UpdatedAt,
 		Pinned:    m.Pin != nil,
 		Stamps:    m.Stamps,
+		ThreadID:  threadID,
 	}
 }
 

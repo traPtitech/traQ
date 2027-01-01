@@ -71,18 +71,33 @@ func (mr *MockChannelRepositoryMockRecorder) ChangeChannelSubscription(ctx, chan
 }
 
 // CreateChannel mocks base method.
-func (m *MockChannelRepository) CreateChannel(ctx context.Context, ch model.Channel, privateMembers set.UUID, dm bool) (*model.Channel, error) {
+func (m *MockChannelRepository) CreateChannel(ctx context.Context, ch model.Channel, privateMembers set.UUID, channelType model.ChannelType) (*model.Channel, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "CreateChannel", ctx, ch, privateMembers, dm)
+	ret := m.ctrl.Call(m, "CreateChannel", ctx, ch, privateMembers, channelType)
 	ret0, _ := ret[0].(*model.Channel)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // CreateChannel indicates an expected call of CreateChannel.
-func (mr *MockChannelRepositoryMockRecorder) CreateChannel(ctx, ch, privateMembers, dm interface{}) *gomock.Call {
+func (mr *MockChannelRepositoryMockRecorder) CreateChannel(ctx, ch, privateMembers, channelType interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateChannel", reflect.TypeOf((*MockChannelRepository)(nil).CreateChannel), ctx, ch, privateMembers, dm)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateChannel", reflect.TypeOf((*MockChannelRepository)(nil).CreateChannel), ctx, ch, privateMembers, channelType)
+}
+
+// CreateThread mocks base method.
+func (m *MockChannelRepository) CreateThread(ctx context.Context, ch model.Channel, th model.Thread) (*model.Thread, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CreateThread", ctx, ch, th)
+	ret0, _ := ret[0].(*model.Thread)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CreateThread indicates an expected call of CreateThread.
+func (mr *MockChannelRepositoryMockRecorder) CreateThread(ctx, ch, th interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateThread", reflect.TypeOf((*MockChannelRepository)(nil).CreateThread), ctx, ch, th)
 }
 
 // GetChannel mocks base method.
@@ -206,6 +221,141 @@ func (mr *MockChannelRepositoryMockRecorder) GetPublicChannels(ctx interface{}) 
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetPublicChannels", reflect.TypeOf((*MockChannelRepository)(nil).GetPublicChannels), ctx)
 }
 
+// GetThread mocks base method.
+func (m *MockChannelRepository) GetThread(ctx context.Context, channelID uuid.UUID) (*model.Thread, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetThread", ctx, channelID)
+	ret0, _ := ret[0].(*model.Thread)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetThread indicates an expected call of GetThread.
+func (mr *MockChannelRepositoryMockRecorder) GetThread(ctx, channelID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetThread", reflect.TypeOf((*MockChannelRepository)(nil).GetThread), ctx, channelID)
+}
+
+// GetThreadChannels mocks base method.
+func (m *MockChannelRepository) GetThreadChannels(ctx context.Context, query repository.ThreadChannelsQuery) ([]*model.Thread, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetThreadChannels", ctx, query)
+	ret0, _ := ret[0].([]*model.Thread)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetThreadChannels indicates an expected call of GetThreadChannels.
+func (mr *MockChannelRepositoryMockRecorder) GetThreadChannels(ctx, query interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetThreadChannels", reflect.TypeOf((*MockChannelRepository)(nil).GetThreadChannels), ctx, query)
+}
+
+// GetThreadIDs mocks base method.
+func (m *MockChannelRepository) GetThreadIDs(ctx context.Context, parentID uuid.UUID) ([]uuid.UUID, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetThreadIDs", ctx, parentID)
+	ret0, _ := ret[0].([]uuid.UUID)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetThreadIDs indicates an expected call of GetThreadIDs.
+func (mr *MockChannelRepositoryMockRecorder) GetThreadIDs(ctx, parentID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetThreadIDs", reflect.TypeOf((*MockChannelRepository)(nil).GetThreadIDs), ctx, parentID)
+}
+
+// GetThreadNames mocks base method.
+func (m *MockChannelRepository) GetThreadNames(ctx context.Context, parentID uuid.UUID) (map[string]uuid.UUID, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetThreadNames", ctx, parentID)
+	ret0, _ := ret[0].(map[string]uuid.UUID)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetThreadNames indicates an expected call of GetThreadNames.
+func (mr *MockChannelRepositoryMockRecorder) GetThreadNames(ctx, parentID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetThreadNames", reflect.TypeOf((*MockChannelRepository)(nil).GetThreadNames), ctx, parentID)
+}
+
+// GetThreadSubscribers mocks base method.
+func (m *MockChannelRepository) GetThreadSubscribers(ctx context.Context, threadID uuid.UUID) ([]uuid.UUID, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetThreadSubscribers", ctx, threadID)
+	ret0, _ := ret[0].([]uuid.UUID)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetThreadSubscribers indicates an expected call of GetThreadSubscribers.
+func (mr *MockChannelRepositoryMockRecorder) GetThreadSubscribers(ctx, threadID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetThreadSubscribers", reflect.TypeOf((*MockChannelRepository)(nil).GetThreadSubscribers), ctx, threadID)
+}
+
+// GetThreadSubscriptionDefaults mocks base method.
+func (m *MockChannelRepository) GetThreadSubscriptionDefaults(ctx context.Context, userID uuid.UUID) ([]*model.UserThreadSubscriptionDefault, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetThreadSubscriptionDefaults", ctx, userID)
+	ret0, _ := ret[0].([]*model.UserThreadSubscriptionDefault)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetThreadSubscriptionDefaults indicates an expected call of GetThreadSubscriptionDefaults.
+func (mr *MockChannelRepositoryMockRecorder) GetThreadSubscriptionDefaults(ctx, userID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetThreadSubscriptionDefaults", reflect.TypeOf((*MockChannelRepository)(nil).GetThreadSubscriptionDefaults), ctx, userID)
+}
+
+// GetThreadSubscription mocks base method.
+func (m *MockChannelRepository) GetThreadSubscription(ctx context.Context, userID, channelID uuid.UUID) (*model.UserThreadSubscription, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetThreadSubscription", ctx, userID, channelID)
+	ret0, _ := ret[0].(*model.UserThreadSubscription)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetThreadSubscription indicates an expected call of GetThreadSubscription.
+func (mr *MockChannelRepositoryMockRecorder) GetThreadSubscription(ctx, userID, channelID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetThreadSubscription", reflect.TypeOf((*MockChannelRepository)(nil).GetThreadSubscription), ctx, userID, channelID)
+}
+
+// GetThreadSubscriptions mocks base method.
+func (m *MockChannelRepository) GetThreadSubscriptions(ctx context.Context, userID uuid.UUID) ([]*model.UserThreadSubscription, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetThreadSubscriptions", ctx, userID)
+	ret0, _ := ret[0].([]*model.UserThreadSubscription)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetThreadSubscriptions indicates an expected call of GetThreadSubscriptions.
+func (mr *MockChannelRepositoryMockRecorder) GetThreadSubscriptions(ctx, userID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetThreadSubscriptions", reflect.TypeOf((*MockChannelRepository)(nil).GetThreadSubscriptions), ctx, userID)
+}
+
+// IsChildPresent mocks base method.
+func (m *MockChannelRepository) IsChildPresent(ctx context.Context, name string, parent uuid.UUID) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "IsChildPresent", ctx, name, parent)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// IsChildPresent indicates an expected call of IsChildPresent.
+func (mr *MockChannelRepositoryMockRecorder) IsChildPresent(ctx, name, parent interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "IsChildPresent", reflect.TypeOf((*MockChannelRepository)(nil).IsChildPresent), ctx, name, parent)
+}
+
 // RecordChannelEvent mocks base method.
 func (m *MockChannelRepository) RecordChannelEvent(ctx context.Context, channelID uuid.UUID, eventType model.ChannelEventType, detail model.ChannelEventDetail, datetime time.Time) error {
 	m.ctrl.T.Helper()
@@ -218,6 +368,34 @@ func (m *MockChannelRepository) RecordChannelEvent(ctx context.Context, channelI
 func (mr *MockChannelRepositoryMockRecorder) RecordChannelEvent(ctx, channelID, eventType, detail, datetime interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RecordChannelEvent", reflect.TypeOf((*MockChannelRepository)(nil).RecordChannelEvent), ctx, channelID, eventType, detail, datetime)
+}
+
+// SetThreadSubscriptionDefault mocks base method.
+func (m *MockChannelRepository) SetThreadSubscriptionDefault(ctx context.Context, userID, channelID uuid.UUID, level int) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SetThreadSubscriptionDefault", ctx, userID, channelID, level)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// SetThreadSubscriptionDefault indicates an expected call of SetThreadSubscriptionDefault.
+func (mr *MockChannelRepositoryMockRecorder) SetThreadSubscriptionDefault(ctx, userID, channelID, level interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetThreadSubscriptionDefault", reflect.TypeOf((*MockChannelRepository)(nil).SetThreadSubscriptionDefault), ctx, userID, channelID, level)
+}
+
+// SetThreadSubscription mocks base method.
+func (m *MockChannelRepository) SetThreadSubscription(ctx context.Context, userID, channelID uuid.UUID, level int) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SetThreadSubscription", ctx, userID, channelID, level)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// SetThreadSubscription indicates an expected call of SetThreadSubscription.
+func (mr *MockChannelRepositoryMockRecorder) SetThreadSubscription(ctx, userID, channelID, level interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetThreadSubscription", reflect.TypeOf((*MockChannelRepository)(nil).SetThreadSubscription), ctx, userID, channelID, level)
 }
 
 // UpdateChannel mocks base method.
@@ -233,4 +411,35 @@ func (m *MockChannelRepository) UpdateChannel(ctx context.Context, channelID uui
 func (mr *MockChannelRepositoryMockRecorder) UpdateChannel(ctx, channelID, args interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateChannel", reflect.TypeOf((*MockChannelRepository)(nil).UpdateChannel), ctx, channelID, args)
+}
+
+// UpdateThread mocks base method.
+func (m *MockChannelRepository) UpdateThread(ctx context.Context, channelID uuid.UUID, args repository.UpdateThreadArgs) (*model.Channel, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UpdateThread", ctx, channelID, args)
+	ret0, _ := ret[0].(*model.Channel)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// UpdateThread indicates an expected call of UpdateThread.
+func (mr *MockChannelRepositoryMockRecorder) UpdateThread(ctx, channelID, args interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateThread", reflect.TypeOf((*MockChannelRepository)(nil).UpdateThread), ctx, channelID, args)
+}
+
+// ChangeThreadSubscription mocks base method.
+func (m *MockChannelRepository) ChangeThreadSubscription(ctx context.Context, threadID uuid.UUID, args repository.ChangeChannelSubscriptionArgs) ([]uuid.UUID, []uuid.UUID, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ChangeThreadSubscription", ctx, threadID, args)
+	ret0, _ := ret[0].([]uuid.UUID)
+	ret1, _ := ret[1].([]uuid.UUID)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
+}
+
+// ChangeThreadSubscription indicates an expected call of ChangeThreadSubscription.
+func (mr *MockChannelRepositoryMockRecorder) ChangeThreadSubscription(ctx, threadID, args interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ChangeThreadSubscription", reflect.TypeOf((*MockChannelRepository)(nil).ChangeThreadSubscription), ctx, threadID, args)
 }

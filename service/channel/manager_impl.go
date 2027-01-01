@@ -2,10 +2,12 @@ package channel
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
 
+	vd "github.com/go-ozzo/ozzo-validation/v4"
 	"github.com/gofrs/uuid"
 	"go.uber.org/zap"
 
@@ -23,7 +25,7 @@ var (
 )
 
 type managerImpl struct {
-	R repository.ChannelRepository
+	R repository.Repository
 	L *zap.Logger
 	T *treeImpl
 	P sync.WaitGroup
@@ -31,7 +33,7 @@ type managerImpl struct {
 	MaxChannelDepth int
 }
 
-func InitChannelManager(repo repository.ChannelRepository, logger *zap.Logger) (Manager, error) {
+func InitChannelManager(repo repository.Repository, logger *zap.Logger) (Manager, error) {
 	channels, err := repo.GetPublicChannels(context.Background())
 	if err != nil {
 		return nil, fmt.Errorf("failed to init channel.Manager: %w", err)
@@ -88,7 +90,7 @@ func (m *managerImpl) CreatePublicChannel(ctx context.Context, name string, pare
 		return nil, ErrInvalidChannelName
 	}
 
-	// チャンネル名の重複を確認
+	// 既にある子チャンネル名と重複する名付けはできない
 	if m.T.isChildPresent(name, parent) {
 		return nil, ErrChannelNameConflicts
 	}
@@ -116,8 +118,11 @@ func (m *managerImpl) CreatePublicChannel(ctx context.Context, name string, pare
 		UpdaterID: creatorID,
 		IsForced:  false,
 		IsVisible: true,
-	}, nil, false)
+	}, nil, model.ChannelTypePublic)
 	if err != nil {
+		if errors.Is(err, repository.ErrAlreadyExists) {
+			return nil, ErrChannelNameConflicts
+		}
 		return nil, fmt.Errorf("failed to CreateChannel: %w", err)
 	}
 	m.T.add(ch)
@@ -132,10 +137,14 @@ func (m *managerImpl) CreatePublicChannel(ctx context.Context, name string, pare
 	return ch, nil
 }
 
-func (m *managerImpl) UpdateChannel(ctx context.Context, id uuid.UUID, args repository.UpdateChannelArgs) error {
+func (m *managerImpl) UpdateChannel(ctx context.Context, id uuid.UUID, args UpdateChannelArgs) error {
 	ch, err := m.GetChannel(ctx, id)
 	if err != nil {
 		return ErrChannelNotFound
+	}
+
+	if ch.Type != model.ChannelTypePublic && ch.Type != model.ChannelTypeDM {
+		return ErrInvalidChannelType
 	}
 
 	// トピックが同じだった場合、トピックの引数自体を無効化
@@ -236,8 +245,18 @@ func (m *managerImpl) UpdateChannel(ctx context.Context, id uuid.UUID, args repo
 		}
 	}
 
-	ch, err = m.R.UpdateChannel(ctx, id, args)
+	ch, err = m.R.UpdateChannel(ctx, id, repository.UpdateChannelArgs{
+		UpdaterID:          args.UpdaterID,
+		Name:               args.Name,
+		Topic:              args.Topic,
+		Visibility:         args.Visibility,
+		ForcedNotification: args.ForcedNotification,
+		Parent:             args.Parent,
+	})
 	if err != nil {
+		if errors.Is(err, repository.ErrAlreadyExists) {
+			return ErrChannelNameConflicts
+		}
 		return fmt.Errorf("failed to UpdateChannel: %w", err)
 	}
 
@@ -253,44 +272,104 @@ func (m *managerImpl) UpdateChannel(ctx context.Context, id uuid.UUID, args repo
 	return nil
 }
 
+func (m *managerImpl) UpdateThread(ctx context.Context, id uuid.UUID, args UpdateThreadArgs) error {
+	if args.Name.Valid {
+		if err := vd.Validate(args.Name.V, validator.ThreadNameRuleRequired...); err != nil {
+			return ErrInvalidChannelName
+		}
+	}
+
+	m.T.Lock()
+	defer m.T.Unlock()
+
+	ch, err := m.R.GetChannel(ctx, id)
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return ErrChannelNotFound
+		}
+		return fmt.Errorf("failed to GetChannel: %w", err)
+	}
+
+	if ch.Type != model.ChannelTypeThread {
+		return ErrInvalidChannelType
+	}
+
+	if !m.T.isChannelPresent(ch.ParentID) {
+		return ErrInvalidParentChannel
+	}
+
+	// 親チャンネルがアーカイブされている場合、スレッドは変更できない
+	if m.T.isArchivedChannel(ch.ParentID) {
+		return ErrInvalidParentChannel
+	}
+
+	eventRecords := map[model.ChannelEventType]model.ChannelEventDetail{}
+	if args.Visibility.Valid && ch.IsVisible != args.Visibility.V {
+		eventRecords[model.ChannelEventVisibilityChanged] = model.ChannelEventDetail{
+			"userId":     args.UpdaterID,
+			"visibility": args.Visibility.V,
+		}
+	}
+
+	if args.Name.Valid && args.Name.V != ch.Name {
+		eventRecords[model.ChannelEventNameChanged] = model.ChannelEventDetail{
+			"userId": args.UpdaterID,
+			"before": ch.Name,
+			"after":  args.Name.V,
+		}
+	}
+
+	if len(eventRecords) == 0 {
+		return nil
+	}
+
+	updatedThread, err := m.R.UpdateThread(ctx, id, repository.UpdateThreadArgs{
+		UpdaterID:  args.UpdaterID,
+		Name:       args.Name,
+		Visibility: args.Visibility,
+	})
+	if err != nil {
+		if errors.Is(err, repository.ErrAlreadyExists) {
+			return ErrChannelNameConflicts
+		}
+		return fmt.Errorf("failed to UpdateThread: %w", err)
+	}
+
+	if updatedThread.IsVisible != ch.IsVisible {
+		m.T.updateThreadVisibility(ch.ParentID, updatedThread.IsVisible)
+	}
+
+	updated := time.Now()
+	for eventType, detail := range eventRecords {
+		m.recordChannelEvent(id, eventType, detail, updated)
+	}
+	return nil
+}
+
 func (m *managerImpl) ArchiveChannel(ctx context.Context, id uuid.UUID, updaterID uuid.UUID) error {
 	ch, err := m.GetChannel(ctx, id)
 	if err != nil {
 		return ErrChannelNotFound
 	}
 
-	if ch.IsArchived() {
-		return nil // 既にアーカイブされている
-	}
 	if ch.IsDMChannel() {
 		return ErrInvalidChannel // DMチャンネルはアーカイブ不可
+	}
+	if ch.IsThread() {
+		return ErrInvalidChannel // スレッドはアーカイブ不可
 	}
 
 	m.T.Lock()
 	defer m.T.Unlock()
 
-	var (
-		targets = []uuid.UUID{id}
-		queue   = m.T.getChildrenIDs(id)
-	)
-	for len(queue) > 0 {
-		id := queue[0]
-		queue = queue[1:]
-
-		if m.T.isArchivedChannel(id) {
-			continue
-		}
-
-		targets = append(targets, id)
-		queue = append(queue, m.T.getChildrenIDs(id)...)
-	}
+	targets := append([]uuid.UUID{id}, m.T.getDescendantIDs(id)...)
 
 	chs, err := m.R.ArchiveChannels(ctx, targets)
 	if err != nil {
 		return fmt.Errorf("failed to ArchiveChannels: %w", err)
 	}
 
-	m.T.updateMultiple(chs)
+	m.T.archiveChannels(chs)
 
 	updated := time.Now()
 	for _, ch := range chs {
@@ -309,6 +388,9 @@ func (m *managerImpl) UnarchiveChannel(ctx context.Context, id uuid.UUID, update
 	}
 	if !ch.IsArchived() {
 		return nil // アーカイブされていない
+	}
+	if ch.IsThread() {
+		return ErrInvalidChannel
 	}
 
 	m.T.Lock()
@@ -334,6 +416,93 @@ func (m *managerImpl) UnarchiveChannel(ctx context.Context, id uuid.UUID, update
 
 func (m *managerImpl) PublicChannelTree(_ context.Context) Tree {
 	return m.T
+}
+
+func (m *managerImpl) GetChannelSubscribers(ctx context.Context, channelID uuid.UUID) ([]uuid.UUID, error) {
+	ch, err := m.GetChannel(ctx, channelID)
+	if err != nil {
+		return nil, err
+	}
+	if !ch.IsPublic() && !ch.IsThread() {
+		return nil, ErrInvalidChannel
+	}
+	if ch.IsForced {
+		return nil, ErrForcedNotification
+	}
+	if ch.IsThread() {
+		users, err := m.R.GetThreadSubscribers(ctx, channelID)
+		if err != nil {
+			return nil, fmt.Errorf("failed to GetThreadSubscribers: %w", err)
+		}
+		return users, nil
+	}
+
+	subscriptions, err := m.R.GetChannelSubscriptions(ctx, repository.ChannelSubscriptionQuery{}.
+		SetChannel(channelID).SetLevel(model.ChannelSubscribeLevelMarkAndNotify))
+	if err != nil {
+		return nil, fmt.Errorf("failed to GetChannelSubscriptions: %w", err)
+	}
+
+	users := make([]uuid.UUID, 0, len(subscriptions))
+	for _, subscription := range subscriptions {
+		users = append(users, subscription.UserID)
+	}
+	return users, nil
+}
+
+func (m *managerImpl) SetChannelSubscribers(ctx context.Context, channelID uuid.UUID, on []uuid.UUID, updaterID uuid.UUID) error {
+	subscriptions := make(map[uuid.UUID]model.ChannelSubscribeLevel, len(on))
+	for _, id := range on {
+		subscriptions[id] = model.ChannelSubscribeLevelMarkAndNotify
+	}
+	return m.changeChannelSubscribers(ctx, channelID, subscriptions, true, updaterID)
+}
+
+func (m *managerImpl) EditChannelSubscribers(ctx context.Context, channelID uuid.UUID, on, off []uuid.UUID, updaterID uuid.UUID) error {
+	subscriptions := make(map[uuid.UUID]model.ChannelSubscribeLevel, len(on)+len(off))
+	for _, id := range off {
+		subscriptions[id] = model.ChannelSubscribeLevelNone
+	}
+	for _, id := range on {
+		subscriptions[id] = model.ChannelSubscribeLevelMarkAndNotify
+	}
+	for _, id := range off {
+		if subscriptions[id] == model.ChannelSubscribeLevelMarkAndNotify {
+			delete(subscriptions, id) // onとoffの両方にあるユーザーは変更しない。
+		}
+	}
+	return m.changeChannelSubscribers(ctx, channelID, subscriptions, false, updaterID)
+}
+
+func (m *managerImpl) changeChannelSubscribers(ctx context.Context, channelID uuid.UUID, subscriptions map[uuid.UUID]model.ChannelSubscribeLevel, replace bool, updaterID uuid.UUID) error {
+	ch, err := m.GetChannel(ctx, channelID)
+	if err != nil {
+		return err
+	}
+	if !ch.IsPublic() && !ch.IsThread() {
+		return ErrInvalidChannel
+	}
+	if ch.IsForced {
+		return ErrForcedNotification
+	}
+
+	args := repository.ChangeChannelSubscriptionArgs{Subscription: subscriptions, KeepOffLevel: true, Replace: replace}
+	var on, off []uuid.UUID
+	if ch.IsThread() {
+		on, off, err = m.R.ChangeThreadSubscription(ctx, channelID, args)
+	} else {
+		on, off, err = m.R.ChangeChannelSubscription(ctx, channelID, args)
+	}
+	if err != nil {
+		return fmt.Errorf("failed to change channel subscribers: %w", err)
+	}
+
+	if len(on) > 0 || len(off) > 0 {
+		m.recordChannelEvent(channelID, model.ChannelEventSubscribersChanged, model.ChannelEventDetail{
+			"userId": updaterID, "on": on, "off": off,
+		}, time.Now())
+	}
+	return nil
 }
 
 func (m *managerImpl) ChangeChannelSubscriptions(ctx context.Context, channelID uuid.UUID, subscriptions map[uuid.UUID]model.ChannelSubscribeLevel, keepOffLevel bool, updaterID uuid.UUID) error {
@@ -379,7 +548,7 @@ func (m *managerImpl) GetDMChannel(ctx context.Context, user1, user2 uuid.UUID) 
 		IsVisible: true,
 	},
 		set.UUIDSetFromArray([]uuid.UUID{user1, user2}),
-		true)
+		model.ChannelTypeDM)
 	if err != nil {
 		return nil, fmt.Errorf("failed to CreateChannel: %w", err)
 	}
@@ -412,26 +581,165 @@ func (m *managerImpl) GetDMChannelMapping(ctx context.Context, userID uuid.UUID)
 	return result, nil
 }
 
+func (m *managerImpl) CreateThreadChannel(ctx context.Context, name string, parentMessageID, creatorID uuid.UUID) (*model.Thread, error) {
+	if err := vd.Validate(name, validator.ThreadNameRuleRequired...); err != nil {
+		return nil, ErrInvalidChannelName
+	}
+	parentMessage, err := m.R.GetMessageByID(ctx, parentMessageID)
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return nil, ErrParentMessageNotFound
+		}
+		return nil, fmt.Errorf("failed to GetMessageByID: %w", err)
+	}
+	parentChannelID := parentMessage.ChannelID
+
+	// ルートチャンネルの下にスレッドは作れない
+	if parentChannelID == pubChannelRootUUID {
+		return nil, ErrInvalidParentChannel
+	}
+
+	m.T.Lock()
+	defer m.T.Unlock()
+
+	// 親チャンネルが存在しなければスレッド作成できない
+	parentChannel, err := m.R.GetChannel(ctx, parentChannelID)
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return nil, ErrChannelNotFound
+		}
+		return nil, fmt.Errorf("failed to GetChannel: %w", err)
+	}
+	// 親チャンネルがスレッドならスレッド作成できない
+	if parentChannel.IsThread() {
+		return nil, ErrChannelThreadParent
+	}
+	if !parentChannel.IsPublic() {
+		return nil, ErrInvalidParentChannel
+	}
+	// 親チャンネルがアーカイブされているならスレッド作成できない
+	if parentChannel.IsArchived() {
+		return nil, ErrChannelArchived
+	}
+
+	// 既にある子チャンネル名と重複する名付けはできない
+	ok, err := m.R.IsChildPresent(ctx, name, parentChannelID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to IsChildPresent: %w", err)
+	}
+	if ok {
+		return nil, ErrChannelNameConflicts
+	}
+
+	// チャンネル作成
+	th, err := m.R.CreateThread(ctx, model.Channel{
+		Name:      name,
+		ParentID:  parentChannelID,
+		CreatorID: creatorID,
+		UpdaterID: creatorID,
+		IsForced:  false,
+		IsVisible: true,
+	}, model.Thread{
+		MessageID: parentMessageID,
+	})
+	if err != nil {
+		if errors.Is(err, repository.ErrAlreadyExists) {
+			return nil, ErrThreadConflicts
+		}
+		return nil, fmt.Errorf("failed to CreateThread: %w", err)
+	}
+	th.Message = parentMessage
+	ch := th.Channel
+	m.T.addThread(ch.ParentID)
+
+	// ロギング
+	m.recordChannelEvent(ch.ParentID, model.ChannelEventChildCreated, model.ChannelEventDetail{
+		"userId":    ch.CreatorID,
+		"channelId": ch.ID,
+	}, ch.CreatedAt)
+	m.L.Info("thread was created",
+		zap.Stringer("cid", ch.ID),
+		zap.String("name", ch.Name),
+		zap.Stringer("parent_channel_id", parentChannelID),
+		zap.Stringer("parent_message_id", parentMessageID),
+	)
+
+	return th, nil
+}
+
+func (m *managerImpl) GetThreadChannels(ctx context.Context, query ThreadChannelsQuery) ([]*model.Thread, error) {
+	if !m.IsPublicChannel(ctx, query.ParentID) {
+		return nil, ErrInvalidParentChannel
+	}
+
+	var order repository.SortOrder
+	switch query.Sort {
+	case ThreadChannelSortCreatedAtDesc:
+		order = repository.SortOrderDesc
+	case ThreadChannelSortCreatedAtAsc:
+		order = repository.SortOrderAsc
+	default:
+		return nil, ErrInvalidThreadSort
+	}
+
+	return m.R.GetThreadChannels(ctx, repository.ThreadChannelsQuery{
+		ParentID:        query.ParentID,
+		IncludeArchived: query.IncludeArchived,
+		Limit:           query.Limit,
+		Offset:          query.Offset,
+		CreatedAtOrder:  order,
+	})
+}
+
 func (m *managerImpl) IsChannelAccessibleToUser(ctx context.Context, userID, channelID uuid.UUID) (bool, error) {
 	if m.T.IsChannelPresent(channelID) {
 		return true, nil // 公開チャンネルは全員アクセス可能
 	}
 
-	// DMチャンネル
-	members, err := m.R.GetPrivateChannelMemberIDs(ctx, channelID)
+	// DMチャンネルかどうかを判定し、DMチャンネルならそのDMチャンネルにアクセス可能なユーザーか判定する
+	channel, err := m.GetChannel(ctx, channelID)
 	if err != nil {
+		if errors.Is(err, ErrChannelNotFound) {
+			return false, nil
+		}
+
 		return false, fmt.Errorf("failed to IsChannelAccessibleToUser: %w", err)
 	}
-	for _, id := range members {
-		if id == userID {
-			return true, nil
+
+	if channel.IsDMChannel() {
+		members, err := m.R.GetPrivateChannelMemberIDs(ctx, channelID)
+		if err != nil {
+			return false, fmt.Errorf("failed to IsChannelAccessibleToUser: %w", err)
+		}
+		for _, id := range members {
+			if id == userID {
+				return true, nil
+			}
 		}
 	}
-	return false, nil
+
+	//スレッドチャンネルは全員アクセス可能
+	return channel.IsThread(), nil
+}
+
+func (m *managerImpl) IsArchivedChannel(ctx context.Context, id uuid.UUID) (bool, error) {
+	ch, err := m.GetChannel(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	return ch.IsArchived(), nil
 }
 
 func (m *managerImpl) IsPublicChannel(_ context.Context, id uuid.UUID) bool {
 	return m.T.IsChannelPresent(id)
+}
+
+func (m *managerImpl) IsThreadChannel(ctx context.Context, id uuid.UUID) (bool, error) {
+	ch, err := m.GetChannel(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	return ch.IsThread(), nil
 }
 
 func (m *managerImpl) Wait() {

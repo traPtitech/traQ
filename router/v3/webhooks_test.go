@@ -16,6 +16,7 @@ import (
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/session"
+	channelsvc "github.com/traPtitech/traQ/service/channel"
 	file2 "github.com/traPtitech/traQ/service/file"
 	"github.com/traPtitech/traQ/service/message"
 	"github.com/traPtitech/traQ/utils/optional"
@@ -209,6 +210,23 @@ func TestHandlers_CreateWebhook(t *testing.T) {
 		obj.Value("createdAt").String().NotEmpty()
 		obj.Value("updatedAt").String().NotEmpty()
 	})
+
+	t.Run("success (thread)", func(t *testing.T) {
+		t.Parallel()
+		thread := env.CreateThread(t, user.GetID(), ch.ID)
+		env.R(t).POST(path).
+			WithCookie(session.CookieName, s).
+			WithJSON(&PostWebhooksRequest{
+				Name:        random2.SecureAlphaNumeric(20),
+				Description: "desc",
+				ChannelID:   thread.ChannelID,
+			}).
+			Expect().
+			Status(http.StatusCreated).
+			JSON().
+			Object().
+			Value("channelId").String().IsEqual(thread.ChannelID.String())
+	})
 }
 
 func TestHandlers_GetWebhook(t *testing.T) {
@@ -304,6 +322,21 @@ func TestHandlers_EditWebhook(t *testing.T) {
 		require.NoError(t, err)
 		assert.EqualValues(t, "po", wh.GetName())
 	})
+
+	t.Run("success (change destination to thread)", func(t *testing.T) {
+		t.Parallel()
+		thread := env.CreateThread(t, user.GetID(), ch.ID)
+		webhook := env.CreateWebhook(t, rand, user.GetID(), ch.ID)
+		env.R(t).PATCH(path, webhook.GetID()).
+			WithCookie(session.CookieName, s).
+			WithJSON(&PatchWebhookRequest{ChannelID: optional.From(thread.ChannelID)}).
+			Expect().
+			Status(http.StatusNoContent)
+
+		updatedWebhook, err := env.Repository.GetWebhook(context.TODO(), webhook.GetID())
+		require.NoError(t, err)
+		assert.Equal(t, thread.ChannelID, updatedWebhook.GetChannelID())
+	})
 }
 
 func TestHandlers_PostWebhook(t *testing.T) {
@@ -375,7 +408,7 @@ func TestHandlers_PostWebhook(t *testing.T) {
 			WithHeader("X-TRAQ-Channel-id", dm.ID.String()).
 			WithText("xxpoxx").
 			Expect().
-			Status(http.StatusBadRequest)
+			Status(http.StatusNotFound)
 	})
 
 	t.Run("bad request (archived)", func(t *testing.T) {
@@ -551,18 +584,13 @@ func TestHandlers_DeleteWebhookMessage(t *testing.T) {
 	ch := env.CreateChannel(t, rand)
 	wh := env.CreateWebhook(t, rand, user.GetID(), ch.ID)
 	wh2 := env.CreateWebhook(t, rand, user.GetID(), ch.ID)
-	message := env.CreateMessage(t, wh.GetBotUserID(), ch.ID, "test")
-	toDelete := env.CreateMessage(t, wh.GetBotUserID(), ch.ID, "test")
-	archived := env.CreateChannel(t, rand)
-	archivedWh := env.CreateWebhook(t, rand, user.GetID(), archived.ID)
-	archivedM := env.CreateMessage(t, archivedWh.GetBotUserID(), archived.ID, "test")
-	require.NoError(t, env.CM.ArchiveChannel(context.TODO(), archived.ID, user.GetID()))
+	msg := env.CreateMessage(t, wh.GetBotUserID(), ch.ID, "test")
 	s := env.S(t, user.GetID())
 
 	t.Run("not logged in", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
-		e.DELETE(path, wh.GetID(), message.GetID()).
+		e.DELETE(path, wh.GetID(), msg.GetID()).
 			Expect().
 			Status(http.StatusUnauthorized)
 	})
@@ -570,7 +598,7 @@ func TestHandlers_DeleteWebhookMessage(t *testing.T) {
 	t.Run("not found webhook", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
-		e.DELETE(path, uuid.Must(uuid.NewV4()), message.GetID()).
+		e.DELETE(path, uuid.Must(uuid.NewV4()), msg.GetID()).
 			WithCookie(session.CookieName, s).
 			Expect().
 			Status(http.StatusNotFound)
@@ -588,30 +616,73 @@ func TestHandlers_DeleteWebhookMessage(t *testing.T) {
 	t.Run("forbidden", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
-		e.DELETE(path, wh2.GetID(), message.GetID()).
+		e.DELETE(path, wh2.GetID(), msg.GetID()).
 			WithCookie(session.CookieName, s).
 			Expect().
 			Status(http.StatusForbidden)
 	})
 
-	t.Run("archived channel", func(t *testing.T) {
-		t.Parallel()
+	t.Run("archived public channel", func(t *testing.T) {
+		ctx := context.Background()
+		target := env.CreateChannel(t, rand)
+		msg := env.CreateMessage(t, wh.GetBotUserID(), target.ID, "test")
+		require.NoError(t, env.CM.ArchiveChannel(ctx, target.ID, user.GetID()))
+
 		e := env.R(t)
-		e.DELETE(path, archivedWh.GetID(), archivedM.GetID()).
+		e.DELETE(path, wh2.GetID(), msg.GetID()).
+			WithCookie(session.CookieName, s).
+			Expect().
+			Status(http.StatusForbidden)
+		e.DELETE(path, wh.GetID(), msg.GetID()).
 			WithCookie(session.CookieName, s).
 			Expect().
 			Status(http.StatusBadRequest)
+
+		_, err := env.Repository.GetMessageByID(ctx, msg.GetID())
+		require.NoError(t, err)
+	})
+
+	t.Run("archived thread", func(t *testing.T) {
+		ctx := context.Background()
+		thread := env.CreateThread(t, user.GetID(), ch.ID)
+		msg := env.CreateMessage(t, wh.GetBotUserID(), thread.ChannelID, "test")
+		require.NoError(t, env.CM.UpdateThread(ctx, thread.ChannelID, channelsvc.UpdateThreadArgs{
+			UpdaterID:  user.GetID(),
+			Visibility: optional.From(false),
+		}))
+
+		e := env.R(t)
+		e.DELETE(path, wh2.GetID(), msg.GetID()).
+			WithCookie(session.CookieName, s).
+			Expect().
+			Status(http.StatusForbidden)
+		e.DELETE(path, wh.GetID(), msg.GetID()).
+			WithCookie(session.CookieName, s).
+			Expect().
+			Status(http.StatusBadRequest)
+
+		_, err := env.Repository.GetMessageByID(ctx, msg.GetID())
+		require.NoError(t, err)
 	})
 
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
-		e := env.R(t)
-		e.DELETE(path, wh.GetID(), toDelete.GetID()).
+		ctx := context.Background()
+		msg := env.CreateMessage(t, wh.GetBotUserID(), ch.ID, "test")
+		_, err := env.MM.Get(ctx, msg.GetID())
+		require.NoError(t, err)
+
+		env.R(t).DELETE(path, wh.GetID(), msg.GetID()).
 			WithCookie(session.CookieName, s).
 			Expect().
 			Status(http.StatusNoContent)
 
-		e.GET("/api/v3/messages/{messageId}", toDelete.GetID()).
+		_, err = env.Repository.GetMessageByID(ctx, msg.GetID())
+		assert.ErrorIs(t, err, repository.ErrNotFound)
+		_, err = env.MM.Get(ctx, msg.GetID())
+		assert.ErrorIs(t, err, message.ErrNotFound)
+
+		env.R(t).GET("/api/v3/messages/{messageId}", msg.GetID()).
 			WithCookie(session.CookieName, s).
 			Expect().
 			Status(http.StatusNotFound)

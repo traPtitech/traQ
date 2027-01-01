@@ -13,6 +13,7 @@ import (
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/service/channel/mock_channel"
+	"github.com/traPtitech/traQ/utils/optional"
 )
 
 func setupM(ctrl *gomock.Controller) (Manager, *mock_channel.MockManager, *Repo, *mock_channel.MockTree) {
@@ -50,6 +51,10 @@ func TestManager_Get(t *testing.T) {
 			UpdatedAt: time.Now(),
 			Stamps:    []model.MessageStamp{},
 			Pin:       nil,
+			Thread: &model.Thread{
+				ChannelID: uuid.NewV3(uuid.Nil, "c2"),
+				MessageID: uuid.NewV3(uuid.Nil, "m2"),
+			},
 		}
 		repo.MockMessageRepository.
 			EXPECT().
@@ -100,18 +105,51 @@ func TestManager_Get(t *testing.T) {
 	})
 }
 
+func TestManager_GetIn(t *testing.T) {
+	t.Parallel()
+	m, _, repo, _ := setupM(gomock.NewController(t))
+
+	empty, err := m.GetIn(t.Context(), nil, optional.Of[uuid.UUID]{})
+	assert.NoError(t, err)
+	assert.Equal(t, []Message{}, empty)
+
+	first := &model.Message{ID: uuid.NewV3(uuid.Nil, "first")}
+	second := &model.Message{ID: uuid.NewV3(uuid.Nil, "second")}
+	ids := []uuid.UUID{first.ID, uuid.NewV3(uuid.Nil, "missing"), second.ID, first.ID}
+	repo.MockMessageRepository.EXPECT().
+		GetMessages(gomock.Any(), repository.MessagesQuery{IDIn: optional.From(ids[:3])}).
+		Return([]*model.Message{second, first}, false, nil)
+
+	messages, err := m.GetIn(t.Context(), ids, optional.Of[uuid.UUID]{})
+	if assert.NoError(t, err) && assert.Len(t, messages, 2) {
+		assert.Equal(t, first.ID, messages[0].GetID())
+		assert.Equal(t, second.ID, messages[1].GetID())
+	}
+}
+
 func TestManager_Create(t *testing.T) {
 	t.Parallel()
 	const content = "content"
 
+	t.Run("channel lookup error", func(t *testing.T) {
+		t.Parallel()
+		ctrl := gomock.NewController(t)
+		m, cm, _, _ := setupM(ctrl)
+
+		cid := uuid.NewV3(uuid.Nil, "channel")
+		cm.EXPECT().IsArchivedChannel(gomock.Any(), cid).Return(false, assert.AnError)
+
+		_, err := m.Create(context.TODO(), cid, uuid.Nil, content)
+		assert.ErrorIs(t, err, assert.AnError)
+	})
+
 	t.Run("channel archived", func(t *testing.T) {
 		t.Parallel()
 		ctrl := gomock.NewController(t)
-		m, cm, _, tree := setupM(ctrl)
+		m, cm, _, _ := setupM(ctrl)
 
 		cid := uuid.NewV3(uuid.Nil, "c1")
-		cm.EXPECT().IsPublicChannel(gomock.Any(), cid).Return(true).Times(1)
-		tree.EXPECT().IsArchivedChannel(cid).Return(true).Times(1)
+		cm.EXPECT().IsArchivedChannel(gomock.Any(), cid).Return(true, nil).Times(1)
 
 		_, err := m.Create(context.TODO(), cid, uuid.NewV3(uuid.Nil, "u1"), content)
 		assert.EqualError(t, err, ErrChannelArchived.Error())
@@ -120,12 +158,11 @@ func TestManager_Create(t *testing.T) {
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
 		ctrl := gomock.NewController(t)
-		m, cm, repo, tree := setupM(ctrl)
+		m, cm, repo, _ := setupM(ctrl)
 
 		cid := uuid.NewV3(uuid.Nil, "c1")
 		uid := uuid.NewV3(uuid.Nil, "u1")
-		cm.EXPECT().IsPublicChannel(gomock.Any(), cid).Return(true).Times(1)
-		tree.EXPECT().IsArchivedChannel(cid).Return(false).Times(1)
+		cm.EXPECT().IsArchivedChannel(gomock.Any(), cid).Return(false, nil).Times(1)
 		repo.MockMessageRepository.
 			EXPECT().
 			CreateMessage(gomock.Any(), uid, cid, content).
@@ -238,7 +275,7 @@ func TestManager_Edit(t *testing.T) {
 	t.Run("channel archived", func(t *testing.T) {
 		t.Parallel()
 		ctrl := gomock.NewController(t)
-		m, cm, repo, tree := setupM(ctrl)
+		m, cm, repo, _ := setupM(ctrl)
 
 		id := uuid.NewV3(uuid.Nil, "m1")
 		cid := uuid.NewV3(uuid.Nil, "c1")
@@ -247,8 +284,7 @@ func TestManager_Edit(t *testing.T) {
 			GetMessageByID(gomock.Any(), id).
 			Return(&model.Message{ID: id, ChannelID: cid}, nil).
 			Times(1)
-		cm.EXPECT().IsPublicChannel(gomock.Any(), cid).Return(true).Times(1)
-		tree.EXPECT().IsArchivedChannel(cid).Return(true).Times(1)
+		cm.EXPECT().IsArchivedChannel(gomock.Any(), cid).Return(true, nil).Times(1)
 
 		err := m.Edit(context.TODO(), id, newContent)
 		assert.EqualError(t, err, ErrChannelArchived.Error())
@@ -257,7 +293,7 @@ func TestManager_Edit(t *testing.T) {
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
 		ctrl := gomock.NewController(t)
-		m, cm, repo, tree := setupM(ctrl)
+		m, cm, repo, _ := setupM(ctrl)
 
 		id := uuid.NewV3(uuid.Nil, "m1")
 		cid := uuid.NewV3(uuid.Nil, "c1")
@@ -266,8 +302,7 @@ func TestManager_Edit(t *testing.T) {
 			GetMessageByID(gomock.Any(), id).
 			Return(&model.Message{ID: id, ChannelID: cid}, nil).
 			Times(1)
-		cm.EXPECT().IsPublicChannel(gomock.Any(), cid).Return(true).Times(1)
-		tree.EXPECT().IsArchivedChannel(cid).Return(false).Times(1)
+		cm.EXPECT().IsArchivedChannel(gomock.Any(), cid).Return(false, nil).Times(1)
 		repo.MockMessageRepository.
 			EXPECT().
 			UpdateMessage(gomock.Any(), id, newContent).
@@ -301,7 +336,7 @@ func TestManager_Delete(t *testing.T) {
 	t.Run("channel archived", func(t *testing.T) {
 		t.Parallel()
 		ctrl := gomock.NewController(t)
-		m, cm, repo, tree := setupM(ctrl)
+		m, cm, repo, _ := setupM(ctrl)
 
 		id := uuid.NewV3(uuid.Nil, "m1")
 		cid := uuid.NewV3(uuid.Nil, "c1")
@@ -310,8 +345,7 @@ func TestManager_Delete(t *testing.T) {
 			GetMessageByID(gomock.Any(), id).
 			Return(&model.Message{ID: id, ChannelID: cid}, nil).
 			Times(1)
-		cm.EXPECT().IsPublicChannel(gomock.Any(), cid).Return(true).Times(1)
-		tree.EXPECT().IsArchivedChannel(cid).Return(true).Times(1)
+		cm.EXPECT().IsArchivedChannel(gomock.Any(), cid).Return(true, nil).Times(1)
 
 		err := m.Delete(context.TODO(), id)
 		assert.EqualError(t, err, ErrChannelArchived.Error())
@@ -320,7 +354,7 @@ func TestManager_Delete(t *testing.T) {
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
 		ctrl := gomock.NewController(t)
-		m, cm, repo, tree := setupM(ctrl)
+		m, cm, repo, _ := setupM(ctrl)
 
 		id := uuid.NewV3(uuid.Nil, "m1")
 		cid := uuid.NewV3(uuid.Nil, "c1")
@@ -329,8 +363,7 @@ func TestManager_Delete(t *testing.T) {
 			GetMessageByID(gomock.Any(), id).
 			Return(&model.Message{ID: id, ChannelID: cid}, nil).
 			Times(1)
-		cm.EXPECT().IsPublicChannel(gomock.Any(), cid).Return(true).Times(1)
-		tree.EXPECT().IsArchivedChannel(cid).Return(false).Times(1)
+		cm.EXPECT().IsArchivedChannel(gomock.Any(), cid).Return(false, nil).Times(1)
 		repo.MockMessageRepository.
 			EXPECT().
 			DeleteMessage(gomock.Any(), id).
@@ -364,7 +397,7 @@ func TestManager_AddStamps(t *testing.T) {
 	t.Run("channel archived", func(t *testing.T) {
 		t.Parallel()
 		ctrl := gomock.NewController(t)
-		m, cm, repo, tree := setupM(ctrl)
+		m, cm, repo, _ := setupM(ctrl)
 
 		id := uuid.NewV3(uuid.Nil, "m1")
 		cid := uuid.NewV3(uuid.Nil, "c1")
@@ -373,8 +406,7 @@ func TestManager_AddStamps(t *testing.T) {
 			GetMessageByID(gomock.Any(), id).
 			Return(&model.Message{ID: id, ChannelID: cid}, nil).
 			Times(1)
-		cm.EXPECT().IsPublicChannel(gomock.Any(), cid).Return(true).Times(1)
-		tree.EXPECT().IsArchivedChannel(cid).Return(true).Times(1)
+		cm.EXPECT().IsArchivedChannel(gomock.Any(), cid).Return(true, nil).Times(1)
 
 		_, err := m.AddStamps(context.TODO(), id, uuid.NewV3(uuid.Nil, "s1"), uuid.NewV3(uuid.Nil, "u1"), 1)
 		assert.EqualError(t, err, ErrChannelArchived.Error())
@@ -383,7 +415,7 @@ func TestManager_AddStamps(t *testing.T) {
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
 		ctrl := gomock.NewController(t)
-		m, cm, repo, tree := setupM(ctrl)
+		m, cm, repo, _ := setupM(ctrl)
 
 		id := uuid.NewV3(uuid.Nil, "m1")
 		cid := uuid.NewV3(uuid.Nil, "c1")
@@ -418,8 +450,7 @@ func TestManager_AddStamps(t *testing.T) {
 				},
 			}}, nil).
 			Times(1)
-		cm.EXPECT().IsPublicChannel(gomock.Any(), cid).Return(true).Times(1)
-		tree.EXPECT().IsArchivedChannel(cid).Return(false).Times(1)
+		cm.EXPECT().IsArchivedChannel(gomock.Any(), cid).Return(false, nil).Times(1)
 		repo.MockMessageRepository.
 			EXPECT().
 			AddStampToMessage(gomock.Any(), id, sid, uid, 1).
@@ -476,7 +507,7 @@ func TestManager_RemoveStamps(t *testing.T) {
 	t.Run("channel archived", func(t *testing.T) {
 		t.Parallel()
 		ctrl := gomock.NewController(t)
-		m, cm, repo, tree := setupM(ctrl)
+		m, cm, repo, _ := setupM(ctrl)
 
 		id := uuid.NewV3(uuid.Nil, "m1")
 		cid := uuid.NewV3(uuid.Nil, "c1")
@@ -485,8 +516,7 @@ func TestManager_RemoveStamps(t *testing.T) {
 			GetMessageByID(gomock.Any(), id).
 			Return(&model.Message{ID: id, ChannelID: cid}, nil).
 			Times(1)
-		cm.EXPECT().IsPublicChannel(gomock.Any(), cid).Return(true).Times(1)
-		tree.EXPECT().IsArchivedChannel(cid).Return(true).Times(1)
+		cm.EXPECT().IsArchivedChannel(gomock.Any(), cid).Return(true, nil).Times(1)
 
 		err := m.RemoveStamps(context.TODO(), id, uuid.NewV3(uuid.Nil, "s1"), uuid.NewV3(uuid.Nil, "u1"), nil)
 		assert.EqualError(t, err, ErrChannelArchived.Error())
@@ -495,7 +525,7 @@ func TestManager_RemoveStamps(t *testing.T) {
 	t.Run("omitted user IDs removes only the requester's stamp", func(t *testing.T) {
 		t.Parallel()
 		ctrl := gomock.NewController(t)
-		m, cm, repo, tree := setupM(ctrl)
+		m, cm, repo, _ := setupM(ctrl)
 
 		id := uuid.NewV3(uuid.Nil, "m1")
 		cid := uuid.NewV3(uuid.Nil, "c1")
@@ -532,8 +562,7 @@ func TestManager_RemoveStamps(t *testing.T) {
 				},
 			}}, nil).
 			Times(1)
-		cm.EXPECT().IsPublicChannel(gomock.Any(), cid).Return(true).Times(1)
-		tree.EXPECT().IsArchivedChannel(cid).Return(false).Times(1)
+		cm.EXPECT().IsArchivedChannel(gomock.Any(), cid).Return(false, nil).Times(1)
 		repo.MockMessageRepository.
 			EXPECT().
 			RemoveStampsFromMessage(gomock.Any(), id, sid, []uuid.UUID{uid}).
@@ -569,7 +598,6 @@ func TestManager_RemoveStamps(t *testing.T) {
 			t.Parallel()
 			ctrl := gomock.NewController(t)
 			cm := mock_channel.NewMockManager(ctrl)
-			tree := mock_channel.NewMockTree(ctrl)
 			repo := NewMockRepo(ctrl)
 			m, err := NewMessageManager(repo, cm, zap.NewNop())
 			assert.NoError(t, err)
@@ -589,9 +617,7 @@ func TestManager_RemoveStamps(t *testing.T) {
 			}
 			repo.MockMessageRepository.EXPECT().GetMessageByID(gomock.Any(), id).
 				Return(&model.Message{ID: id, ChannelID: cid, UserID: ownerID}, nil)
-			cm.EXPECT().IsPublicChannel(ctx, cid).Return(true)
-			cm.EXPECT().PublicChannelTree(ctx).Return(tree)
-			tree.EXPECT().IsArchivedChannel(cid).Return(false)
+			cm.EXPECT().IsArchivedChannel(ctx, cid).Return(false, nil)
 			repo.MockMessageRepository.EXPECT().RemoveStampsFromMessage(ctx, id, sid, userIDs).Return(nil)
 
 			assert.NoError(t, m.RemoveStamps(ctx, id, sid, uid, userIDs))
@@ -606,7 +632,7 @@ func TestManager_RemoveStamps(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			ctrl := gomock.NewController(t)
-			m, cm, repo, tree := setupM(ctrl)
+			m, cm, repo, _ := setupM(ctrl)
 
 			id := uuid.NewV3(uuid.Nil, "m1")
 			cid := uuid.NewV3(uuid.Nil, "c1")
@@ -617,8 +643,7 @@ func TestManager_RemoveStamps(t *testing.T) {
 				GetMessageByID(gomock.Any(), id).
 				Return(&model.Message{ID: id, ChannelID: cid, UserID: uid}, nil).
 				Times(1)
-			cm.EXPECT().IsPublicChannel(gomock.Any(), cid).Return(true).Times(1)
-			tree.EXPECT().IsArchivedChannel(cid).Return(false).Times(1)
+			cm.EXPECT().IsArchivedChannel(gomock.Any(), cid).Return(false, nil).Times(1)
 			repo.MockUserRepository.
 				EXPECT().
 				GetUser(gomock.Any(), uid, false).
@@ -637,7 +662,7 @@ func TestManager_RemoveStamps(t *testing.T) {
 	t.Run("a bot cannot target users on another user's message", func(t *testing.T) {
 		t.Parallel()
 		ctrl := gomock.NewController(t)
-		m, cm, repo, tree := setupM(ctrl)
+		m, cm, repo, _ := setupM(ctrl)
 
 		id := uuid.NewV3(uuid.Nil, "m1")
 		cid := uuid.NewV3(uuid.Nil, "c1")
@@ -649,8 +674,7 @@ func TestManager_RemoveStamps(t *testing.T) {
 			GetMessageByID(gomock.Any(), id).
 			Return(&model.Message{ID: id, ChannelID: cid, UserID: msgOwnerID}, nil).
 			Times(1)
-		cm.EXPECT().IsPublicChannel(gomock.Any(), cid).Return(true).Times(1)
-		tree.EXPECT().IsArchivedChannel(cid).Return(false).Times(1)
+		cm.EXPECT().IsArchivedChannel(gomock.Any(), cid).Return(false, nil).Times(1)
 		repo.MockUserRepository.
 			EXPECT().
 			GetUser(gomock.Any(), uid, false).
@@ -664,7 +688,7 @@ func TestManager_RemoveStamps(t *testing.T) {
 	t.Run("a bot can remove the exact target users' stamps from its own message", func(t *testing.T) {
 		t.Parallel()
 		ctrl := gomock.NewController(t)
-		m, cm, repo, tree := setupM(ctrl)
+		m, cm, repo, _ := setupM(ctrl)
 
 		id := uuid.NewV3(uuid.Nil, "m1")
 		cid := uuid.NewV3(uuid.Nil, "c1")
@@ -678,8 +702,7 @@ func TestManager_RemoveStamps(t *testing.T) {
 			GetMessageByID(gomock.Any(), id).
 			Return(&model.Message{ID: id, ChannelID: cid, UserID: uid}, nil).
 			Times(1)
-		cm.EXPECT().IsPublicChannel(gomock.Any(), cid).Return(true).Times(1)
-		tree.EXPECT().IsArchivedChannel(cid).Return(false).Times(1)
+		cm.EXPECT().IsArchivedChannel(gomock.Any(), cid).Return(false, nil).Times(1)
 		repo.MockUserRepository.
 			EXPECT().
 			GetUser(gomock.Any(), uid, false).
@@ -698,7 +721,7 @@ func TestManager_RemoveStamps(t *testing.T) {
 	t.Run("GetUser error is propagated for explicit user IDs", func(t *testing.T) {
 		t.Parallel()
 		ctrl := gomock.NewController(t)
-		m, cm, repo, tree := setupM(ctrl)
+		m, cm, repo, _ := setupM(ctrl)
 
 		id := uuid.NewV3(uuid.Nil, "m1")
 		cid := uuid.NewV3(uuid.Nil, "c1")
@@ -710,8 +733,7 @@ func TestManager_RemoveStamps(t *testing.T) {
 			GetMessageByID(gomock.Any(), id).
 			Return(&model.Message{ID: id, ChannelID: cid, UserID: msgOwnerID}, nil).
 			Times(1)
-		cm.EXPECT().IsPublicChannel(gomock.Any(), cid).Return(true).Times(1)
-		tree.EXPECT().IsArchivedChannel(cid).Return(false).Times(1)
+		cm.EXPECT().IsArchivedChannel(gomock.Any(), cid).Return(false, nil).Times(1)
 		repo.MockUserRepository.
 			EXPECT().
 			GetUser(gomock.Any(), uid, false).
@@ -725,7 +747,7 @@ func TestManager_RemoveStamps(t *testing.T) {
 	t.Run("repository error is propagated", func(t *testing.T) {
 		t.Parallel()
 		ctrl := gomock.NewController(t)
-		m, cm, repo, tree := setupM(ctrl)
+		m, cm, repo, _ := setupM(ctrl)
 
 		id := uuid.NewV3(uuid.Nil, "m1")
 		cid := uuid.NewV3(uuid.Nil, "c1")
@@ -736,8 +758,7 @@ func TestManager_RemoveStamps(t *testing.T) {
 			GetMessageByID(gomock.Any(), id).
 			Return(&model.Message{ID: id, ChannelID: cid, UserID: uid}, nil).
 			Times(1)
-		cm.EXPECT().IsPublicChannel(gomock.Any(), cid).Return(true).Times(1)
-		tree.EXPECT().IsArchivedChannel(cid).Return(false).Times(1)
+		cm.EXPECT().IsArchivedChannel(gomock.Any(), cid).Return(false, nil).Times(1)
 		repo.MockMessageRepository.
 			EXPECT().
 			RemoveStampsFromMessage(gomock.Any(), id, sid, []uuid.UUID{uid}).

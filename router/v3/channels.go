@@ -11,13 +11,13 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/labstack/echo/v5"
 
-	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/consts"
 	"github.com/traPtitech/traQ/router/extension"
 	"github.com/traPtitech/traQ/router/extension/herror"
 	"github.com/traPtitech/traQ/service/channel"
 	"github.com/traPtitech/traQ/service/viewer"
+	"github.com/traPtitech/traQ/utils"
 	"github.com/traPtitech/traQ/utils/optional"
 	"github.com/traPtitech/traQ/utils/set"
 	"github.com/traPtitech/traQ/utils/validator"
@@ -31,6 +31,7 @@ func (h *Handlers) GetChannels(c *echo.Context) error {
 	}
 
 	var res map[string]any
+	includeArchivedThreads := isTrue(c.QueryParam("include-archived-threads"))
 
 	if channelPath := c.QueryParam("path"); channelPath != "" {
 		targetChannel, err := h.ChannelManager.GetChannelFromPath(ctx, channelPath)
@@ -40,16 +41,14 @@ func (h *Handlers) GetChannels(c *echo.Context) error {
 			}
 			return herror.InternalServerError(err)
 		}
-		res = map[string]any{
-			"public": []*Channel{
-				formatChannel(targetChannel, h.ChannelManager.PublicChannelTree(ctx).GetChildrenIDs(targetChannel.ID)),
-			},
-		}
+		formatted := formatChannel(targetChannel, includeArchivedThreads)
+		res = map[string]any{"public": []*Channel{formatted}}
 		return extension.ServeJSONWithETag(c, res)
 	}
 
+	tree := h.ChannelManager.PublicChannelTree(ctx)
 	res = map[string]any{
-		"public": h.ChannelManager.PublicChannelTree(ctx),
+		"public": tree.CachedJSON(includeArchivedThreads),
 	}
 	if isTrue(c.QueryParam("include-dm")) {
 		mapping, err := h.ChannelManager.GetDMChannelMapping(ctx, getRequestUserID(c))
@@ -70,6 +69,19 @@ type PostChannelRequest struct {
 func (r PostChannelRequest) Validate() error {
 	return vd.ValidateStruct(&r,
 		vd.Field(&r.Name, validator.ChannelNameRuleRequired...),
+	)
+}
+
+// PostThreadRequest POST /threads リクエストボディ
+type PostThreadRequest struct {
+	Name            string    `json:"name"`
+	ParentMessageID uuid.UUID `json:"parentMessageId"`
+}
+
+func (r PostThreadRequest) Validate() error {
+	return vd.ValidateStruct(&r,
+		vd.Field(&r.Name, validator.ThreadNameRuleRequired...),
+		vd.Field(&r.ParentMessageID, validator.NotNilUUID),
 	)
 }
 
@@ -101,14 +113,114 @@ func (h *Handlers) CreateChannels(c *echo.Context) error {
 		}
 	}
 
-	return c.JSON(http.StatusCreated, formatChannel(ch, make([]uuid.UUID, 0)))
+	return c.JSON(http.StatusCreated, formatChannel(ch, false))
+}
+
+// CreateThreads POST /threads
+func (h *Handlers) CreateThreads(c *echo.Context) error {
+	ctx := c.Request().Context()
+	userID := getRequestUserID(c)
+
+	var req PostThreadRequest
+	if err := bindAndValidate(c, &req); err != nil {
+		return err
+	}
+
+	th, err := h.ChannelManager.CreateThreadChannel(ctx, req.Name, req.ParentMessageID, userID)
+	if err != nil {
+		switch err {
+		case channel.ErrChannelArchived:
+			return herror.BadRequest("parent channel has been archived")
+		case channel.ErrInvalidChannelName:
+			return herror.BadRequest("invalid channel name")
+		case channel.ErrInvalidParentChannel:
+			return herror.BadRequest("invalid parent channel")
+		case channel.ErrChannelThreadParent:
+			return herror.BadRequest("parent channel is a thread channel")
+		case channel.ErrTooDeepChannel:
+			return herror.BadRequest("channel depth limit exceeded")
+		case channel.ErrChannelNameConflicts:
+			return herror.Conflict("channel name conflicts")
+		case channel.ErrParentMessageNotFound:
+			return herror.NotFound("parent message is not found")
+		case channel.ErrThreadConflicts:
+			return herror.Conflict("thread already exists for this message or channel name conflicts")
+		case channel.ErrChannelNotFound:
+			return herror.NotFound("parent channel not found")
+		default:
+			return herror.InternalServerError(err)
+		}
+	}
+
+	// TODO(refactor): スレッド作成と親メッセージのキャッシュ破棄をservice層にまとめる
+	h.MessageManager.InvalidateCache(req.ParentMessageID)
+
+	return c.JSON(http.StatusCreated, formatThreadChannel(th))
+}
+
+// PatchThreadChannel Patch /threads/{channelId}
+type PatchThreadRequest struct {
+	Name     optional.Of[string] `json:"name"`
+	Archived optional.Of[bool]   `json:"archived"`
+}
+
+func (r PatchThreadRequest) Validate() error {
+	return vd.ValidateStruct(&r,
+		vd.Field(&r.Name, vd.When(r.Name.Valid, validator.ThreadNameRuleRequired...)),
+	)
+}
+
+func (h *Handlers) EditThread(c *echo.Context) error {
+	ctx := c.Request().Context()
+	userID := getRequestUserID(c)
+	channelID := getParamAsUUID(c, consts.ParamChannelID)
+
+	var req PatchThreadRequest
+	if err := bindAndValidate(c, &req); err != nil {
+		return err
+	}
+	visibility := optional.Of[bool]{
+		V:     !req.Archived.V,
+		Valid: req.Archived.Valid,
+	}
+	args := channel.UpdateThreadArgs{
+		UpdaterID:  userID,
+		Name:       req.Name,
+		Visibility: visibility,
+	}
+	if err := h.ChannelManager.UpdateThread(ctx, channelID, args); err != nil {
+		switch err {
+		case channel.ErrChannelNotFound:
+			return herror.NotFound("thread not found")
+		case channel.ErrInvalidParentChannel:
+			return herror.BadRequest("invalid parent channel")
+		case channel.ErrInvalidChannelName:
+			return herror.BadRequest("invalid channel name")
+		case channel.ErrChannelNameConflicts:
+			return herror.Conflict("channel name conflicts")
+		case channel.ErrInvalidChannelType:
+			return herror.Conflict("invalid channel type")
+		default:
+			return herror.InternalServerError(err)
+		}
+	}
+	return c.NoContent(http.StatusNoContent)
 }
 
 // GetChannel GET /channels/:channelID
 func (h *Handlers) GetChannel(c *echo.Context) error {
 	ctx := c.Request().Context()
 	ch := getParamChannel(c)
-	return c.JSON(http.StatusOK, formatChannel(ch, h.ChannelManager.PublicChannelTree(ctx).GetChildrenIDs(ch.ID)))
+	res := formatChannel(ch, isTrue(c.QueryParam("include-archived-threads")))
+	if ch.IsThread() {
+		thread, err := h.Repo.GetThread(ctx, ch.ID)
+		if err != nil {
+			return herror.InternalServerError(err)
+		}
+		res.ParentMessageID = &thread.MessageID
+		res.CreatorID = &ch.CreatorID
+	}
+	return c.JSON(http.StatusOK, res)
 }
 
 // PatchChannelRequest PATCH /channels/:channelID リクエストボディ
@@ -161,7 +273,7 @@ func (h *Handlers) EditChannel(c *echo.Context) error {
 		}
 	}
 
-	args := repository.UpdateChannelArgs{
+	args := channel.UpdateChannelArgs{
 		UpdaterID:          getRequestUserID(c),
 		Name:               req.Name,
 		ForcedNotification: req.Force,
@@ -237,7 +349,7 @@ func (h *Handlers) EditChannelTopic(c *echo.Context) error {
 		return err
 	}
 
-	if err := h.ChannelManager.UpdateChannel(ctx, ch.ID, repository.UpdateChannelArgs{
+	if err := h.ChannelManager.UpdateChannel(ctx, ch.ID, channel.UpdateChannelArgs{
 		UpdaterID: getRequestUserID(c),
 		Topic:     optional.From(req.Topic),
 	}); err != nil {
@@ -316,21 +428,18 @@ func (h *Handlers) GetChannelEvents(c *echo.Context) error {
 func (h *Handlers) GetChannelSubscribers(c *echo.Context) error {
 	ch := getParamChannel(c)
 
-	// プライベートチャンネル・強制通知チャンネルの設定は取得できない。
-	if !ch.IsPublic || ch.IsForced {
-		return herror.Forbidden()
-	}
-
-	subscriptions, err := h.Repo.GetChannelSubscriptions(c.Request().Context(), repository.ChannelSubscriptionQuery{}.SetChannel(ch.ID).SetLevel(model.ChannelSubscribeLevelMarkAndNotify))
+	subscribers, err := h.ChannelManager.GetChannelSubscribers(c.Request().Context(), ch.ID)
 	if err != nil {
-		return herror.InternalServerError(err)
+		switch {
+		case errors.Is(err, channel.ErrChannelNotFound):
+			return herror.NotFound()
+		case errors.Is(err, channel.ErrInvalidChannel), errors.Is(err, channel.ErrForcedNotification):
+			return herror.Forbidden()
+		default:
+			return herror.InternalServerError(err)
+		}
 	}
-	result := make([]uuid.UUID, 0)
-	for _, subscription := range subscriptions {
-		result = append(result, subscription.UserID)
-	}
-
-	return c.JSON(http.StatusOK, result)
+	return c.JSON(http.StatusOK, subscribers)
 }
 
 // PutChannelSubscribersRequest PUT /channels/:channelID/subscribers リクエストボディ
@@ -348,24 +457,13 @@ func (h *Handlers) SetChannelSubscribers(c *echo.Context) error {
 		return err
 	}
 
-	subscriptions, err := h.Repo.GetChannelSubscriptions(ctx, repository.ChannelSubscriptionQuery{}.SetChannel(ch.ID).SetLevel(model.ChannelSubscribeLevelMarkAndNotify))
-	if err != nil {
-		return herror.InternalServerError(err)
-	}
-
-	subs := map[uuid.UUID]model.ChannelSubscribeLevel{}
-	for _, subscription := range subscriptions {
-		subs[subscription.UserID] = model.ChannelSubscribeLevelNone
-	}
-	for _, id := range req.On.Array() {
-		subs[id] = model.ChannelSubscribeLevelMarkAndNotify
-	}
-
-	if err := h.ChannelManager.ChangeChannelSubscriptions(ctx, ch.ID, subs, true, getRequestUserID(c)); err != nil {
-		switch err {
-		case channel.ErrInvalidChannel:
+	if err := h.ChannelManager.SetChannelSubscribers(ctx, ch.ID, req.On.Array(), getRequestUserID(c)); err != nil {
+		switch {
+		case errors.Is(err, channel.ErrChannelNotFound):
+			return herror.NotFound()
+		case errors.Is(err, channel.ErrInvalidChannel):
 			return herror.Forbidden("the channel's subscriptions is not configurable")
-		case channel.ErrForcedNotification:
+		case errors.Is(err, channel.ErrForcedNotification):
 			return herror.Forbidden("the channel's subscriptions is not configurable")
 		default:
 			return herror.InternalServerError(err)
@@ -390,24 +488,13 @@ func (h *Handlers) EditChannelSubscribers(c *echo.Context) error {
 		return err
 	}
 
-	subscriptions := map[uuid.UUID]model.ChannelSubscribeLevel{}
-	for _, id := range req.On.Array() {
-		subscriptions[id] = model.ChannelSubscribeLevelMarkAndNotify
-	}
-	for _, id := range req.Off.Array() {
-		if _, ok := subscriptions[id]; ok {
-			// On, Offどっちにもあるものは相殺
-			delete(subscriptions, id)
-		} else {
-			subscriptions[id] = model.ChannelSubscribeLevelNone
-		}
-	}
-
-	if err := h.ChannelManager.ChangeChannelSubscriptions(ctx, ch.ID, subscriptions, true, getRequestUserID(c)); err != nil {
-		switch err {
-		case channel.ErrInvalidChannel:
+	if err := h.ChannelManager.EditChannelSubscribers(ctx, ch.ID, req.On.Array(), req.Off.Array(), getRequestUserID(c)); err != nil {
+		switch {
+		case errors.Is(err, channel.ErrChannelNotFound):
+			return herror.NotFound()
+		case errors.Is(err, channel.ErrInvalidChannel):
 			return herror.Forbidden("the channel's subscriptions is not configurable")
-		case channel.ErrForcedNotification:
+		case errors.Is(err, channel.ErrForcedNotification):
 			return herror.Forbidden("the channel's subscriptions is not configurable")
 		default:
 			return herror.InternalServerError(err)
@@ -439,4 +526,51 @@ func (h *Handlers) GetChannelPath(c *echo.Context) error {
 	channelPath := h.ChannelManager.GetChannelPathFromID(ctx, channelID)
 
 	return c.JSON(http.StatusOK, map[string]any{"path": channelPath})
+}
+
+const (
+	threadSortNewest = "createdAt"
+	threadSortOldest = "-createdAt"
+)
+
+type threadChannelsQuery struct {
+	IncludeArchived bool   `query:"archived"`
+	Limit           int    `query:"limit"`
+	Offset          int    `query:"offset"`
+	Sort            string `query:"sort"`
+}
+
+func (q threadChannelsQuery) Validate() error {
+	return vd.ValidateStruct(&q,
+		vd.Field(&q.Limit, vd.Required, vd.Min(1), vd.Max(100)),
+		vd.Field(&q.Offset, vd.Min(0)),
+		vd.Field(&q.Sort, vd.Required, vd.In(threadSortNewest, threadSortOldest)),
+	)
+}
+
+// GetThreadChannels GET /channels/:channelID/threads
+func (h *Handlers) GetThreadChannels(c *echo.Context) error {
+	req := threadChannelsQuery{Limit: 20, Sort: threadSortNewest}
+	if err := bindAndValidate(c, &req); err != nil {
+		return err
+	}
+
+	sort := channel.ThreadChannelSortCreatedAtDesc
+	if req.Sort == threadSortOldest {
+		sort = channel.ThreadChannelSortCreatedAtAsc
+	}
+	threads, err := h.ChannelManager.GetThreadChannels(c.Request().Context(), channel.ThreadChannelsQuery{
+		ParentID:        getParamChannel(c).ID,
+		IncludeArchived: req.IncludeArchived,
+		Limit:           req.Limit,
+		Offset:          req.Offset,
+		Sort:            sort,
+	})
+	if errors.Is(err, channel.ErrInvalidParentChannel) {
+		return herror.BadRequest("channel must be public")
+	}
+	if err != nil {
+		return herror.InternalServerError(err)
+	}
+	return c.JSON(http.StatusOK, utils.Map(threads, formatThreadChannel))
 }

@@ -24,6 +24,11 @@ func (repo *Repository) CreateMessage(ctx context.Context, userID, channelID uui
 		return nil, repository.ErrNilID
 	}
 
+	ch, err := repo.GetChannel(ctx, channelID)
+	if err != nil {
+		return nil, err
+	}
+
 	m := &model.Message{
 		ID:        uuid.Must(uuid.NewV7()),
 		UserID:    userID,
@@ -31,7 +36,27 @@ func (repo *Repository) CreateMessage(ctx context.Context, userID, channelID uui
 		Text:      text,
 		Stamps:    []model.MessageStamp{},
 	}
-	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+
+	var thread *model.Thread
+	var isFirstThreadMessage bool
+	err = repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if ch.IsThread() {
+			thread = &model.Thread{}
+			err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+				Where("channel_id = ?", channelID).Take(thread).Error
+			if err != nil {
+				return err
+			}
+			thread.Channel = ch
+
+			err = tx.Select("id").Where("channel_id = ?", channelID).Take(&model.Message{}).Error
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				isFirstThreadMessage = true
+			} else if err != nil {
+				return err
+			}
+		}
+
 		if err := tx.Create(m).Error; err != nil {
 			return err
 		}
@@ -53,9 +78,11 @@ func (repo *Repository) CreateMessage(ctx context.Context, userID, channelID uui
 
 	parseResult := message.Parse(text)
 	event.Publish(repo.hub, event.MessageCreatedPayload{
-		MessageID:   m.ID,
-		Message:     m,
-		ParseResult: parseResult,
+		MessageID:            m.ID,
+		Message:              m,
+		Thread:               thread,
+		ParseResult:          parseResult,
+		IsFirstThreadMessage: isFirstThreadMessage,
 	})
 	if len(parseResult.Citation) > 0 {
 		event.Publish(repo.hub, event.MessageCitedPayload{
@@ -98,7 +125,7 @@ func (repo *Repository) UpdateMessage(ctx context.Context, messageID uuid.UUID, 
 			return err
 		}
 
-		return tx.Where(&model.Message{ID: messageID}).First(&newMes).Error
+		return tx.Preload("Thread").Where(&model.Message{ID: messageID}).First(&newMes).Error
 	})
 	if err != nil {
 		return err
@@ -215,6 +242,16 @@ func (repo *Repository) GetMessages(ctx context.Context, query repository.Messag
 	if query.IDIn.Valid {
 		tx = tx.Where("messages.id IN ?", query.IDIn.V)
 	}
+	if query.AccessibleTo.Valid {
+		tx = tx.Where(`EXISTS (
+			SELECT 1 FROM channels c
+			WHERE c.id = messages.channel_id AND c.deleted_at IS NULL
+			AND (c.type IN ? OR (c.type = ? AND EXISTS (
+				SELECT 1 FROM users_private_channels p
+				WHERE p.channel_id = c.id AND p.user_id = ?
+			)))
+		)`, []model.ChannelType{model.ChannelTypePublic, model.ChannelTypeThread}, model.ChannelTypeDM, query.AccessibleTo.V)
+	}
 	if query.Channel != uuid.Nil {
 		tx = tx.Where("messages.channel_id = ?", query.Channel)
 	}
@@ -222,7 +259,7 @@ func (repo *Repository) GetMessages(ctx context.Context, query repository.Messag
 		tx = tx.Where("messages.user_id = ?", query.User)
 	}
 	if query.ChannelsSubscribedByUser != uuid.Nil {
-		tx = tx.Where("channels.is_forced = TRUE OR channels.id IN (SELECT s.channel_id FROM users_subscribe_channels s WHERE s.user_id = ?)", query.ChannelsSubscribedByUser)
+		tx = tx.Scopes(subscribedChannelsScope(query.ChannelsSubscribedByUser))
 	}
 
 	if query.Inclusive {
@@ -242,7 +279,7 @@ func (repo *Repository) GetMessages(ctx context.Context, query repository.Messag
 	}
 
 	if query.ExcludeDMs {
-		tx = tx.Where("channels.is_public = true")
+		tx = tx.Where("channels.type != ?", model.ChannelTypeDM)
 	}
 
 	if query.Limit > 0 {
@@ -406,38 +443,51 @@ func (repo *Repository) GetUserUnreadChannels(ctx context.Context, userID uuid.U
 	}
 	return res, repo.db.WithContext(ctx).Raw(`
 		SELECT
-			channel_id,
-			COUNT(message_id) AS count,
-			MAX(noticeable) AS noticeable,
-			MIN(message_created_at) AS since,
-			MAX(message_created_at) AS updated_at,
-			(
-				SELECT message_id
-				FROM unreads
-				WHERE user_id = MIN(u.user_id)
-					AND channel_id = u.channel_id
-					AND message_created_at = MIN(u.message_created_at)
-				ORDER BY message_id ASC
-				LIMIT 1
-			) AS oldest_message_id,
-			(
-				SELECT message_id
-				FROM unreads
-				WHERE user_id = MIN(u.user_id)
-					AND channel_id = u.channel_id
-					AND message_created_at = MAX(u.message_created_at)
-				ORDER BY message_id DESC
-				LIMIT 1
-			) AS latest_message_id
-		/*
-			2023/04/26時点
-			未読の両端の ID の取得部分はサブクエリがN+1で叩かれることになるが、
-			これ以外の方法(2つのクエリに分けて取得など)では大規模なJOINが発生
-			してしまいパフォーマンスが悪くなるため、この方法を使う。
-		*/
-		FROM unreads u
-		WHERE user_id = ?
-		GROUP BY channel_id;
+			a.channel_id,
+			c.parent_id AS parent_id,
+			c.name AS name,
+			a.count,
+			a.noticeable,
+			a.since,
+			a.updated_at,
+			a.oldest_message_id,
+			a.latest_message_id
+		FROM (
+			SELECT
+				u.channel_id,
+				COUNT(u.message_id) AS count,
+				MAX(u.noticeable) AS noticeable,
+				MIN(u.message_created_at) AS since,
+				MAX(u.message_created_at) AS updated_at,
+				(
+					SELECT oldest.message_id
+					FROM unreads AS oldest
+					WHERE oldest.user_id = MIN(u.user_id)
+						AND oldest.channel_id = u.channel_id
+						AND oldest.message_created_at = MIN(u.message_created_at)
+					ORDER BY oldest.message_id ASC
+					LIMIT 1
+				) AS oldest_message_id,
+				(
+					SELECT latest.message_id
+					FROM unreads AS latest
+					WHERE latest.user_id = MIN(u.user_id)
+						AND latest.channel_id = u.channel_id
+						AND latest.message_created_at = MAX(u.message_created_at)
+					ORDER BY latest.message_id DESC
+					LIMIT 1
+				) AS latest_message_id
+			/*
+				2023/04/26時点
+				未読の両端の ID の取得部分はサブクエリがN+1で叩かれることになるが、
+				これ以外の方法(2つのクエリに分けて取得など)では大規模なJOINが発生
+				してしまいパフォーマンスが悪くなるため、この方法を使う。
+			*/
+			FROM unreads AS u
+			WHERE u.user_id = ?
+			GROUP BY u.channel_id
+		) AS a
+		INNER JOIN channels AS c ON c.id = a.channel_id
 	`, userID).Scan(&res).Error
 }
 
@@ -495,12 +545,12 @@ func (repo *Repository) GetChannelLatestMessages(ctx context.Context, query repo
 		Select("m.id, m.user_id, m.channel_id, m.text, m.created_at, m.updated_at, m.deleted_at").
 		Table("channel_latest_messages clm").
 		Joins("INNER JOIN messages m ON clm.message_id = m.id").
-		Joins("INNER JOIN channels c ON clm.channel_id = c.id").
-		Where("c.deleted_at IS NULL AND c.is_public = TRUE AND m.deleted_at IS NULL").
+		Joins("INNER JOIN channels ON clm.channel_id = channels.id").
+		Where("channels.deleted_at IS NULL AND channels.type IN ? AND m.deleted_at IS NULL", []model.ChannelType{model.ChannelTypePublic, model.ChannelTypeThread}).
 		Order("clm.date_time DESC")
 
 	if query.SubscribedByUser.Valid {
-		tx = tx.Where("c.is_forced = TRUE OR c.id IN (?)", repo.db.WithContext(ctx).Table("users_subscribe_channels").Select("channel_id").Where("user_id", query.SubscribedByUser.V))
+		tx = tx.Scopes(subscribedChannelsScope(query.SubscribedByUser.V))
 	}
 
 	if query.Limit > 0 {
@@ -592,5 +642,6 @@ func (repo *Repository) RemoveStampsFromMessage(ctx context.Context, messageID, 
 func messagePreloads(db *gorm.DB) *gorm.DB {
 	return db.
 		Preload("Stamps").
-		Preload("Pin")
+		Preload("Pin").
+		Preload("Thread")
 }

@@ -5,6 +5,7 @@
 package mock_channel
 
 import (
+	json "encoding/json"
 	reflect "reflect"
 
 	uuid "github.com/gofrs/uuid"
@@ -33,6 +34,20 @@ func NewMockTree(ctrl *gomock.Controller) *MockTree {
 // EXPECT returns an object that allows the caller to indicate expected use.
 func (m *MockTree) EXPECT() *MockTreeMockRecorder {
 	return m.recorder
+}
+
+// CachedJSON mocks base method.
+func (m *MockTree) CachedJSON(includeArchivedThreads bool) json.RawMessage {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CachedJSON", includeArchivedThreads)
+	ret0, _ := ret[0].(json.RawMessage)
+	return ret0
+}
+
+// CachedJSON indicates an expected call of CachedJSON.
+func (mr *MockTreeMockRecorder) CachedJSON(includeArchivedThreads interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CachedJSON", reflect.TypeOf((*MockTree)(nil).CachedJSON), includeArchivedThreads)
 }
 
 // GetAscendantIDs mocks base method.
@@ -188,19 +203,4 @@ func (m *MockTree) IsForceChannel(id uuid.UUID) bool {
 func (mr *MockTreeMockRecorder) IsForceChannel(id interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "IsForceChannel", reflect.TypeOf((*MockTree)(nil).IsForceChannel), id)
-}
-
-// MarshalJSON mocks base method.
-func (m *MockTree) MarshalJSON() ([]byte, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "MarshalJSON")
-	ret0, _ := ret[0].([]byte)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// MarshalJSON indicates an expected call of MarshalJSON.
-func (mr *MockTreeMockRecorder) MarshalJSON() *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "MarshalJSON", reflect.TypeOf((*MockTree)(nil).MarshalJSON))
 }

@@ -8,7 +8,6 @@ import (
 
 	"github.com/gofrs/uuid"
 	"github.com/golang/mock/gomock"
-	"github.com/leandro-lugaresi/hub"
 	"github.com/stretchr/testify/assert"
 
 	"github.com/traPtitech/traQ/event"
@@ -39,9 +38,9 @@ func TestMessageCreated(t *testing.T) {
 		Bot:    true,
 	}
 	ch := &model.Channel{
-		ID:       uuid.NewV3(uuid.Nil, "c"),
-		Name:     "test",
-		IsPublic: true,
+		ID:   uuid.NewV3(uuid.Nil, "c"),
+		Name: "test",
+		Type: model.ChannelTypePublic,
 	}
 
 	t.Run("success (public message, sent)", func(t *testing.T) {
@@ -73,11 +72,9 @@ func TestMessageCreated(t *testing.T) {
 			AnyTimes()
 
 		expectMulticast(handlerCtx, botevent.MessageCreated, payload.MakeMessageCreated(et, m, mu, parsed), []*model.Bot{b})
-		assert.NoError(t, MessageCreated(handlerCtx, et, event.MessageCreated, hub.Fields{
-			"message_id":   m.ID,
-			"message":      m,
-			"parse_result": parsed,
-		}))
+		assert.NoError(t, MessageCreated(handlerCtx, et, event.MessageCreated, event.FieldsOf(event.MessageCreatedPayload{
+			MessageID: m.ID, Message: m, ParseResult: parsed,
+		})))
 	})
 
 	t.Run("success (public message, no targets)", func(t *testing.T) {
@@ -106,11 +103,9 @@ func TestMessageCreated(t *testing.T) {
 			Return([]*model.Bot{b}, nil).
 			AnyTimes()
 
-		assert.NoError(t, MessageCreated(handlerCtx, time.Now(), event.MessageCreated, hub.Fields{
-			"message_id":   m.ID,
-			"message":      m,
-			"parse_result": message.Parse(m.Text),
-		}))
+		assert.NoError(t, MessageCreated(handlerCtx, time.Now(), event.MessageCreated, event.FieldsOf(event.MessageCreatedPayload{
+			MessageID: m.ID, Message: m, ParseResult: message.Parse(m.Text),
+		})))
 	})
 
 	t.Run("success (dm)", func(t *testing.T) {
@@ -132,11 +127,9 @@ func TestMessageCreated(t *testing.T) {
 		et := time.Now()
 
 		expectUnicast(handlerCtx, botevent.DirectMessageCreated, payload.MakeDirectMessageCreated(et, m, u, parsed), b)
-		assert.NoError(t, MessageCreated(handlerCtx, et, event.MessageCreated, hub.Fields{
-			"message_id":   m.ID,
-			"message":      m,
-			"parse_result": parsed,
-		}))
+		assert.NoError(t, MessageCreated(handlerCtx, et, event.MessageCreated, event.FieldsOf(event.MessageCreatedPayload{
+			MessageID: m.ID, Message: m, ParseResult: parsed,
+		})))
 	})
 
 	t.Run("success (dm, no sent)", func(t *testing.T) {
@@ -158,11 +151,9 @@ func TestMessageCreated(t *testing.T) {
 		parsed := message.Parse(m.Text)
 		et := time.Now()
 
-		assert.NoError(t, MessageCreated(handlerCtx, et, event.MessageCreated, hub.Fields{
-			"message_id":   m.ID,
-			"message":      m,
-			"parse_result": parsed,
-		}))
+		assert.NoError(t, MessageCreated(handlerCtx, et, event.MessageCreated, event.FieldsOf(event.MessageCreatedPayload{
+			MessageID: m.ID, Message: m, ParseResult: parsed,
+		})))
 	})
 }
 
@@ -280,7 +271,7 @@ func TestMessageCreatedMentions(t *testing.T) {
 			if senderID == uuid.Nil {
 				senderID = defaultSenderID
 			}
-			ch := &model.Channel{ID: uuid.NewV3(uuid.Nil, "c"), IsPublic: true}
+			ch := &model.Channel{ID: uuid.NewV3(uuid.Nil, "c"), Type: model.ChannelTypePublic}
 			mu := &model.User{ID: senderID, Name: "sender"}
 			m := &model.Message{
 				ID:        uuid.NewV3(uuid.Nil, "m"),
@@ -309,11 +300,9 @@ func TestMessageCreatedMentions(t *testing.T) {
 			if len(tt.wantBots) > 0 {
 				handlerCtx.EXPECT().Multicast(botevent.MessageCreated, payload.MakeMessageCreated(et, m, mu, parsed), gomock.InAnyOrder(tt.wantBots))
 			}
-			assert.NoError(t, MessageCreated(handlerCtx, et, event.MessageCreated, hub.Fields{
-				"message_id":   m.ID,
-				"message":      m,
-				"parse_result": parsed,
-			}))
+			assert.NoError(t, MessageCreated(handlerCtx, et, event.MessageCreated, event.FieldsOf(event.MessageCreatedPayload{
+				MessageID: m.ID, Message: m, ParseResult: parsed,
+			})))
 			assert.Equal(t, message.Parse(m.Text), parsed)
 		})
 	}

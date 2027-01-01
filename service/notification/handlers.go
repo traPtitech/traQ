@@ -3,6 +3,7 @@ package notification
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/traPtitech/traQ/utils/optional"
@@ -24,51 +25,55 @@ import (
 type eventHandler func(ns *Service, ev hub.Message)
 
 var handlerMap = map[string]eventHandler{
-	event.MessageCreated:            messageCreatedHandler,
-	event.MessageUpdated:            messageUpdatedHandler,
-	event.MessageDeleted:            messageDeletedHandler,
-	event.MessagePinned:             messagePinnedHandler,
-	event.MessageUnpinned:           messageUnpinnedHandler,
-	event.MessageStamped:            messageStampedHandler,
-	event.MessageUnstamped:          messageUnstampedHandler,
-	event.ChannelCreated:            channelCreatedHandler,
-	event.ChannelUpdated:            channelUpdatedHandler,
-	event.ChannelDeleted:            channelDeletedHandler,
-	event.ChannelStared:             channelStaredHandler,
-	event.ChannelUnstared:           channelUnstaredHandler,
-	event.ChannelRead:               channelReadHandler,
-	event.ChannelViewersChanged:     channelViewersChangedHandler,
-	event.ChannelSubscribersChanged: channelSubscribersChangedHandler,
-	event.UserCreated:               userCreatedHandler,
-	event.UserUpdated:               userUpdatedHandler,
-	event.UserIconUpdated:           userIconUpdatedHandler,
-	event.UserViewStateChanged:      userViewStateChangedHandler,
-	event.UserTagAdded:              userTagUpdatedHandler,
-	event.UserTagRemoved:            userTagUpdatedHandler,
-	event.UserTagUpdated:            userTagUpdatedHandler,
-	event.UserGroupCreated:          userGroupCreatedHandler,
-	event.UserGroupUpdated:          userGroupUpdatedHandler,
-	event.UserGroupDeleted:          userGroupDeletedHandler,
-	event.UserGroupMemberAdded:      userGroupUpdatedHandler,
-	event.UserGroupMemberUpdated:    userGroupUpdatedHandler,
-	event.UserGroupMemberRemoved:    userGroupUpdatedHandler,
-	event.UserGroupAdminAdded:       userGroupUpdatedHandler,
-	event.UserGroupAdminRemoved:     userGroupUpdatedHandler,
-	event.StampCreated:              stampCreatedHandler,
-	event.StampUpdated:              stampUpdatedHandler,
-	event.StampDeleted:              stampDeletedHandler,
-	event.StampPaletteCreated:       stampPaletteCreatedHandler,
-	event.StampPaletteUpdated:       stampPaletteUpdatedHandler,
-	event.StampPaletteDeleted:       stampPaletteDeletedHandler,
-	event.UserWebRTCv3StateChanged:  userWebRTCv3StateChangedHandler,
-	event.ClipFolderCreated:         clipFolderCreatedHandler,
-	event.ClipFolderUpdated:         clipFolderUpdatedHandler,
-	event.ClipFolderDeleted:         clipFolderDeletedHandler,
-	event.ClipFolderMessageDeleted:  clipFolderMessageDeletedHandler,
-	event.ClipFolderMessageAdded:    clipFolderMessageAddedHandler,
-	event.QallRoomStateChanged:      qallRoomStateChangedHandler,
-	event.QallSoundboardItemCreated: qallSoundboardItemCreatedHandler,
-	event.QallSoundboardItemDeleted: qallSoundboardItemDeletedHandler,
+	event.MessageCreated:                  messageCreatedHandler,
+	event.MessageUpdated:                  messageUpdatedHandler,
+	event.MessageDeleted:                  messageDeletedHandler,
+	event.MessagePinned:                   messagePinnedHandler,
+	event.MessageUnpinned:                 messageUnpinnedHandler,
+	event.MessageStamped:                  messageStampedHandler,
+	event.MessageUnstamped:                messageUnstampedHandler,
+	event.ChannelCreated:                  channelCreatedHandler,
+	event.ChannelUpdated:                  channelUpdatedHandler,
+	event.ChannelDeleted:                  channelDeletedHandler,
+	event.ChannelStared:                   channelStaredHandler,
+	event.ChannelUnstared:                 channelUnstaredHandler,
+	event.ChannelRead:                     channelReadHandler,
+	event.ChannelViewersChanged:           channelViewersChangedHandler,
+	event.ChannelSubscribersChanged:       channelSubscribersChangedHandler,
+	event.ThreadCreated:                   threadCreatedHandler,
+	event.ThreadUpdated:                   threadUpdatedHandler,
+	event.ThreadSubscribersChanged:        threadSubscribersChangedHandler,
+	event.ThreadDefaultSubscribersChanged: threadDefaultSubscribersChangedHandler,
+	event.UserCreated:                     userCreatedHandler,
+	event.UserUpdated:                     userUpdatedHandler,
+	event.UserIconUpdated:                 userIconUpdatedHandler,
+	event.UserViewStateChanged:            userViewStateChangedHandler,
+	event.UserTagAdded:                    userTagUpdatedHandler,
+	event.UserTagRemoved:                  userTagUpdatedHandler,
+	event.UserTagUpdated:                  userTagUpdatedHandler,
+	event.UserGroupCreated:                userGroupCreatedHandler,
+	event.UserGroupUpdated:                userGroupUpdatedHandler,
+	event.UserGroupDeleted:                userGroupDeletedHandler,
+	event.UserGroupMemberAdded:            userGroupUpdatedHandler,
+	event.UserGroupMemberUpdated:          userGroupUpdatedHandler,
+	event.UserGroupMemberRemoved:          userGroupUpdatedHandler,
+	event.UserGroupAdminAdded:             userGroupUpdatedHandler,
+	event.UserGroupAdminRemoved:           userGroupUpdatedHandler,
+	event.StampCreated:                    stampCreatedHandler,
+	event.StampUpdated:                    stampUpdatedHandler,
+	event.StampDeleted:                    stampDeletedHandler,
+	event.StampPaletteCreated:             stampPaletteCreatedHandler,
+	event.StampPaletteUpdated:             stampPaletteUpdatedHandler,
+	event.StampPaletteDeleted:             stampPaletteDeletedHandler,
+	event.UserWebRTCv3StateChanged:        userWebRTCv3StateChangedHandler,
+	event.ClipFolderCreated:               clipFolderCreatedHandler,
+	event.ClipFolderUpdated:               clipFolderUpdatedHandler,
+	event.ClipFolderDeleted:               clipFolderDeletedHandler,
+	event.ClipFolderMessageDeleted:        clipFolderMessageDeletedHandler,
+	event.ClipFolderMessageAdded:          clipFolderMessageAddedHandler,
+	event.QallRoomStateChanged:            qallRoomStateChangedHandler,
+	event.QallSoundboardItemCreated:       qallSoundboardItemCreatedHandler,
+	event.QallSoundboardItemDeleted:       qallSoundboardItemDeletedHandler,
 }
 
 func (ns *Service) startConcurrentNotifications() {
@@ -96,7 +101,15 @@ func messageCreatedHandler(ns *Service, ev hub.Message) {
 
 	chTree := ns.cm.PublicChannelTree(context.Background())
 	chID := m.ChannelID
-	isDM := !chTree.IsChannelPresent(chID)
+	channel, err := ns.repo.GetChannel(context.Background(), chID)
+	if err != nil {
+		logger.Error("failed to GetChannel", zap.Error(err), zap.Stringer("channelId", chID))
+		return
+	}
+
+	isDM := channel.IsDMChannel()
+	isThread := channel.IsThread()
+
 	forceNotify := chTree.IsForceChannel(chID)
 
 	// 投稿ユーザー情報を取得
@@ -129,17 +142,26 @@ func messageCreatedHandler(ns *Service, ev hub.Message) {
 	dmMembers := set.UUID{}     // isDMの場合 DMのメンバー
 
 	// メッセージボディ作成
-	if !isDM {
+	if isDM {
+		// DM
+		fcmPayload.Title = "@" + mUser.GetResponseDisplayName()
+		fcmPayload.Path = "/users/" + mUser.GetName()
+		fcmPayload.SetBodyWithEllipsis(parsed.NotificationText())
+
+	} else if isThread {
+		// スレッドチャンネル
+		parentPath := chTree.GetChannelPath(channel.ParentID)
+		fcmPayload.Title = "#" + parentPath + "/" + channel.Name
+		fcmPayload.Path = "/channels/" + parentPath + "/" + chID.String()
+		fcmPayload.SetBodyWithEllipsis(mUser.GetResponseDisplayName() + ": " + parsed.NotificationText())
+
+	} else {
 		// 公開チャンネル
 		path := chTree.GetChannelPath(chID)
 		fcmPayload.Title = "#" + path
 		fcmPayload.Path = "/channels/" + path
 		fcmPayload.SetBodyWithEllipsis(mUser.GetResponseDisplayName() + ": " + parsed.NotificationText())
-	} else {
-		// DM
-		fcmPayload.Title = "@" + mUser.GetResponseDisplayName()
-		fcmPayload.Path = "/users/" + mUser.GetName()
-		fcmPayload.SetBodyWithEllipsis(parsed.NotificationText())
+
 	}
 
 	if len(parsed.Attachments) > 0 {
@@ -173,9 +195,15 @@ func messageCreatedHandler(ns *Service, ev hub.Message) {
 		markedUsers.Add(users...)
 		dmMembers.Add(users...)
 
-	default: // 通常チャンネルメッセージ
+	default: // 通常チャンネル,スレッドチャンネルメッセージ
 		// チャンネル通知購読者取得
-		notify, err := ns.repo.GetUserIDs(context.Background(), q.SubscriberAtNotifyLevelOf(chID))
+		notifyQuery := q.SubscriberAtNotifyLevelOf(chID)
+		markQuery := q.SubscriberAtMarkLevelOf(chID)
+		if isThread {
+			notifyQuery = q.ThreadSubscriberAtNotifyLevelOf(chID)
+			markQuery = q.ThreadSubscriberAtMarkLevelOf(chID)
+		}
+		notify, err := ns.repo.GetUserIDs(context.Background(), notifyQuery)
 		if err != nil {
 			logger.Error("failed to GetUserIDs", zap.Error(err), zap.Stringer("channelId", m.ChannelID)) // 失敗
 			return
@@ -183,7 +211,7 @@ func messageCreatedHandler(ns *Service, ev hub.Message) {
 		notifiedUsers.Add(notify...)
 
 		// チャンネル未読管理購読者取得
-		mark, err := ns.repo.GetUserIDs(context.Background(), q.SubscriberAtMarkLevelOf(chID))
+		mark, err := ns.repo.GetUserIDs(context.Background(), markQuery)
 		if err != nil {
 			logger.Error("failed to GetUserIDs", zap.Error(err), zap.Stringer("channelId", m.ChannelID)) // 失敗
 			return
@@ -216,8 +244,13 @@ func messageCreatedHandler(ns *Service, ev hub.Message) {
 			markedUsers.Add(gs...)
 			noticeable.Add(gs...)
 		}
+		// スレッドの最初の投稿は、親メッセージへの引用と同じ通知対象にする。
+		citationIDs := parsed.Citation
+		if p.Thread != nil && p.IsFirstThreadMessage && !slices.Contains(citationIDs, p.Thread.MessageID) {
+			citationIDs = append(slices.Clone(citationIDs), p.Thread.MessageID)
+		}
 		// メッセージを引用されたユーザーへの通知
-		for _, mid := range parsed.Citation {
+		for _, mid := range citationIDs {
 			m, err := ns.repo.GetMessageByID(context.Background(), mid)
 			if err != nil {
 				logger.Error("failed to GetMessageByID", zap.Error(err), zap.Stringer("citedMessageId", mid)) // 失敗
@@ -281,6 +314,7 @@ func messageCreatedHandler(ns *Service, ev hub.Message) {
 		targetFuncNotCited = ws.And(
 			ws.Or(
 				ws.TargetUserSets(markedUsers, viewers),
+				messageChannelViewers(channel),
 				ws.TargetTimelineStreamingEnabled(),
 			),
 			ws.Not(ws.TargetUserSets(citedUsers)),
@@ -296,6 +330,14 @@ func messageCreatedHandler(ns *Service, ev hub.Message) {
 	ns.fcm.Send(targets, fcmPayload, true)
 }
 
+// messageChannelViewers 投稿チャンネルと、スレッドの場合はその親チャンネルの閲覧者を対象にします。
+func messageChannelViewers(ch *model.Channel) ws.TargetFunc {
+	if ch.IsThread() {
+		return ws.TargetChannelViewers(ch.ID, ch.ParentID)
+	}
+	return ws.TargetChannelViewers(ch.ID)
+}
+
 func messageUpdatedHandler(ns *Service, ev hub.Message) {
 	p := event.MustPayload[event.MessageUpdatedPayload](ev.Fields)
 	cid := p.Message.ChannelID
@@ -304,11 +346,18 @@ func messageUpdatedHandler(ns *Service, ev hub.Message) {
 		"id": p.MessageID,
 	}
 
+	ch, err := ns.cm.GetChannel(context.Background(), cid)
+
+	if err != nil {
+		ns.logger.Error("failed to GetChannel", zap.Error(err), zap.Stringer("channel_id", cid)) // 失敗
+		return
+	}
+
 	var targetFunc ws.TargetFunc
-	if ns.cm.IsPublicChannel(context.Background(), cid) {
-		// 公開チャンネル
+	if ch.IsPublic() || ch.IsThread() {
+		// 公開チャンネル または Thread
 		targetFunc = ws.Or(
-			ws.TargetChannelViewers(cid),
+			messageChannelViewers(ch),
 			ws.TargetTimelineStreamingEnabled(),
 		)
 	} else {
@@ -327,11 +376,18 @@ func messageDeletedHandler(ns *Service, ev hub.Message) {
 		"id": p.MessageID,
 	}
 
+	ch, err := ns.cm.GetChannel(context.Background(), cid)
+
+	if err != nil {
+		ns.logger.Error("failed to GetChannel", zap.Error(err), zap.Stringer("channel_id", cid)) // 失敗
+		return
+	}
+
 	var targetFunc ws.TargetFunc
-	if ns.cm.IsPublicChannel(context.Background(), cid) {
-		// 公開チャンネル
+	if ch.IsPublic() || ch.IsThread() {
+		// 公開チャンネル または Thread
 		targetFunc = ws.Or(
-			ws.TargetChannelViewers(cid),
+			messageChannelViewers(ch),
 			ws.TargetTimelineStreamingEnabled(),
 		)
 	} else {
@@ -449,15 +505,66 @@ func channelViewersChangedHandler(ns *Service, ev hub.Message) {
 
 func channelSubscribersChangedHandler(ns *Service, ev hub.Message) {
 	p := event.MustPayload[event.ChannelSubscribersChangedPayload](ev.Fields)
-	cid := p.ChannelID
-	uids := p.SubscriberIDs
 	ns.messageWriter.WriteMessage(
 		"CHANNEL_SUBSCRIBERS_CHANGED",
-		map[string]interface{}{
-			"id": cid,
-		},
-		ws.Or(ws.TargetChannelViewers(cid), ws.TargetUsers(uids...)),
+		map[string]interface{}{"id": p.ChannelID},
+		subscriptionChangeTarget(ns, p.ChannelID, p.SubscriberIDs, true),
 	)
+}
+
+func threadSubscribersChangedHandler(ns *Service, ev hub.Message) {
+	p := event.MustPayload[event.ThreadSubscribersChangedPayload](ev.Fields)
+	ns.messageWriter.WriteMessage(
+		"THREAD_SUBSCRIBERS_CHANGED",
+		map[string]interface{}{"id": p.ChannelID},
+		subscriptionChangeTarget(ns, p.ChannelID, p.SubscriberIDs, false),
+	)
+}
+
+func threadDefaultSubscribersChangedHandler(ns *Service, ev hub.Message) {
+	p := event.MustPayload[event.ThreadDefaultSubscribersChangedPayload](ev.Fields)
+	ns.messageWriter.WriteMessage(
+		"THREAD_DEFAULT_SUBSCRIBERS_CHANGED",
+		map[string]interface{}{"id": p.ChannelID},
+		subscriptionChangeTarget(ns, p.ChannelID, p.SubscriberIDs, true),
+	)
+}
+
+func subscriptionChangeTarget(ns *Service, channelID uuid.UUID, userIDs []uuid.UUID, includeThreads bool) ws.TargetFunc {
+	channelIDs := set.UUID{channelID: struct{}{}}
+	changedUsers := set.UUIDSetFromArray(userIDs)
+
+	if includeThreads {
+		ids, err := ns.repo.GetThreadIDs(context.Background(), channelID)
+		if err != nil {
+			ns.logger.Error("failed to GetThreadIDs", zap.Error(err), zap.Stringer("channel_id", channelID))
+		} else {
+			channelIDs.Add(ids...)
+		}
+	}
+
+	return func(s ws.Session) bool {
+		viewedChannel, _ := s.ViewState()
+		return channelIDs.Contains(viewedChannel) || changedUsers.Contains(s.UserID())
+	}
+}
+
+func threadCreatedHandler(ns *Service, ev hub.Message) {
+	p := event.MustPayload[event.ThreadCreatedPayload](ev.Fields)
+	broadcastThread(ns, "THREAD_CREATED", p.Thread)
+}
+
+func threadUpdatedHandler(ns *Service, ev hub.Message) {
+	p := event.MustPayload[event.ThreadUpdatedPayload](ev.Fields)
+	broadcastThread(ns, "THREAD_UPDATED", p.Thread)
+}
+
+func broadcastThread(ns *Service, eventType string, thread *model.Thread) {
+	broadcast(ns, eventType, map[string]uuid.UUID{
+		"id":              thread.ChannelID,
+		"parentChannelId": thread.Channel.ParentID,
+		"parentMessageId": thread.MessageID,
+	})
 }
 
 func userCreatedHandler(ns *Service, ev hub.Message) {

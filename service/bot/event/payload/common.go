@@ -24,6 +24,7 @@ type Message struct {
 	ID        uuid.UUID               `json:"id"`
 	User      User                    `json:"user"`
 	ChannelID uuid.UUID               `json:"channelId"`
+	ThreadID  *uuid.UUID              `json:"threadId"` // このメッセージを起点とするスレッドのID
 	Text      string                  `json:"text"`
 	PlainText string                  `json:"plainText"`
 	Embedded  []*message.EmbeddedInfo `json:"embedded"`
@@ -32,10 +33,15 @@ type Message struct {
 }
 
 func MakeMessage(message *model.Message, user model.UserInfo, embedded []*message.EmbeddedInfo, plain string) Message {
+	var threadID *uuid.UUID
+	if message.Thread != nil {
+		threadID = &message.Thread.ChannelID
+	}
 	return Message{
 		ID:        message.ID,
 		User:      MakeUser(user),
 		ChannelID: message.ChannelID,
+		ThreadID:  threadID,
 		Text:      message.Text,
 		PlainText: plain,
 		Embedded:  embedded,
@@ -63,6 +69,31 @@ func MakeChannel(ch *model.Channel, path string, user model.UserInfo) Channel {
 		Creator:   MakeUser(user),
 		CreatedAt: ch.CreatedAt,
 		UpdatedAt: ch.UpdatedAt,
+	}
+}
+
+type Thread struct {
+	ID              uuid.UUID `json:"id"`
+	Name            string    `json:"name"`
+	ParentChannelID uuid.UUID `json:"parentChannelId"`
+	ParentMessageID uuid.UUID `json:"parentMessageId"`
+	Creator         User      `json:"creator"`
+	Archived        bool      `json:"archived"`
+	CreatedAt       time.Time `json:"createdAt"`
+	UpdatedAt       time.Time `json:"updatedAt"`
+}
+
+func MakeThread(th *model.Thread, creator model.UserInfo) Thread {
+	ch := th.Channel
+	return Thread{
+		ID:              ch.ID,
+		Name:            ch.Name,
+		ParentChannelID: ch.ParentID,
+		ParentMessageID: th.MessageID,
+		Creator:         MakeUser(creator),
+		Archived:        ch.IsArchived(),
+		CreatedAt:       ch.CreatedAt,
+		UpdatedAt:       ch.UpdatedAt,
 	}
 }
 

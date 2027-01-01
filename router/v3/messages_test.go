@@ -6,12 +6,17 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gavv/httpexpect/v2"
 	"github.com/gofrs/uuid"
+	"github.com/labstack/echo/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/router/session"
 	"github.com/traPtitech/traQ/service/message"
+	mutil "github.com/traPtitech/traQ/utils/message"
+	"github.com/traPtitech/traQ/utils/optional"
 )
 
 func TestHandlers_GetMyUnreadChannels(t *testing.T) {
@@ -21,8 +26,15 @@ func TestHandlers_GetMyUnreadChannels(t *testing.T) {
 	env := Setup(t, common1)
 	user := env.CreateUser(t, rand)
 	ch := env.CreateChannel(t, rand)
+	subchannel := env.CreateSubchannel(t, ch, rand)
+	otherUser := env.CreateUser(t, rand)
+	dm := env.CreateDMChannel(t, user.GetID(), otherUser.GetID())
 	m := env.CreateMessage(t, user.GetID(), ch.ID, rand)
 	env.MakeMessageUnread(t, user.GetID(), m.GetID())
+	subchannelMessage := env.CreateMessage(t, otherUser.GetID(), subchannel.ID, rand)
+	env.MakeMessageUnread(t, user.GetID(), subchannelMessage.GetID())
+	dmMessage := env.CreateMessage(t, otherUser.GetID(), dm.ID, rand)
+	env.MakeMessageUnread(t, user.GetID(), dmMessage.GetID())
 	s := env.S(t, user.GetID())
 
 	t.Run("not logged in", func(t *testing.T) {
@@ -43,16 +55,39 @@ func TestHandlers_GetMyUnreadChannels(t *testing.T) {
 			JSON().
 			Array()
 
-		obj.Length().IsEqual(1)
+		obj.Length().IsEqual(3)
+		byID := make(map[string]*httpexpect.Object)
+		for _, value := range obj.Iter() {
+			unread := value.Object()
+			byID[unread.Value("channelId").String().Raw()] = unread
+		}
 
-		first := obj.Value(0).Object()
-		first.Value("channelId").String().IsEqual(ch.ID.String())
-		first.Value("count").Number().IsEqual(1)
-		first.Value("noticeable").Boolean().IsFalse()
-		first.Value("since").String().NotEmpty()
-		first.Value("updatedAt").String().NotEmpty()
-		first.Value("latestMessageId").String().IsEqual(m.GetID().String())
-		first.Value("oldestMessageId").String().IsEqual(m.GetID().String())
+		rootUnread := byID[ch.ID.String()]
+		require.NotNil(t, rootUnread)
+		rootUnread.Value("name").String().IsEqual(ch.Name)
+		rootUnread.Value("parentId").String().IsEqual(uuid.Nil.String())
+		rootUnread.Value("count").Number().IsEqual(1)
+		rootUnread.Value("noticeable").Boolean().IsFalse()
+		rootUnread.Value("since").String().NotEmpty()
+		rootUnread.Value("updatedAt").String().NotEmpty()
+		rootUnread.Value("oldestMessageId").String().IsEqual(m.GetID().String())
+		rootUnread.Value("latestMessageId").String().IsEqual(m.GetID().String())
+
+		subchannelUnread := byID[subchannel.ID.String()]
+		require.NotNil(t, subchannelUnread)
+		subchannelUnread.Value("name").String().IsEqual(subchannel.Name)
+		subchannelUnread.Value("parentId").String().IsEqual(ch.ID.String())
+
+		dmUnread := byID[dm.ID.String()]
+		require.NotNil(t, dmUnread)
+		dmDetails := e.GET("/api/v3/channels/{channelId}", dm.ID.String()).
+			WithCookie(session.CookieName, s).
+			Expect().
+			Status(http.StatusOK).
+			JSON().
+			Object()
+		dmUnread.Value("name").String().IsEqual(dmDetails.Value("name").String().Raw())
+		dmUnread.Value("parentId").String().IsEqual(dmDetails.Value("parentId").String().Raw())
 	})
 }
 
@@ -164,6 +199,100 @@ func TestHandlers_ReadChannelUntil(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, unreads, 1)
 	assert.Equal(t, last.GetID(), unreads[0].ID)
+}
+
+func TestHandlers_QueryMessages(t *testing.T) {
+	t.Parallel()
+
+	const path = "/api/v3/messages"
+	env := Setup(t, common1)
+	user := env.CreateUser(t, rand)
+	other := env.CreateUser(t, rand)
+	third := env.CreateUser(t, rand)
+	s := env.S(t, user.GetID())
+	ch := env.CreateChannel(t, rand)
+	dm := env.CreateDMChannel(t, user.GetID(), other.GetID())
+	otherDM := env.CreateDMChannel(t, other.GetID(), third.GetID())
+	public := env.CreateMessage(t, other.GetID(), ch.ID, rand)
+	private := env.CreateMessage(t, other.GetID(), dm.ID, rand)
+	hidden := env.CreateMessage(t, other.GetID(), otherDM.ID, rand)
+	deleted := env.CreateMessage(t, other.GetID(), ch.ID, rand)
+	env.DeleteMessage(t, deleted.GetID())
+	missing := uuid.Must(uuid.NewV4())
+
+	t.Run("not logged in", func(t *testing.T) {
+		env.R(t).Request(echo.QUERY, path).
+			WithJSON(QueryMessagesRequest{MessageIDs: []uuid.UUID{public.GetID()}}).
+			Expect().
+			Status(http.StatusUnauthorized)
+	})
+
+	t.Run("forbidden without read scope", func(t *testing.T) {
+		client := env.CreateOAuth2Client(t, rand, user.GetID())
+		token, err := env.Repository.IssueToken(t.Context(), client, user.GetID(), client.RedirectURI, model.AccessScopes{"write": {}}, 86400, false)
+		require.NoError(t, err)
+		env.R(t).Request(echo.QUERY, path).
+			WithHeader("Authorization", "Bearer "+token.AccessToken).
+			WithJSON(QueryMessagesRequest{MessageIDs: []uuid.UUID{public.GetID()}}).
+			Expect().
+			Status(http.StatusForbidden)
+	})
+
+	t.Run("only accessible messages in request order", func(t *testing.T) {
+		messages := env.R(t).Request(echo.QUERY, path).
+			WithCookie(session.CookieName, s).
+			WithJSON(map[string]any{"messageIds": []uuid.UUID{
+				public.GetID(), hidden.GetID(), missing, private.GetID(), deleted.GetID(), public.GetID(),
+			}}).
+			Expect().
+			Status(http.StatusOK).
+			JSON().Array()
+
+		messages.Length().IsEqual(2)
+		messageEquals(t, public, messages.Value(0).Object())
+		messageEquals(t, private, messages.Value(1).Object())
+	})
+
+	t.Run("no accessible messages", func(t *testing.T) {
+		env.R(t).Request(echo.QUERY, path).
+			WithCookie(session.CookieName, s).
+			WithJSON(QueryMessagesRequest{MessageIDs: []uuid.UUID{hidden.GetID(), missing, deleted.GetID()}}).
+			Expect().
+			Status(http.StatusOK).
+			JSON().Array().IsEmpty()
+	})
+
+	ids := make([]uuid.UUID, 201)
+	for i := range ids {
+		ids[i] = public.GetID()
+	}
+	t.Run("maximum number of IDs", func(t *testing.T) {
+		env.R(t).Request(echo.QUERY, path).
+			WithCookie(session.CookieName, s).
+			WithJSON(QueryMessagesRequest{MessageIDs: ids[:200]}).
+			Expect().
+			Status(http.StatusOK).
+			JSON().Array().Length().IsEqual(1)
+	})
+
+	for _, tc := range []struct {
+		name string
+		body any
+	}{
+		{"missing IDs", map[string]any{}},
+		{"empty IDs", QueryMessagesRequest{MessageIDs: []uuid.UUID{}}},
+		{"invalid UUID", map[string]any{"messageIds": []string{"invalid"}}},
+		{"nil UUID", QueryMessagesRequest{MessageIDs: []uuid.UUID{public.GetID(), uuid.Nil}}},
+		{"too many IDs", QueryMessagesRequest{MessageIDs: ids}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env.R(t).Request(echo.QUERY, path).
+				WithCookie(session.CookieName, s).
+				WithJSON(tc.body).
+				Expect().
+				Status(http.StatusBadRequest)
+		})
+	}
 }
 
 func TestHandlers_GetMessage(t *testing.T) {
@@ -1287,6 +1416,43 @@ func TestHandlers_PostMessage(t *testing.T) {
 			messageEquals(t, m, obj)
 		}
 	})
+}
+
+func TestHandlers_PostMessage_EmbedThread(t *testing.T) {
+	t.Parallel()
+	env := Setup(t, common1)
+	user := env.CreateUser(t, rand)
+	parent := env.CreateChannel(t, rand)
+	msg := env.CreateMessage(t, user.GetID(), parent.ID, "parent")
+	s := env.S(t, user.GetID())
+	e := env.R(t)
+
+	e.POST("/api/v3/threads").
+		WithCookie(session.CookieName, s).
+		WithJSON(&PostThreadRequest{Name: "計画/速報", ParentMessageID: msg.GetID()}).
+		Expect().Status(http.StatusBadRequest)
+
+	name := "計画 ／＃速報\t`案` $x$ @user \"\\📝\x00"
+	thread := e.POST("/api/v3/threads").
+		WithCookie(session.CookieName, s).
+		WithJSON(&PostThreadRequest{Name: name, ParentMessageID: msg.GetID()}).
+		Expect().Status(http.StatusCreated).JSON().Object()
+	id := thread.Value("id").String().Raw()
+	thread.Value("name").String().IsEqual(name)
+	e.PATCH("/api/v3/threads/{threadId}", id).
+		WithCookie(session.CookieName, s).
+		WithJSON(&PatchThreadRequest{Name: optional.From("計画#速報")}).
+		Expect().Status(http.StatusBadRequest)
+
+	link := "#" + parent.Name + "/" + name
+	content := e.POST("/api/v3/channels/{channelId}/messages", parent.ID).
+		WithCookie(session.CookieName, s).
+		WithJSON(&PostMessageRequest{Content: link + " の続き", Embed: true}).
+		Expect().Status(http.StatusCreated).JSON().Object().Value("content").String().Raw()
+	embeds, _ := mutil.ExtractEmbedding(content)
+	require.Len(t, embeds, 1)
+	assert.Equal(t, mutil.EmbeddedInfo{Type: "channel", ID: id, Raw: link}, *embeds[0])
+	assert.Equal(t, link+" の続き", mutil.Parse(content).PlainText)
 }
 
 func TestHandlers_GetDirectMessages(t *testing.T) {

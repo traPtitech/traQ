@@ -20,6 +20,7 @@ import (
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/service/message"
+	"github.com/traPtitech/traQ/utils/optional"
 )
 
 func TestESEngine_Do_From(t *testing.T) {
@@ -276,7 +277,7 @@ type searchTestMessageManager struct {
 	beforeGet func()
 }
 
-func (m *searchTestMessageManager) GetIn(ctx context.Context, _ []uuid.UUID) ([]message.Message, error) {
+func (m *searchTestMessageManager) GetIn(ctx context.Context, _ []uuid.UUID, _ optional.Of[uuid.UUID]) ([]message.Message, error) {
 	m.ctx = ctx
 	if m.beforeGet != nil {
 		m.beforeGet()

@@ -95,6 +95,8 @@ const (
 	// 		message_id: uuid.UUID
 	// 		message: *model.Message
 	// 		parse_result: *message.ParseResult
+	// 		thread: *model.Thread
+	// 		is_first_thread_message: bool
 	MessageCreated = "message.created"
 	// MessageUpdated メッセージが更新された
 	// 	Fields:
@@ -194,6 +196,30 @@ const (
 	// 		channel_id: uuid.UUID
 	// 		subscriber_ids: []uuid.UUID
 	ChannelSubscribersChanged = "channel.subscribers_changed"
+
+	// ThreadCreated スレッドが作成された
+	// 	Fields:
+	// 		channel_id: uuid.UUID
+	// 		thread: *model.Thread
+	ThreadCreated = "thread.created"
+
+	// ThreadUpdated スレッドが更新された
+	// 	Fields:
+	// 		channel_id: uuid.UUID
+	// 		thread: *model.Thread
+	ThreadUpdated = "thread.updated"
+
+	// ThreadSubscribersChanged スレッドの購読設定が通知クラス間で変化した
+	// Fields:
+	//   channel_id: uuid.UUID
+	//   subscriber_ids: []uuid.UUID
+	ThreadSubscribersChanged = "thread.subscribers_changed"
+
+	// ThreadDefaultSubscribersChanged スレッドのデフォルト購読設定が通知クラス間で変化した
+	// Fields:
+	//   channel_id: uuid.UUID (親チャンネル)
+	//   subscriber_ids: []uuid.UUID
+	ThreadDefaultSubscribersChanged = "thread.default_subscribers_changed"
 
 	// StampCreated スタンプが作成された
 	// 	Fields:

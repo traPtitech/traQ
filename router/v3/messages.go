@@ -149,6 +149,31 @@ func (h *Handlers) SearchMessages(c *echo.Context) error {
 	return c.JSON(http.StatusOK, response)
 }
 
+// QueryMessagesRequest QUERY /messages リクエストボディ
+type QueryMessagesRequest struct {
+	MessageIDs []uuid.UUID `json:"messageIds"`
+}
+
+func (r QueryMessagesRequest) Validate() error {
+	return vd.ValidateStruct(&r,
+		vd.Field(&r.MessageIDs, vd.Required, vd.Length(1, 200), vd.Each(validator.NotNilUUID)),
+	)
+}
+
+// QueryMessages QUERY /messages
+func (h *Handlers) QueryMessages(c *echo.Context) error {
+	var req QueryMessagesRequest
+	if err := bindAndValidate(c, &req); err != nil {
+		return err
+	}
+
+	messages, err := h.MessageManager.GetIn(c.Request().Context(), req.MessageIDs, optional.From(getRequestUserID(c)))
+	if err != nil {
+		return herror.InternalServerError(err)
+	}
+	return c.JSON(http.StatusOK, messages)
+}
+
 // GetMessage GET /messages/:messageID
 func (h *Handlers) GetMessage(c *echo.Context) error {
 	m, err := h.getAccessibleMessage(c)
@@ -197,7 +222,7 @@ func (h *Handlers) EditMessage(c *echo.Context) error {
 	}
 
 	if req.Embed {
-		req.Content = h.Replacer.Replace(req.Content)
+		req.Content = h.Replacer.Replace(ctx, req.Content)
 	}
 
 	if err := h.MessageManager.Edit(ctx, m.GetID(), req.Content); err != nil {
@@ -457,7 +482,7 @@ func (h *Handlers) PostMessage(c *echo.Context) error {
 	}
 
 	if req.Embed {
-		req.Content = h.Replacer.Replace(req.Content)
+		req.Content = h.Replacer.Replace(ctx, req.Content)
 	}
 
 	m, err := h.MessageManager.Create(ctx, ch.ID, userID, req.Content)
@@ -510,7 +535,7 @@ func (h *Handlers) PostDirectMessage(c *echo.Context) error {
 	}
 
 	if req.Embed {
-		req.Content = h.Replacer.Replace(req.Content)
+		req.Content = h.Replacer.Replace(ctx, req.Content)
 	}
 
 	m, err := h.MessageManager.CreateDM(ctx, myID, targetID, req.Content)

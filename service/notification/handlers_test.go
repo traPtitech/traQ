@@ -3,6 +3,7 @@ package notification
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"sync"
 	"testing"
@@ -38,11 +39,11 @@ const testOrigin = "https://example.com"
 // ---- 入力イベントの組み立て ----
 
 func messageCreatedEvent(m *model.Message, parsed *message.ParseResult) hub.Message {
-	return hub.Message{Name: event.MessageCreated, Fields: hub.Fields{
-		"message_id":   m.ID,
-		"message":      m,
-		"parse_result": parsed,
-	}}
+	return hub.Message{Name: event.MessageCreated, Fields: event.FieldsOf(event.MessageCreatedPayload{
+		MessageID:   m.ID,
+		Message:     m,
+		ParseResult: parsed,
+	})}
 }
 
 func messageUpdatedEvent(oldM, newM *model.Message) hub.Message {
@@ -89,7 +90,7 @@ func messagePinEvent(topic string, messageID, channelID uuid.UUID) hub.Message {
 func channelPrivateEvent(topic string, ch *model.Channel) hub.Message {
 	return hub.Message{Name: topic, Fields: hub.Fields{
 		"channel_id": ch.ID,
-		"private":    !ch.IsPublic,
+		"private":    ch.IsDMChannel(),
 	}}
 }
 
@@ -149,7 +150,7 @@ func channelCreatedEvent(ch *model.Channel) hub.Message {
 	return hub.Message{Name: event.ChannelCreated, Fields: hub.Fields{
 		"channel_id": ch.ID,
 		"channel":    ch,
-		"private":    !ch.IsPublic,
+		"private":    ch.IsDMChannel(),
 	}}
 }
 
@@ -375,7 +376,8 @@ func TestMessageCreatedNotification(t *testing.T) {
 			m := &model.Message{ID: newID(), UserID: author.ID, ChannelID: chID, Text: "hello"}
 
 			tree := mock_channel.NewMockTree(ctrl)
-			tree.EXPECT().IsChannelPresent(chID).Return(true).AnyTimes()
+			channelRepo := mock_repository.NewMockChannelRepository(ctrl)
+			channelRepo.EXPECT().GetChannel(gomock.Any(), chID).Return(&model.Channel{ID: chID, Type: model.ChannelTypePublic}, nil)
 			tree.EXPECT().IsForceChannel(chID).Return(false).AnyTimes()
 			tree.EXPECT().GetChannelPath(chID).Return("general").AnyTimes()
 			cm := mock_channel.NewMockManager(ctrl)
@@ -391,7 +393,7 @@ func TestMessageCreatedNotification(t *testing.T) {
 
 			fcmClient := &recordingFCM{}
 			h, writer := startService(notificationDeps{
-				repo: testutils.EmptyTestRepository{UserRepository: userRepo, MessageRepository: msgRepo},
+				repo: testutils.EmptyTestRepository{UserRepository: userRepo, MessageRepository: msgRepo, ChannelRepository: channelRepo},
 				cm:   cm,
 				fcm:  fcmClient,
 				vm:   vm,
@@ -438,7 +440,8 @@ func TestMessageCreatedNotification(t *testing.T) {
 			m := &model.Message{ID: newID(), UserID: author.ID, ChannelID: chID, Text: "hi"}
 
 			tree := mock_channel.NewMockTree(ctrl)
-			tree.EXPECT().IsChannelPresent(chID).Return(false).AnyTimes()
+			channelRepo := mock_repository.NewMockChannelRepository(ctrl)
+			channelRepo.EXPECT().GetChannel(gomock.Any(), chID).Return(&model.Channel{ID: chID, Type: model.ChannelTypeDM}, nil)
 			tree.EXPECT().IsForceChannel(chID).Return(false).AnyTimes()
 			cm := mock_channel.NewMockManager(ctrl)
 			cm.EXPECT().PublicChannelTree(gomock.Any()).Return(tree).AnyTimes()
@@ -452,7 +455,7 @@ func TestMessageCreatedNotification(t *testing.T) {
 
 			fcmClient := &recordingFCM{}
 			h, writer := startService(notificationDeps{
-				repo: testutils.EmptyTestRepository{UserRepository: userRepo, MessageRepository: msgRepo},
+				repo: testutils.EmptyTestRepository{UserRepository: userRepo, MessageRepository: msgRepo, ChannelRepository: channelRepo},
 				cm:   cm,
 				fcm:  fcmClient,
 				vm:   vm,
@@ -491,43 +494,43 @@ func TestMessageCreatedNotification(t *testing.T) {
 // TestMessageUpdatedAndDeletedNotification メッセージ更新・削除時の Notification が正しく動いているかをテストする
 func TestMessageUpdatedAndDeletedNotification(t *testing.T) {
 	cases := []struct {
-		name      string
-		typeName  string
-		public    bool
-		makeEvent func(m *model.Message) hub.Message
-		want      []string
+		name        string
+		typeName    string
+		channelType model.ChannelType
+		makeEvent   func(m *model.Message) hub.Message
+		want        []string
 	}{
 		{
-			name:     "updated in public channel",
-			typeName: "MESSAGE_UPDATED",
-			public:   true,
+			name:        "updated in public channel",
+			typeName:    "MESSAGE_UPDATED",
+			channelType: model.ChannelTypePublic,
 			makeEvent: func(m *model.Message) hub.Message {
 				return messageUpdatedEvent(&model.Message{ID: m.ID, ChannelID: m.ChannelID}, m)
 			},
 			want: []string{"viewer", "timeline"},
 		},
 		{
-			name:     "updated in DM",
-			typeName: "MESSAGE_UPDATED",
-			public:   false,
+			name:        "updated in DM",
+			typeName:    "MESSAGE_UPDATED",
+			channelType: model.ChannelTypeDM,
 			makeEvent: func(m *model.Message) hub.Message {
 				return messageUpdatedEvent(&model.Message{ID: m.ID, ChannelID: m.ChannelID}, m)
 			},
 			want: []string{"viewer"},
 		},
 		{
-			name:      "deleted in public channel",
-			typeName:  "MESSAGE_DELETED",
-			public:    true,
-			makeEvent: func(m *model.Message) hub.Message { return messageDeletedEvent(m, nil) },
-			want:      []string{"viewer", "timeline"},
+			name:        "deleted in public channel",
+			typeName:    "MESSAGE_DELETED",
+			channelType: model.ChannelTypePublic,
+			makeEvent:   func(m *model.Message) hub.Message { return messageDeletedEvent(m, nil) },
+			want:        []string{"viewer", "timeline"},
 		},
 		{
-			name:      "deleted in DM",
-			typeName:  "MESSAGE_DELETED",
-			public:    false,
-			makeEvent: func(m *model.Message) hub.Message { return messageDeletedEvent(m, nil) },
-			want:      []string{"viewer"},
+			name:        "deleted in DM",
+			typeName:    "MESSAGE_DELETED",
+			channelType: model.ChannelTypeDM,
+			makeEvent:   func(m *model.Message) hub.Message { return messageDeletedEvent(m, nil) },
+			want:        []string{"viewer"},
 		},
 	}
 	for _, tc := range cases {
@@ -536,7 +539,7 @@ func TestMessageUpdatedAndDeletedNotification(t *testing.T) {
 				chID := newID()
 				m := &model.Message{ID: newID(), UserID: newID(), ChannelID: chID, Text: "edited"}
 				cm := mock_channel.NewMockManager(gomock.NewController(t))
-				cm.EXPECT().IsPublicChannel(gomock.Any(), chID).Return(tc.public)
+				cm.EXPECT().GetChannel(gomock.Any(), chID).Return(&model.Channel{ID: chID, Type: tc.channelType}, nil)
 
 				h, writer := startService(notificationDeps{cm: cm})
 				defer h.Close()
@@ -659,7 +662,7 @@ func TestMessagePinNotification(t *testing.T) {
 func TestChannelCreatedNotification(t *testing.T) {
 	t.Run("public channel", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			ch := &model.Channel{ID: newID(), Name: "general", IsPublic: true}
+			ch := &model.Channel{ID: newID(), Name: "general", Type: model.ChannelTypePublic}
 
 			h, writer := startService(notificationDeps{})
 			defer h.Close()
@@ -677,7 +680,7 @@ func TestChannelCreatedNotification(t *testing.T) {
 
 	t.Run("DM channel", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			ch := &model.Channel{ID: newID(), IsPublic: false}
+			ch := &model.Channel{ID: newID(), Type: model.ChannelTypeDM}
 			u1, u2 := newID(), newID()
 			cm := mock_channel.NewMockManager(gomock.NewController(t))
 			cm.EXPECT().GetDMChannelMembers(gomock.Any(), ch.ID).Return([]uuid.UUID{u1, u2}, nil)
@@ -718,7 +721,7 @@ func TestChannelUpdatedAndDeletedNotification(t *testing.T) {
 	for topic, wantType := range cases {
 		t.Run(topic+" public channel", func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				ch := &model.Channel{ID: newID(), IsPublic: true}
+				ch := &model.Channel{ID: newID(), Type: model.ChannelTypePublic}
 
 				h, writer := startService(notificationDeps{})
 				defer h.Close()
@@ -735,7 +738,7 @@ func TestChannelUpdatedAndDeletedNotification(t *testing.T) {
 		})
 		t.Run(topic+" DM channel", func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				ch := &model.Channel{ID: newID(), IsPublic: false}
+				ch := &model.Channel{ID: newID(), Type: model.ChannelTypeDM}
 				u := newID()
 				cm := mock_channel.NewMockManager(gomock.NewController(t))
 				cm.EXPECT().GetDMChannelMembers(gomock.Any(), ch.ID).Return([]uuid.UUID{u}, nil)
@@ -814,8 +817,10 @@ func TestMessageReadUntil(t *testing.T) {
 func TestChannelSubscribersChangedNotification(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		chID, subscriber := newID(), newID()
+		repo := mock_repository.NewMockChannelRepository(gomock.NewController(t))
+		repo.EXPECT().GetThreadIDs(gomock.Any(), chID).Return(nil, nil)
 
-		h, writer := startService(notificationDeps{})
+		h, writer := startService(notificationDeps{repo: testutils.EmptyTestRepository{ChannelRepository: repo}})
 		defer h.Close()
 		h.Publish(channelSubscribersChangedEvent(chID, []uuid.UUID{subscriber}))
 		synctest.Wait()
@@ -828,6 +833,44 @@ func TestChannelSubscribersChangedNotification(t *testing.T) {
 			fakeSession{key: "viewer", userID: newID(), viewing: chID},
 			fakeSession{key: "subscriber", userID: subscriber},
 			fakeSession{key: "other", userID: newID()}))
+	})
+}
+
+// ---- THREAD_CREATED / THREAD_UPDATED ----
+
+func TestThreadNotification(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h, writer := startService(notificationDeps{})
+		defer h.Close()
+
+		ch := &model.Channel{ID: newID(), ParentID: newID(), Type: model.ChannelTypeThread}
+		thread := &model.Thread{ChannelID: ch.ID, Channel: ch, MessageID: newID()}
+
+		event.Publish(h, event.ThreadCreatedPayload{ChannelID: ch.ID, Thread: thread})
+		event.Publish(h, event.ThreadUpdatedPayload{ChannelID: ch.ID, Thread: thread})
+		synctest.Wait()
+
+		messages := writer.snapshot()
+		require.Len(t, messages, 2)
+
+		want := map[string]string{
+			"id":              ch.ID.String(),
+			"parentChannelId": ch.ParentID.String(),
+			"parentMessageId": thread.MessageID.String(),
+		}
+
+		for _, eventType := range []string{"THREAD_CREATED", "THREAD_UPDATED"} {
+			matches := messagesOfType(messages, eventType)
+			require.Len(t, matches, 1, eventType)
+			msg := matches[0]
+
+			var body map[string]string
+			require.NoError(t, json.Unmarshal([]byte(msg.body), &body))
+			assert.Equal(t, want, body, eventType)
+
+			assert.True(t, msg.target(fakeSession{userID: newID(), viewing: ch.ParentID}))
+			assert.True(t, msg.target(fakeSession{userID: newID(), viewing: newID()}))
+		}
 	})
 }
 
@@ -1058,5 +1101,367 @@ func TestQallRoomStateChangedNotification(t *testing.T) {
 			"participants":[{"identity":"user_1","name":"User","joinedAt":"2026-11-04T09:00:00Z","canPublish":true}]
 		}]}`, messages[0].body)
 		assert.ElementsMatch(t, []string{"any"}, targetKeys(messages[0].target, fakeSession{key: "any", userID: newID()}))
+	})
+}
+
+type messageViewerTestSession struct {
+	ws.Session
+	channelID uuid.UUID
+}
+
+func (s messageViewerTestSession) ViewState() (uuid.UUID, viewer.State) {
+	return s.channelID, viewer.StateNone
+}
+
+func TestMessageChannelViewers(t *testing.T) {
+	t.Parallel()
+
+	channelID := uuid.Must(uuid.NewV7())
+	parentID := uuid.Must(uuid.NewV7())
+	otherID := uuid.Must(uuid.NewV7())
+
+	t.Run("public channel viewers only", func(t *testing.T) {
+		t.Parallel()
+
+		target := messageChannelViewers(&model.Channel{
+			ID:       channelID,
+			ParentID: parentID,
+			Type:     model.ChannelTypePublic,
+		})
+		assert.True(t, target(messageViewerTestSession{channelID: channelID}))
+		assert.False(t, target(messageViewerTestSession{channelID: parentID}))
+		assert.False(t, target(messageViewerTestSession{channelID: otherID}))
+		assert.False(t, target(messageViewerTestSession{channelID: uuid.Nil}))
+	})
+
+	t.Run("thread and parent channel viewers", func(t *testing.T) {
+		t.Parallel()
+
+		target := messageChannelViewers(&model.Channel{
+			ID:       channelID,
+			ParentID: parentID,
+			Type:     model.ChannelTypeThread,
+		})
+		assert.True(t, target(messageViewerTestSession{channelID: channelID}))
+		assert.True(t, target(messageViewerTestSession{channelID: parentID}))
+		assert.False(t, target(messageViewerTestSession{channelID: otherID}))
+		assert.False(t, target(messageViewerTestSession{channelID: uuid.Nil}))
+	})
+
+	t.Run("DM channel viewers only", func(t *testing.T) {
+		t.Parallel()
+
+		target := messageChannelViewers(&model.Channel{
+			ID:       channelID,
+			ParentID: parentID,
+			Type:     model.ChannelTypeDM,
+		})
+		assert.True(t, target(messageViewerTestSession{channelID: channelID}))
+		assert.False(t, target(messageViewerTestSession{channelID: parentID}))
+		assert.False(t, target(messageViewerTestSession{channelID: otherID}))
+		assert.False(t, target(messageViewerTestSession{channelID: uuid.Nil}))
+	})
+}
+
+type subscriptionTestSession struct {
+	ws.Session
+	userID    uuid.UUID
+	channelID uuid.UUID
+}
+
+func (s subscriptionTestSession) UserID() uuid.UUID { return s.userID }
+func (s subscriptionTestSession) ViewState() (uuid.UUID, viewer.State) {
+	return s.channelID, viewer.StateNone
+}
+
+func TestSubscriptionChangeTarget(t *testing.T) {
+	t.Parallel()
+
+	parent := uuid.Must(uuid.NewV4())
+	thread := uuid.Must(uuid.NewV4())
+	otherChannel := uuid.Must(uuid.NewV4())
+	changedUser := uuid.Must(uuid.NewV4())
+	otherUser := uuid.Must(uuid.NewV4())
+
+	checkTarget := func(t *testing.T, includeThreads bool, userID, viewedChannel uuid.UUID, want bool) {
+		t.Helper()
+
+		repo := mock_repository.NewMockChannelRepository(gomock.NewController(t))
+		if includeThreads {
+			repo.EXPECT().GetThreadIDs(gomock.Any(), parent).Return([]uuid.UUID{thread}, nil)
+		}
+
+		ns := &Service{repo: testutils.EmptyTestRepository{ChannelRepository: repo}, logger: zap.NewNop()}
+		target := subscriptionChangeTarget(ns, parent, []uuid.UUID{changedUser}, includeThreads)
+
+		assert.Equal(t, want, target(subscriptionTestSession{userID: userID, channelID: viewedChannel}))
+	}
+
+	t.Run("Parent viewer receives parent setting change", func(t *testing.T) {
+		t.Parallel()
+		checkTarget(t, true, otherUser, parent, true)
+	})
+
+	t.Run("Child thread viewer receives parent setting change", func(t *testing.T) {
+		t.Parallel()
+		checkTarget(t, true, otherUser, thread, true)
+	})
+
+	t.Run("Unrelated channel viewer does not receive parent setting change", func(t *testing.T) {
+		t.Parallel()
+		checkTarget(t, true, otherUser, otherChannel, false)
+	})
+
+	t.Run("Changed user receives event while viewing another channel", func(t *testing.T) {
+		t.Parallel()
+		checkTarget(t, true, changedUser, otherChannel, true)
+	})
+
+	t.Run("Thread setting change does not include child thread viewers", func(t *testing.T) {
+		t.Parallel()
+		checkTarget(t, false, otherUser, thread, false)
+	})
+
+	t.Run("Thread setting change includes its own viewers", func(t *testing.T) {
+		t.Parallel()
+		checkTarget(t, false, otherUser, parent, true)
+	})
+
+	t.Run("Thread lookup failure preserves original recipients", func(t *testing.T) {
+		t.Parallel()
+		repo := mock_repository.NewMockChannelRepository(gomock.NewController(t))
+		repo.EXPECT().GetThreadIDs(gomock.Any(), parent).Return(nil, errors.New("lookup failed"))
+
+		ns := &Service{repo: testutils.EmptyTestRepository{ChannelRepository: repo}, logger: zap.NewNop()}
+		target := subscriptionChangeTarget(ns, parent, []uuid.UUID{changedUser}, true)
+
+		assert.True(t, target(subscriptionTestSession{userID: otherUser, channelID: parent}))
+		assert.True(t, target(subscriptionTestSession{userID: changedUser, channelID: otherChannel}))
+		assert.False(t, target(subscriptionTestSession{userID: otherUser, channelID: otherChannel}))
+	})
+}
+
+type notificationTestRepository struct {
+	notifyCitation bool
+	*mock_repository.MockChannelRepository
+	*mock_repository.MockUserRepository
+	*mock_repository.MockMessageRepository
+	testutils.EmptyTestRepository
+}
+
+func (r *notificationTestRepository) GetNotifyCitation(context.Context, uuid.UUID) (bool, error) {
+	return r.notifyCitation, nil
+}
+
+type captureFCM struct {
+	fcm.Client
+	targets set.UUID
+	payload *fcm.Payload
+}
+
+func (c *captureFCM) Send(targets set.UUID, payload *fcm.Payload, _ bool) {
+	c.targets = targets
+	c.payload = payload
+}
+
+func TestMessageCreatedThread(t *testing.T) {
+	t.Parallel()
+	author := uuid.NewV3(uuid.Nil, "author")
+	subscriber := uuid.NewV3(uuid.Nil, "subscriber")
+
+	checkNotification := func(t *testing.T, userID uuid.UUID, notify, viewing, notifyExpected, markExpected bool) *fcm.Payload {
+		t.Helper()
+
+		ctrl := gomock.NewController(t)
+
+		repo := &notificationTestRepository{
+			MockChannelRepository: mock_repository.NewMockChannelRepository(ctrl),
+			MockUserRepository:    mock_repository.NewMockUserRepository(ctrl),
+			MockMessageRepository: mock_repository.NewMockMessageRepository(ctrl),
+		}
+		cm := mock_channel.NewMockManager(ctrl)
+		tree := mock_channel.NewMockTree(ctrl)
+
+		parent := uuid.NewV3(uuid.Nil, "parent")
+		thread := uuid.NewV3(uuid.Nil, "thread")
+		mid := uuid.NewV3(uuid.Nil, "mid")
+		m := &model.Message{ID: mid, ChannelID: thread, UserID: author}
+
+		cm.EXPECT().PublicChannelTree(gomock.Any()).Return(tree)
+		tree.EXPECT().IsForceChannel(thread).Return(false)
+		tree.EXPECT().GetChannelPath(parent).Return("general/sub")
+		ch := &model.Channel{ID: thread, ParentID: parent, Name: "discussion", Type: model.ChannelTypeThread}
+		repo.MockChannelRepository.EXPECT().GetChannel(gomock.Any(), thread).Return(ch, nil)
+		repo.MockUserRepository.EXPECT().GetUser(gomock.Any(), author, false).Return(&model.User{ID: author, Name: "author", Status: model.UserAccountStatusActive}, nil)
+
+		q := repository.UsersQuery{}.Active().NotBot()
+		notifyUsers := []uuid.UUID{}
+		if notify {
+			notifyUsers = append(notifyUsers, userID)
+		}
+		repo.MockUserRepository.EXPECT().GetUserIDs(gomock.Any(), q.ThreadSubscriberAtNotifyLevelOf(thread)).Return(notifyUsers, nil)
+		repo.MockUserRepository.EXPECT().GetUserIDs(gomock.Any(), q.ThreadSubscriberAtMarkLevelOf(thread)).Return([]uuid.UUID{userID}, nil)
+
+		unreads := map[uuid.UUID]bool{}
+		if markExpected {
+			unreads[userID] = false
+		}
+		repo.MockMessageRepository.EXPECT().SetMessageUnreads(gomock.Any(), unreads, mid).Return(nil)
+
+		h := hub.New()
+		defer h.Close()
+		vm := viewer.NewManager(h)
+		if viewing {
+			vm.SetViewer("viewing", "viewing", userID, thread, viewer.StateMonitoring)
+		}
+		push := &captureFCM{}
+		ns := &Service{repo: repo, cm: cm, logger: zap.NewNop(), fcm: push, vm: vm, messageWriter: &recordingWriter{}}
+
+		ev := messageCreatedEvent(m, &message.ParseResult{})
+		ev.Fields["thread"] = &model.Thread{ChannelID: thread, Channel: ch, MessageID: uuid.NewV3(uuid.Nil, "parentMessage")}
+		messageCreatedHandler(ns, ev)
+
+		if notifyExpected {
+			assert.Equal(t, set.UUIDSetFromArray([]uuid.UUID{userID}), push.targets)
+		} else {
+			assert.Empty(t, push.targets)
+		}
+
+		return push.payload
+	}
+
+	t.Run("Notify subscriber", func(t *testing.T) {
+		t.Parallel()
+		checkNotification(t, subscriber, true, false, true, true)
+	})
+
+	t.Run("Mark only subscriber", func(t *testing.T) {
+		t.Parallel()
+		checkNotification(t, subscriber, false, false, false, true)
+	})
+
+	t.Run("Exclude author", func(t *testing.T) {
+		t.Parallel()
+		checkNotification(t, author, true, false, false, false)
+	})
+
+	t.Run("Exclude viewer", func(t *testing.T) {
+		t.Parallel()
+		checkNotification(t, subscriber, true, true, false, false)
+	})
+
+	t.Run("Thread URL uses the parent path and channel ID", func(t *testing.T) {
+		t.Parallel()
+		payload := checkNotification(t, subscriber, true, false, true, true)
+		assert.Equal(t, "/channels/general/sub/"+uuid.NewV3(uuid.Nil, "thread").String(), payload.Path)
+		assert.Equal(t, "#general/sub/discussion", payload.Title)
+	})
+}
+
+func TestMessageCreatedThreadParentNotification(t *testing.T) {
+	t.Parallel()
+
+	author := uuid.NewV3(uuid.Nil, "author")
+	parentAuthor := &model.User{ID: uuid.NewV3(uuid.Nil, "parentAuthor"), Status: model.UserAccountStatusActive}
+	parentMessageID := uuid.NewV3(uuid.Nil, "parentMessage")
+
+	setupNotification := func(t *testing.T, parentUser *model.User, enabled bool) (*Service, *notificationTestRepository, *captureFCM, hub.Message) {
+		t.Helper()
+
+		ctrl := gomock.NewController(t)
+
+		repo := &notificationTestRepository{
+			notifyCitation:        enabled,
+			MockChannelRepository: mock_repository.NewMockChannelRepository(ctrl),
+			MockUserRepository:    mock_repository.NewMockUserRepository(ctrl),
+			MockMessageRepository: mock_repository.NewMockMessageRepository(ctrl),
+		}
+		cm := mock_channel.NewMockManager(ctrl)
+		tree := mock_channel.NewMockTree(ctrl)
+
+		thread := uuid.NewV3(uuid.Nil, "thread")
+		parent := uuid.NewV3(uuid.Nil, "parent")
+		m := &model.Message{ID: uuid.NewV3(uuid.Nil, "reply"), UserID: author, ChannelID: thread}
+
+		cm.EXPECT().PublicChannelTree(gomock.Any()).Return(tree)
+		tree.EXPECT().IsForceChannel(thread).Return(false)
+		tree.EXPECT().GetChannelPath(parent).Return("general")
+		ch := &model.Channel{ID: thread, ParentID: parent, Name: "discussion", Type: model.ChannelTypeThread}
+		repo.MockChannelRepository.EXPECT().GetChannel(gomock.Any(), thread).Return(ch, nil)
+
+		authorCalls := 1
+		if parentUser.ID == author {
+			authorCalls++
+		} else {
+			repo.MockUserRepository.EXPECT().GetUser(gomock.Any(), parentUser.ID, false).Return(parentUser, nil)
+		}
+		repo.MockUserRepository.EXPECT().GetUser(gomock.Any(), author, false).Return(&model.User{ID: author, Name: "author", Status: model.UserAccountStatusActive}, nil).Times(authorCalls)
+
+		q := repository.UsersQuery{}.Active().NotBot()
+		repo.MockUserRepository.EXPECT().GetUserIDs(gomock.Any(), q.ThreadSubscriberAtNotifyLevelOf(thread)).Return(nil, nil)
+		repo.MockUserRepository.EXPECT().GetUserIDs(gomock.Any(), q.ThreadSubscriberAtMarkLevelOf(thread)).Return(nil, nil)
+		repo.MockMessageRepository.EXPECT().GetMessageByID(gomock.Any(), parentMessageID).Return(&model.Message{ID: parentMessageID, UserID: parentUser.ID}, nil)
+
+		h := hub.New()
+		t.Cleanup(h.Close)
+		vm := viewer.NewManager(h)
+		push := &captureFCM{}
+		ns := &Service{repo: repo, cm: cm, logger: zap.NewNop(), fcm: push, vm: vm, messageWriter: &recordingWriter{}}
+		ev := messageCreatedEvent(m, &message.ParseResult{})
+		ev.Fields["thread"] = &model.Thread{ChannelID: thread, Channel: ch, MessageID: parentMessageID}
+		ev.Fields["is_first_thread_message"] = true
+
+		return ns, repo, push, ev
+	}
+
+	checkNotification := func(t *testing.T, ns *Service, repo *notificationTestRepository, push *captureFCM, ev hub.Message, notified, marked bool) {
+		t.Helper()
+
+		unreads := map[uuid.UUID]bool{}
+		if marked {
+			unreads[parentAuthor.ID] = true
+		}
+		repo.MockMessageRepository.EXPECT().SetMessageUnreads(gomock.Any(), unreads, ev.Fields["message"].(*model.Message).ID).Return(nil)
+
+		messageCreatedHandler(ns, ev)
+
+		if notified {
+			assert.Equal(t, set.UUIDSetFromArray([]uuid.UUID{parentAuthor.ID}), push.targets)
+		} else {
+			assert.Empty(t, push.targets)
+		}
+	}
+
+	t.Run("Notify parent author with citation notifications enabled", func(t *testing.T) {
+		t.Parallel()
+		ns, repo, push, ev := setupNotification(t, parentAuthor, true)
+		checkNotification(t, ns, repo, push, ev, true, true)
+		assert.Empty(t, ev.Fields["parse_result"].(*message.ParseResult).Citation)
+	})
+
+	t.Run("Mark parent author when citation notifications are disabled", func(t *testing.T) {
+		t.Parallel()
+		ns, repo, push, ev := setupNotification(t, parentAuthor, false)
+		checkNotification(t, ns, repo, push, ev, false, true)
+	})
+
+	t.Run("Exclude author", func(t *testing.T) {
+		t.Parallel()
+		ns, repo, push, ev := setupNotification(t, &model.User{ID: author, Status: model.UserAccountStatusActive}, true)
+		checkNotification(t, ns, repo, push, ev, false, false)
+	})
+
+	t.Run("Exclude viewer", func(t *testing.T) {
+		t.Parallel()
+		ns, repo, push, ev := setupNotification(t, parentAuthor, true)
+		ns.vm.SetViewer("parent", "parent", parentAuthor.ID, ev.Fields["message"].(*model.Message).ChannelID, viewer.StateMonitoring)
+		checkNotification(t, ns, repo, push, ev, false, false)
+	})
+
+	t.Run("Explicit parent citation is processed only once", func(t *testing.T) {
+		t.Parallel()
+		ns, repo, push, ev := setupNotification(t, parentAuthor, true)
+		ev.Fields["parse_result"].(*message.ParseResult).Citation = []uuid.UUID{parentMessageID}
+		checkNotification(t, ns, repo, push, ev, true, true)
 	})
 }

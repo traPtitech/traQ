@@ -11,9 +11,11 @@ import (
 
 // MessageCreatedPayload MessageCreated のペイロード
 type MessageCreatedPayload struct {
-	MessageID   uuid.UUID            `hub:"message_id"`
-	Message     *model.Message       `hub:"message"`
-	ParseResult *message.ParseResult `hub:"parse_result"`
+	MessageID            uuid.UUID            `hub:"message_id"`
+	Message              *model.Message       `hub:"message"`
+	Thread               *model.Thread        `hub:"thread"`                  // 投稿先のスレッド。Channel は設定済み。スレッド外では nil
+	IsFirstThreadMessage bool                 `hub:"is_first_thread_message"` // 投稿時にスレッド内に未削除のメッセージがなかった場合に true
+	ParseResult          *message.ParseResult `hub:"parse_result"`
 }
 
 func (MessageCreatedPayload) TopicName() string { return MessageCreated }

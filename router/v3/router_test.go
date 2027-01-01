@@ -28,6 +28,7 @@ import (
 	gorm2 "github.com/traPtitech/traQ/repository/gorm"
 	"github.com/traPtitech/traQ/router/extension"
 	"github.com/traPtitech/traQ/router/session"
+	"github.com/traPtitech/traQ/router/utils"
 	"github.com/traPtitech/traQ/service/channel"
 	"github.com/traPtitech/traQ/service/file"
 	"github.com/traPtitech/traQ/service/imaging"
@@ -36,6 +37,7 @@ import (
 	"github.com/traPtitech/traQ/service/rbac/role"
 	"github.com/traPtitech/traQ/service/search"
 	"github.com/traPtitech/traQ/utils/gormzap"
+	mutil "github.com/traPtitech/traQ/utils/message"
 	"github.com/traPtitech/traQ/utils/optional"
 	"github.com/traPtitech/traQ/utils/random"
 	"github.com/traPtitech/traQ/utils/storage"
@@ -85,7 +87,11 @@ func TestMain(m *testing.M) {
 		// テスト用データベース接続
 		engine, err := gorm.Open(mysql.New(mysql.Config{
 			DSNConfig: &dbConfig,
-		}))
+		}), &gorm.Config{
+			NowFunc: func() time.Time {
+				return time.Now().Truncate(time.Microsecond)
+			},
+		})
 		if err != nil {
 			panic(err)
 		}
@@ -142,6 +148,7 @@ func TestMain(m *testing.M) {
 			SessStore:      env.SessStore,
 			ChannelManager: env.CM,
 			MessageManager: env.MM,
+			Replacer:       mutil.NewReplacer(utils.NewReplaceMapper(repo, env.CM)),
 			FileManager:    env.FM,
 			Logger:         l,
 			Imaging:        env.IP,
@@ -306,6 +313,15 @@ func (env *Env) CreateSubchannel(t *testing.T, parent *model.Channel, name strin
 	require.NoError(t, err)
 	*parent = *newParent
 	return ch
+}
+
+// CreateThread 指定したチャンネルのメッセージからスレッドを作成します
+func (env *Env) CreateThread(t *testing.T, userID, channelID uuid.UUID) *model.Thread {
+	t.Helper()
+	parentMessage := env.CreateMessage(t, userID, channelID, rand)
+	thread, err := env.CM.CreateThreadChannel(context.TODO(), random.AlphaNumeric(20), parentMessage.GetID(), userID)
+	require.NoError(t, err)
+	return thread
 }
 
 // AddStar 指定したチャンネルをスターします

@@ -19,6 +19,7 @@ import (
 	"github.com/traPtitech/traQ/router/consts"
 	"github.com/traPtitech/traQ/router/extension/herror"
 	"github.com/traPtitech/traQ/router/utils"
+	"github.com/traPtitech/traQ/service/channel"
 	"github.com/traPtitech/traQ/service/file"
 	"github.com/traPtitech/traQ/service/message"
 	"github.com/traPtitech/traQ/service/rbac/permission"
@@ -77,7 +78,7 @@ func (r PostWebhooksRequest) ValidateWithContext(ctx context.Context) error {
 	return vd.ValidateStructWithContext(ctx, &r,
 		vd.Field(&r.Name, vd.Required, vd.RuneLength(1, 32)),
 		vd.Field(&r.Description, vd.Required, vd.RuneLength(1, 1000)),
-		vd.Field(&r.ChannelID, vd.Required, validator.NotNilUUID, utils.IsPublicChannelID),
+		vd.Field(&r.ChannelID, vd.Required, validator.NotNilUUID, utils.IsPublicOrThreadChannelID),
 		vd.Field(&r.Secret, vd.RuneLength(0, 50)),
 	)
 }
@@ -128,7 +129,7 @@ func (r PatchWebhookRequest) ValidateWithContext(ctx context.Context) error {
 	return vd.ValidateStructWithContext(ctx, &r,
 		vd.Field(&r.Name, validator.RequiredIfValid, vd.RuneLength(1, 32)),
 		vd.Field(&r.Description, validator.RequiredIfValid, vd.RuneLength(1, 1000)),
-		vd.Field(&r.ChannelID, validator.NotNilUUID, utils.IsPublicChannelID),
+		vd.Field(&r.ChannelID, validator.NotNilUUID, utils.IsPublicOrThreadChannelID),
 		vd.Field(&r.Secret, vd.RuneLength(0, 50)),
 		vd.Field(&r.OwnerID, validator.NotNilUUID, utils.IsActiveHumanUserID),
 	)
@@ -203,20 +204,29 @@ func (h *Handlers) PostWebhook(c *echo.Context) error {
 		channelID = id
 	}
 
-	// 投稿先チャンネル確認
-	if !h.ChannelManager.PublicChannelTree(ctx).IsChannelPresent(channelID) {
-		return herror.BadRequest("invalid channel")
+	// 投稿先チャンネルの存在確認
+	ch, err := h.ChannelManager.GetChannel(ctx, channelID)
+	if err != nil {
+		switch err {
+		case channel.ErrChannelNotFound:
+			return herror.NotFound("channel not found")
+		default:
+			return herror.InternalServerError(err)
+		}
+	}
+	if ch.IsDMChannel() {
+		return herror.NotFound("channel not found")
 	}
 
 	// 埋め込み変換
 	if isTrue(c.QueryParam("embed")) {
-		body = []byte(h.Replacer.Replace(string(body)))
+		body = []byte(h.Replacer.Replace(ctx, string(body)))
 	}
 
 	// メッセージ投稿
 	if _, err := h.MessageManager.Create(ctx, channelID, w.GetBotUserID(), string(body)); err != nil {
-		switch err {
-		case message.ErrChannelArchived:
+		switch {
+		case errors.Is(err, message.ErrChannelArchived):
 			return herror.BadRequest("the channel has been archived")
 		default:
 			return herror.InternalServerError(err)
@@ -256,20 +266,17 @@ func (h *Handlers) DeleteWebhookMessage(c *echo.Context) error {
 	if err != nil {
 		return err
 	}
-	botUserID := w.GetBotUserID()
-	messageUserID := m.GetUserID()
-
-	if botUserID == messageUserID {
-		if err := h.MessageManager.Delete(c.Request().Context(), m.GetID()); err != nil {
-			switch {
-			case errors.Is(err, message.ErrChannelArchived):
-				return herror.BadRequest("the channel of this message has been archived")
-			default:
-				return herror.InternalServerError(err)
-			}
-		}
-	} else {
+	if w.GetBotUserID() != m.GetUserID() {
 		return herror.Forbidden("you are not allowed to delete this message")
+	}
+
+	if err := h.MessageManager.Delete(c.Request().Context(), m.GetID()); err != nil {
+		switch {
+		case errors.Is(err, message.ErrChannelArchived):
+			return herror.BadRequest("the channel of this message has been archived")
+		default:
+			return herror.InternalServerError(err)
+		}
 	}
 
 	return c.NoContent(http.StatusNoContent)

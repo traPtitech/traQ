@@ -8,19 +8,58 @@ import (
 	"github.com/gofrs/uuid"
 
 	"github.com/traPtitech/traQ/model"
-	"github.com/traPtitech/traQ/repository"
+	"github.com/traPtitech/traQ/utils/optional"
 )
 
 var (
-	ErrChannelNotFound      = errors.New("channel not found")
-	ErrChannelNameConflicts = errors.New("channel name conflicts")
-	ErrInvalidChannelName   = errors.New("invalid channel name")
-	ErrInvalidChannelPath   = errors.New("invalid channel path")
-	ErrInvalidParentChannel = errors.New("invalid parent channel")
-	ErrTooDeepChannel       = errors.New("too deep channel")
-	ErrChannelArchived      = errors.New("channel archived")
-	ErrForcedNotification   = errors.New("forced notification channel")
-	ErrInvalidChannel       = errors.New("invalid channel")
+	ErrChannelNotFound       = errors.New("channel not found")
+	ErrChannelNameConflicts  = errors.New("channel name conflicts")
+	ErrInvalidChannelName    = errors.New("invalid channel name")
+	ErrInvalidChannelPath    = errors.New("invalid channel path")
+	ErrInvalidChannelType    = errors.New("invalid channel type")
+	ErrInvalidParentChannel  = errors.New("invalid parent channel")
+	ErrTooDeepChannel        = errors.New("too deep channel")
+	ErrChannelArchived       = errors.New("channel archived")
+	ErrForcedNotification    = errors.New("forced notification channel")
+	ErrInvalidChannel        = errors.New("invalid channel")
+	ErrChannelThreadParent   = errors.New("parent channel is a thread channel")
+	ErrParentMessageNotFound = errors.New("parent message not found")
+	ErrInvalidThreadSort     = errors.New("invalid thread sort order")
+	ErrThreadConflicts       = errors.New("thread conflict")
+)
+
+// UpdateChannelArgs はチャンネルの更新内容。
+type UpdateChannelArgs struct {
+	UpdaterID          uuid.UUID
+	Name               optional.Of[string]
+	Topic              optional.Of[string]
+	Visibility         optional.Of[bool]
+	ForcedNotification optional.Of[bool]
+	Parent             optional.Of[uuid.UUID]
+}
+
+// UpdateThreadArgs はスレッドの更新内容。
+type UpdateThreadArgs struct {
+	UpdaterID  uuid.UUID
+	Name       optional.Of[string]
+	Visibility optional.Of[bool]
+}
+
+// ThreadChannelsQuery は親チャンネル直下のスレッドの取得条件。
+type ThreadChannelsQuery struct {
+	ParentID        uuid.UUID
+	IncludeArchived bool
+	Limit           int
+	Offset          int
+	Sort            ThreadChannelSort
+}
+
+// ThreadChannelSort スレッドのソート順
+type ThreadChannelSort uint8
+
+const (
+	ThreadChannelSortCreatedAtDesc ThreadChannelSort = iota + 1
+	ThreadChannelSortCreatedAtAsc
 )
 
 type Manager interface {
@@ -28,9 +67,12 @@ type Manager interface {
 	GetChannelPathFromID(ctx context.Context, id uuid.UUID) string
 	GetChannelFromPath(ctx context.Context, path string) (*model.Channel, error)
 	CreatePublicChannel(ctx context.Context, name string, parent, creatorID uuid.UUID) (*model.Channel, error)
-	UpdateChannel(ctx context.Context, id uuid.UUID, args repository.UpdateChannelArgs) error
+	UpdateChannel(ctx context.Context, id uuid.UUID, args UpdateChannelArgs) error
 	PublicChannelTree(ctx context.Context) Tree
 
+	GetChannelSubscribers(ctx context.Context, channelID uuid.UUID) ([]uuid.UUID, error)
+	SetChannelSubscribers(ctx context.Context, channelID uuid.UUID, on []uuid.UUID, updaterID uuid.UUID) error
+	EditChannelSubscribers(ctx context.Context, channelID uuid.UUID, on, off []uuid.UUID, updaterID uuid.UUID) error
 	ChangeChannelSubscriptions(ctx context.Context, channelID uuid.UUID, subscriptions map[uuid.UUID]model.ChannelSubscribeLevel, keepOffLevel bool, updaterID uuid.UUID) error
 
 	ArchiveChannel(ctx context.Context, id uuid.UUID, updaterID uuid.UUID) error
@@ -40,8 +82,14 @@ type Manager interface {
 	GetDMChannelMembers(ctx context.Context, id uuid.UUID) ([]uuid.UUID, error)
 	GetDMChannelMapping(ctx context.Context, userID uuid.UUID) (map[uuid.UUID]uuid.UUID, error)
 
+	CreateThreadChannel(ctx context.Context, name string, parent, creatorID uuid.UUID) (*model.Thread, error)
+	GetThreadChannels(ctx context.Context, query ThreadChannelsQuery) ([]*model.Thread, error)
+	UpdateThread(ctx context.Context, id uuid.UUID, args UpdateThreadArgs) error
+
 	IsChannelAccessibleToUser(ctx context.Context, userID, channelID uuid.UUID) (bool, error)
+	IsArchivedChannel(ctx context.Context, id uuid.UUID) (bool, error)
 	IsPublicChannel(ctx context.Context, id uuid.UUID) bool
+	IsThreadChannel(ctx context.Context, id uuid.UUID) (bool, error)
 
 	// Wait マネージャーの処理の完了を待ちます
 	Wait()
