@@ -3861,6 +3861,7 @@ paths:
       tags:
         - webhook
       operationId: DeleteWebhookMessage
+      security: []
       parameters:
         - schema:
             type: string
@@ -3880,11 +3881,11 @@ paths:
         "403":
           description: |-
             Forbidden
-            メッセージを削除する権限がないか、WebhookにSecretが設定されていません。
+            WebhookにSecretが設定されていません。
         "404":
           description: |-
             Not Found
-            webhookまたはメッセージが見つかりません
+            Webhookが見つからないか、指定されたWebhookが投稿したメッセージが見つかりません。
   "/channels/{channelId}/events":
     parameters:
       - $ref: "#/components/parameters/channelIdInPath"
