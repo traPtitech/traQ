@@ -317,6 +317,34 @@ func TestHandlers_PlaySoundboardItem_KnownOnlyToLiveKit(t *testing.T) {
 	}
 }
 
+func TestHandlers_PlaySoundboardItem_NameOfAnotherUser(t *testing.T) {
+	t.Parallel()
+
+	env := Setup(t, common1)
+	user := env.CreateUser(t, rand)
+	info := &livekit.ParticipantInfo{
+		Identity: uuid.Must(uuid.NewV7()).String() + "_" + uuid.Must(uuid.NewV7()).String(),
+		Name:     user.GetID().String(),
+		State:    livekit.ParticipantInfo_ACTIVE,
+	}
+
+	for name, known := range map[string]bool{"known to traQ": true, "known only to LiveKit": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			roomID := uuid.Must(uuid.NewV4())
+			env.LiveKit.addRoom(roomID.String(), "", info)
+			if known {
+				env.QallRepo.AddParticipantToRoomState(&livekit.Room{Name: roomID.String()}, info)
+			}
+			env.R(t).POST("/api/v3/qall/soundboard/play").
+				WithCookie(session.CookieName, env.S(t, user.GetID())).
+				WithJSON(map[string]string{"soundId": uuid.Must(uuid.NewV7()).String(), "roomId": roomID.String()}).
+				Expect().
+				Status(http.StatusForbidden)
+		})
+	}
+}
+
 func TestHandlers_GetLiveKitToken_NormalizesTheRoomName(t *testing.T) {
 	t.Parallel()
 

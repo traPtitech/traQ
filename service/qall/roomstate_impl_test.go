@@ -203,6 +203,30 @@ func TestRepository_PublishesOutsideTheLock(t *testing.T) {
 	<-added
 }
 
+func TestRepository_PublishesInTheOrderOfTheChanges(t *testing.T) {
+	t.Parallel()
+
+	const rooms = 200
+	h := hub.New()
+	sub := h.Subscribe(rooms, event.QallRoomStateChanged)
+	r := NewRoomStateManager("", "", "", h).(*Repository)
+
+	var wg sync.WaitGroup
+	for range rooms {
+		wg.Go(func() { r.AddRoomState(RoomWithParticipants{RoomID: uuid.Must(uuid.NewV4())}) })
+	}
+	wg.Wait()
+	h.Close()
+
+	published := 0
+	for msg := range sub.Receiver {
+		count := len(msg.Fields["roomStates"].([]RoomWithParticipants))
+		assert.Greater(t, count, published)
+		published = count
+	}
+	assert.Equal(t, rooms, published)
+}
+
 func TestRepository_InitializeRoomStateMergesKnownRooms(t *testing.T) {
 	t.Parallel()
 

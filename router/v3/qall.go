@@ -179,9 +179,11 @@ func (h *Handlers) CreateSoundboardItem(c *echo.Context) error {
 }
 
 func (h *Handlers) isRoomParticipant(ctx context.Context, roomID uuid.UUID, userID uuid.UUID) (bool, error) {
+	// 名前は参加者が自分で変えられるので、Identityで判定する
+	identityPrefix := userID.String() + "_"
 	if roomState := h.QallRepo.GetRoomState(roomID.String()); roomState != nil {
 		for _, participant := range roomState.Participants {
-			if participant.Name == userID.String() {
+			if strings.HasPrefix(participant.Identity, identityPrefix) {
 				return true, nil
 			}
 		}
@@ -199,7 +201,7 @@ func (h *Handlers) isRoomParticipant(ctx context.Context, roomID uuid.UUID, user
 		return false, err
 	}
 	for _, participant := range participants {
-		if participant.Name == userID.String() {
+		if strings.HasPrefix(participant.Identity, identityPrefix) {
 			return true, nil
 		}
 	}
