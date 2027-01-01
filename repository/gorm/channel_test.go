@@ -2211,6 +2211,33 @@ func TestGormRepository_SubscribedChannelsScope(t *testing.T) {
 		}
 	}
 
+	t.Run("Stored inherit levels fall back to parent", func(t *testing.T) {
+		t.Parallel()
+		id := mustMakeUser(t, repo, rand, false).GetID()
+		parent := mustMakeChannel(t, repo, rand)
+		_, _, err := repo.ChangeChannelSubscription(ctx, parent.ID, repository.ChangeChannelSubscriptionArgs{
+			Subscription: map[uuid.UUID]model.ChannelSubscribeLevel{id: model.ChannelSubscribeLevelMark},
+		})
+		require.NoError(t, err)
+		root := mustMakeMessage(t, repo, id, parent.ID)
+		thread, err := repo.CreateThread(ctx, model.Channel{
+			Name: "inherited", ParentID: parent.ID, CreatorID: id, UpdaterID: id,
+		}, model.Thread{MessageID: root.ID})
+		require.NoError(t, err)
+
+		// setter は継承時に行を削除するため、明示的な継承レコードを直接作る。
+		db := getDB(repo).WithContext(ctx)
+		require.NoError(t, db.Create(&model.UserThreadSubscription{
+			UserID: id, ChannelID: thread.ChannelID, Level: model.ChannelSubscribeLevelInherit,
+		}).Error)
+		require.NoError(t, db.Create(&model.UserThreadSubscriptionDefault{
+			UserID: id, ChannelID: parent.ID, Level: model.ChannelSubscribeLevelInherit,
+		}).Error)
+		var ids []uuid.UUID
+		require.NoError(t, db.Model(&model.Channel{}).Scopes(subscribedChannelsScope(id)).Pluck("channels.id", &ids).Error)
+		assert.Contains(t, ids, thread.ChannelID)
+	})
+
 	t.Run("No stored settings", func(t *testing.T) {
 		t.Parallel()
 		checkSubscription(t, -1, -1, 0, false, false)

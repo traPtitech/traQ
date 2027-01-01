@@ -356,21 +356,7 @@ func subscribedChannelsScope(userID uuid.UUID) func(*gorm.DB) *gorm.DB {
 			ON channel_subscription.channel_id = channels.id AND channel_subscription.user_id = ?`,
 			userID)
 
-		// スレッドの通知設定
-		tx = tx.Joins(`LEFT JOIN user_thread_subscriptions thread_subscription
-			ON thread_subscription.channel_id = channels.id AND thread_subscription.user_id = ?`,
-			userID)
-
-		// スレッドのデフォルトの通知設定
-		tx = tx.Joins(`LEFT JOIN user_thread_subscription_defaults thread_default
-			ON thread_default.channel_id = channels.parent_id AND thread_default.user_id = ?`,
-			userID)
-
-		// 親チャンネルのとその通知設定。
-		tx = tx.Joins(`LEFT JOIN channels parent_channel
-			ON parent_channel.id = channels.parent_id AND parent_channel.deleted_at IS NULL`)
-		tx = tx.Joins(`LEFT JOIN users_subscribe_channels parent_subscription
-			ON parent_subscription.channel_id = parent_channel.id AND parent_subscription.user_id = ?`, userID)
+		tx = joinThreadSubscriptions(tx, userID)
 
 		// 通常チャンネル
 		channels := clause.Expr{
@@ -378,61 +364,77 @@ func subscribedChannelsScope(userID uuid.UUID) func(*gorm.DB) *gorm.DB {
 			Vars: []any{model.ChannelTypePublic},
 		}
 
-		// スレッド
 		threads := clause.Expr{
-			SQL: `channels.type = ? AND COALESCE(
-				thread_subscription.level,
-				thread_default.level,
-				CASE
-					WHEN parent_channel.is_forced = TRUE OR parent_subscription.notify = TRUE THEN 2
-					WHEN parent_subscription.mark = TRUE THEN 1
-					ELSE 0
-				END
-			) >= ?`,
-			Vars: []any{model.ChannelTypeThread, model.ChannelSubscribeLevelMark},
+			SQL:  "channels.type = ? AND ? >= ?",
+			Vars: []any{model.ChannelTypeThread, threadSubscriptionLevel(), model.ChannelSubscribeLevelMark},
 		}
-
 		return tx.Where(clause.Or(clause.And(channels), clause.And(threads)))
 	}
 }
 
+// userID は特定ユーザーの UUID または users.id 列。
+func joinThreadSubscriptions(tx *gorm.DB, userID any) *gorm.DB {
+	// スレッドの通知設定
+	tx = tx.Joins(`LEFT JOIN user_thread_subscriptions thread_subscription
+			ON thread_subscription.channel_id = channels.id AND thread_subscription.user_id = ?`,
+		userID)
+
+	// スレッドのデフォルトの通知設定
+	tx = tx.Joins(`LEFT JOIN user_thread_subscription_defaults thread_default
+			ON thread_default.channel_id = channels.parent_id AND thread_default.user_id = ?`,
+		userID)
+
+	// 親チャンネルとその通知設定。
+	tx = tx.Joins(`LEFT JOIN channels parent_channel
+			ON parent_channel.id = channels.parent_id AND parent_channel.deleted_at IS NULL`)
+	tx = tx.Joins(`LEFT JOIN users_subscribe_channels parent_subscription
+			ON parent_subscription.channel_id = parent_channel.id AND parent_subscription.user_id = ?`, userID)
+
+	return tx
+}
+
+// 個別設定、親のスレッド既定値、親の購読設定の順に解決する。継承は未設定と同じ扱い。
+func threadSubscriptionLevel() clause.Expr {
+	return gorm.Expr(`COALESCE(
+        NULLIF(thread_subscription.level, ?),
+        NULLIF(thread_default.level, ?),
+        CASE
+            WHEN parent_channel.is_forced = TRUE OR parent_subscription.notify = TRUE THEN ?
+            WHEN parent_subscription.mark = TRUE THEN ?
+            ELSE ?
+        END
+    )`, model.ChannelSubscribeLevelInherit, model.ChannelSubscribeLevelInherit,
+		model.ChannelSubscribeLevelMarkAndNotify, model.ChannelSubscribeLevelMark, model.ChannelSubscribeLevelNone)
+}
+
+func threadUsers(tx *gorm.DB, threadID uuid.UUID) *gorm.DB {
+	tx = tx.Model(&model.User{}).
+		Joins("JOIN channels ON channels.id = ? AND channels.type = ? AND channels.deleted_at IS NULL", threadID, model.ChannelTypeThread)
+	return joinThreadSubscriptions(tx, clause.Column{Table: "users", Name: "id"})
+}
+
 func threadSubscriberQuery(tx *gorm.DB, threadID uuid.UUID, minimum model.ChannelSubscribeLevel) *gorm.DB {
-	parentID := tx.Model(&model.Channel{}).Select("parent_id").
-		Where("id = ? AND type = ?", threadID, model.ChannelTypeThread)
-	nonInheritingThreadUsers := tx.Model(&model.UserThreadSubscription{}).
-		Select("user_id").Where("channel_id = ? AND level <> -1", threadID)
-	nonInheritingDefaultUsers := tx.Model(&model.UserThreadSubscriptionDefault{}).
-		Select("user_id").Where("channel_id = (?) AND level <> -1", parentID)
-	defaultSubscribers := tx.Model(&model.UserThreadSubscriptionDefault{}).
-		Select("user_id").Where("channel_id = (?) AND level >= ?", parentID, minimum)
-	parentSubscriptions := tx.Model(&model.UserSubscribeChannel{}).
-		Select("user_id").Where("channel_id = (?)", parentID)
+	return threadUsers(tx, threadID).Select("users.id AS user_id").
+		Where("? >= ?", threadSubscriptionLevel(), minimum)
+}
 
-	if minimum == model.ChannelSubscribeLevelMarkAndNotify {
-		parentSubscriptions = parentSubscriptions.Where("notify = ?", true)
-	} else {
-		parentSubscriptions = parentSubscriptions.Where("mark = ? OR notify = ?", true, true)
+// 作成者と親メッセージの投稿者が未購読なら未読管理を有効にする。
+func initializeThreadSubscriptions(tx *gorm.DB, threadID, creatorID, authorID uuid.UUID) ([]uuid.UUID, error) {
+	var ids []uuid.UUID
+	if err := threadUsers(tx, threadID).
+		Where("users.id IN ?", []uuid.UUID{creatorID, authorID}).
+		Where("? = ?", threadSubscriptionLevel(), model.ChannelSubscribeLevelNone).
+		Pluck("users.id", &ids).Error; err != nil {
+		return nil, err
 	}
-
-	forcedParent := tx.Model(&model.Channel{}).Select("id").
-		Where("id = (?) AND is_forced = ?", parentID, true)
-
-	// 1. スレッド個別の購読レベルを優先する。
-	individual := tx.Model(&model.UserThreadSubscription{}).
-		Select("user_id").Where("channel_id = ? AND level >= ?", threadID, minimum)
-
-	// 2. 個別設定が継承の場合、親チャンネルのスレッドのデフォルトの通知設定を使う。
-	defaults := tx.Model(&model.User{}).Select("id AS user_id").
-		Where("id NOT IN (?)", nonInheritingThreadUsers).
-		Where("id IN (?)", defaultSubscribers)
-
-	// 3. 両方が継承の場合、親チャンネルの購読設定（強制通知なら2）を使う。
-	parent := tx.Model(&model.User{}).Select("id AS user_id").
-		Where("id NOT IN (?)", nonInheritingThreadUsers).
-		Where("id NOT IN (?)", nonInheritingDefaultUsers).
-		Where("EXISTS (?) OR id IN (?)", forcedParent, parentSubscriptions)
-
-	return tx.Table("((?) UNION (?) UNION (?)) AS thread_subscribers", individual, defaults, parent).Select("user_id")
+	for _, id := range ids {
+		if err := tx.Create(&model.UserThreadSubscription{
+			UserID: id, ChannelID: threadID, Level: model.ChannelSubscribeLevelMark,
+		}).Error; err != nil {
+			return nil, err
+		}
+	}
+	return ids, nil
 }
 
 // ChangeThreadSubscription implements ChannelRepository interface.

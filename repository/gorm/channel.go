@@ -116,46 +116,10 @@ func (repo *Repository) CreateThread(ctx context.Context, ch model.Channel, th m
 			return err
 		}
 
-		users := set.UUID{}
-		users.Add(ch.CreatorID, oldMes.UserID)
-		users.Remove(uuid.Nil)
-		for userID := range users {
-			var defaults []model.UserThreadSubscriptionDefault
-			if err := tx.Where("user_id = ? AND channel_id = ?", userID, parent.ID).Find(&defaults).Error; err != nil {
-				return err
-			}
-
-			level := model.ChannelSubscribeLevel(-1)
-			if len(defaults) > 0 {
-				level = defaults[0].Level
-			}
-
-			if level == -1 {
-				if parent.IsForced {
-					continue
-				}
-
-				var subscriptions []model.UserSubscribeChannel
-				if err := tx.Where("user_id = ? AND channel_id = ?", userID, parent.ID).Find(&subscriptions).Error; err != nil {
-					return err
-				}
-
-				level = model.ChannelSubscribeLevelNone
-				if len(subscriptions) > 0 {
-					level = subscriptions[0].GetLevel()
-				}
-			}
-
-			if level != model.ChannelSubscribeLevelNone {
-				continue
-			}
-
-			if err := tx.Create(&model.UserThreadSubscription{
-				UserID: userID, ChannelID: ch.ID, Level: model.ChannelSubscribeLevelMark,
-			}).Error; err != nil {
-				return err
-			}
-			changed = append(changed, userID)
+		var err error
+		changed, err = initializeThreadSubscriptions(tx, ch.ID, ch.CreatorID, oldMes.UserID)
+		if err != nil {
+			return err
 		}
 		return tx.Scopes(messagePreloads).First(&newMes, "id = ?", th.MessageID).Error
 	})
