@@ -3867,7 +3867,7 @@ paths:
             type: string
           in: header
           name: X-TRAQ-Signature
-          description: 削除するメッセージのIDを、WebhookのSecretを鍵としてHMAC-SHA1で計算し、16進数にしたもの
+          description: 削除するメッセージのID(小文字・ハイフン付きのUUID文字列)を、WebhookのSecretを鍵としてHMAC-SHA1で計算し、16進数にしたもの
           required: true
       responses:
         "204":
