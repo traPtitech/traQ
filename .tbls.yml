@@ -386,3 +386,12 @@ comments:
     columnComments:
       user_id: ユーザーUUID
       notify_citation: メッセージ引用通知
+  - table: image_embedding_jobs
+    tableComment: 画像埋め込みジョブテーブル
+    columnComments:
+      job_id: ジョブUUID
+      message_id: メッセージUUID
+      file_id: ファイルUUID
+      status: ジョブ状態
+      created_at: 作成日時
+      updated_at: 更新日時
