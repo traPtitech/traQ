@@ -30,7 +30,13 @@ type SoundboardRepository interface {
 	// 成功した場合、サウンドボードアイテムの配列とnilを返します。
 	// DBによるエラーを返すことがあります。
 	GetAllSoundboardItems(ctx context.Context) ([]*model.SoundboardItem, error)
-	// GetSoundboardItem 指定したIDのユーザーが作成したサウンドボードアイテムを取得します
+	// GetSoundboardItem 指定したIDのサウンドボードアイテムを取得します
+	//
+	// 成功した場合、サウンドボードアイテムとnilを返します。
+	// 存在しなかった場合、ErrNotFoundを返します。
+	// DBによるエラーを返すことがあります。
+	GetSoundboardItem(ctx context.Context, soundID uuid.UUID) (*model.SoundboardItem, error)
+	// GetSoundboardByCreatorID 指定したIDのユーザーが作成したサウンドボードアイテムを取得します
 	//
 	// 成功した場合、サウンドボードアイテムとnilを返します。
 	// 存在しなかった場合、ErrNotFoundを返します。

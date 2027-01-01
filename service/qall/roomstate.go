@@ -80,8 +80,8 @@ type RoomStateManager interface {
 	// GetRoomsByLiveKitServer LiveKitサーバーからルーム一覧を取得
 	GetRoomsByLiveKitServer(ctx context.Context) (*livekit.ListRoomsResponse, error)
 
-	// GetParticipantsByLiveKitServer LiveKitサーバーから参加者一覧を取得
-	GetParticipantsByLiveKitServer(ctx context.Context, roomID string) (*livekit.ListParticipantsResponse, error)
+	// GetParticipantsByLiveKitServer LiveKitサーバーから、ルームに参加している人の一覧を取得
+	GetParticipantsByLiveKitServer(ctx context.Context, roomID string) ([]*livekit.ParticipantInfo, error)
 
 	// GetRoomsWithParticipantsByLiveKitServer LiveKitサーバーからルーム状態と参加者一覧を取得
 	GetRoomsWithParticipantsByLiveKitServer(ctx context.Context) ([]RoomWithParticipants, error)

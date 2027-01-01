@@ -54,6 +54,7 @@ func newService(repo repository.Repository, cm channel.Manager, mm message.Manag
 	}
 
 	service.startPresenceNotifications()
+	service.startQallRoomStateNotifications()
 	service.startConcurrentNotifications()
 	return service
 }

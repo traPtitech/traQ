@@ -10,7 +10,6 @@ import (
 	"mime/multipart"
 	"net/http"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -191,7 +190,7 @@ func (h *Handlers) isRoomParticipant(ctx context.Context, roomID uuid.UUID, user
 	if h.LiveKitHost == "" {
 		return false, nil
 	}
-	resp, err := h.QallRepo.GetParticipantsByLiveKitServer(ctx, roomID.String())
+	participants, err := h.QallRepo.GetParticipantsByLiveKitServer(ctx, roomID.String())
 	if err != nil {
 		var twErr twirp.Error
 		if errors.As(err, &twErr) && twErr.Code() == twirp.NotFound {
@@ -199,7 +198,7 @@ func (h *Handlers) isRoomParticipant(ctx context.Context, roomID uuid.UUID, user
 		}
 		return false, err
 	}
-	for _, participant := range resp.Participants {
+	for _, participant := range participants {
 		if participant.Name == userID.String() {
 			return true, nil
 		}
@@ -235,14 +234,6 @@ func (h *Handlers) PlaySoundboardItem(c *echo.Context) error {
 	ctx, cancel := context.WithTimeout(c.Request().Context(), 10*time.Second)
 	defer cancel()
 
-	items, err := h.Repo.GetAllSoundboardItems(ctx)
-	if err != nil {
-		return herror.InternalServerError(err)
-	}
-	if !slices.ContainsFunc(items, func(item *model.SoundboardItem) bool { return item.ID == soundID }) {
-		return herror.NotFound("sound not found")
-	}
-
 	userID := getRequestUserID(c)
 	isParticipant, err := h.isRoomParticipant(ctx, roomID, userID)
 	if err != nil {
@@ -252,12 +243,12 @@ func (h *Handlers) PlaySoundboardItem(c *echo.Context) error {
 		return herror.Forbidden("you are not a participant of the room")
 	}
 
-	audioURL, err := h.Soundboard.GetURL(soundID)
+	audioURL, err := h.Soundboard.GetURL(ctx, soundID)
 	if err != nil {
+		if errors.Is(err, qall.ErrSoundNotFound) {
+			return herror.NotFound("sound not found")
+		}
 		return herror.InternalServerError(err)
-	}
-	if audioURL == "" {
-		return herror.InternalServerError(errors.New("soundboard is not available with the current file storage"))
 	}
 
 	ingressClient := lksdk.NewIngressClient(h.LiveKitHost, h.LiveKitAPIKey, h.LiveKitAPISecret)
@@ -497,7 +488,7 @@ func (h *Handlers) GetLiveKitToken(c *echo.Context) error {
 	at := auth.NewAccessToken(h.LiveKitAPIKey, h.LiveKitAPISecret)
 	grant := &auth.VideoGrant{
 		RoomJoin:             true,
-		Room:                 room,
+		Room:                 roomID.String(),
 		CanPublish:           func(b bool) *bool { return &b }((!isWebinar || !isExistingRoom) || isAlreadyCanPublish),
 		CanPublishData:       func(b bool) *bool { return &b }(true),
 		CanUpdateOwnMetadata: func(b bool) *bool { return &b }(true),
@@ -528,7 +519,7 @@ func (h *Handlers) GetLiveKitToken(c *echo.Context) error {
 		}
 		lkclient := lksdk.NewRoomServiceClient(h.LiveKitHost, h.LiveKitAPIKey, h.LiveKitAPISecret)
 		_, err = lkclient.CreateRoom(c.Request().Context(), &livekit.CreateRoomRequest{
-			Name:     room,
+			Name:     roomID.String(),
 			Metadata: string(metadataStr),
 		})
 		if err != nil {
