@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"image/png"
@@ -19,6 +20,10 @@ import (
 
 // Restrict inputs to standalone video files, excluding playlists and manifests.
 const videoFormats = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,flv,mpeg,mpegts,mpegvideo,ogg,asf,mjpeg,h264,hevc,ivf,mxf,rm,dv,live_flv,av1,obu"
+
+const videoThumbnailTimeout = 30 * time.Second
+
+var errVideoThumbnailTimeout = errors.New("video thumbnail generation timed out")
 
 // IsVideoMIME reports whether a MIME type has a nonempty video subtype.
 func IsVideoMIME(mimeType string) bool {
@@ -50,11 +55,11 @@ func generateVideoThumbnail(ctx context.Context, src io.Reader, maxPixels int, m
 	if err := input.Close(); err != nil {
 		return nil, fmt.Errorf("failed to close temporary video file: %w", err)
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	cmdCtx, cancel := context.WithTimeout(ctx, videoThumbnailTimeout)
 	defer cancel()
 
 	// Inspect the encoded dimensions before starting thumbnail decoding.
-	probeCmd := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-format_whitelist", videoFormats, "-protocol_whitelist", "file",
+	probeCmd := exec.CommandContext(cmdCtx, "ffprobe", "-v", "error", "-format_whitelist", videoFormats, "-protocol_whitelist", "file",
 		"-max_pixels", strconv.Itoa(maxPixels), "-select_streams", "v:0",
 		"-show_entries", "stream=width,height", "-of", "json", inputPath)
 	var probeErrors bytes.Buffer
@@ -67,6 +72,9 @@ func generateVideoThumbnail(ctx context.Context, src io.Reader, maxPixels int, m
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
+		}
+		if errors.Is(cmdCtx.Err(), context.DeadlineExceeded) {
+			return nil, errVideoThumbnailTimeout
 		}
 		return nil, fmt.Errorf("failed to probe video dimensions: %w", err)
 	}
@@ -102,12 +110,15 @@ func generateVideoThumbnail(ctx context.Context, src io.Reader, maxPixels int, m
 			"vcodec":  "png",
 			"vframes": 1,
 		})
-	// Set the request context before WithOutput adds its context values.
-	stream.Context = ctx
+	// Set the command context before WithOutput adds its context values.
+	stream.Context = cmdCtx
 	err = stream.WithOutput(&output).WithErrorOutput(&stderr).Run()
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
+		}
+		if errors.Is(cmdCtx.Err(), context.DeadlineExceeded) {
+			return nil, errVideoThumbnailTimeout
 		}
 		return nil, fmt.Errorf("failed to decode second video frame: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
