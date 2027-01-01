@@ -251,8 +251,7 @@ func TestPostMessageRequest_Validate(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			r := PostMessageRequest{
-				Content: tt.fields.Content,
-				Embed:   tt.fields.Embed,
+				EditMessageRequest: EditMessageRequest{Content: tt.fields.Content, Embed: tt.fields.Embed},
 			}
 			if err := r.Validate(); (err != nil) != tt.wantErr {
 				t.Errorf("Validate() error = %v, wantErr %v", err, tt.wantErr)
@@ -300,7 +299,7 @@ func TestHandlers_EditMessage(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
 		e.PUT(path, m.GetID()).
-			WithJSON(&PostMessageRequest{Content: "po"}).
+			WithJSON(&EditMessageRequest{Content: "po"}).
 			Expect().
 			Status(http.StatusUnauthorized)
 	})
@@ -310,7 +309,7 @@ func TestHandlers_EditMessage(t *testing.T) {
 		e := env.R(t)
 		e.PUT(path, m.GetID()).
 			WithCookie(session.CookieName, s).
-			WithJSON(&PostMessageRequest{Content: ""}).
+			WithJSON(&EditMessageRequest{Content: ""}).
 			Expect().
 			Status(http.StatusBadRequest)
 	})
@@ -320,7 +319,7 @@ func TestHandlers_EditMessage(t *testing.T) {
 		e := env.R(t)
 		e.PUT(path, uuid.Must(uuid.NewV4())).
 			WithCookie(session.CookieName, s).
-			WithJSON(&PostMessageRequest{Content: "po"}).
+			WithJSON(&EditMessageRequest{Content: "po"}).
 			Expect().
 			Status(http.StatusNotFound)
 	})
@@ -404,7 +403,7 @@ func TestHandlers_EditMessage(t *testing.T) {
 			e := env.R(t)
 			e.PUT(path, tt.m.GetID()).
 				WithCookie(session.CookieName, s).
-				WithJSON(&PostMessageRequest{Content: "po", Embed: true}).
+				WithJSON(&EditMessageRequest{Content: "po", Embed: true}).
 				Expect().
 				Status(tt.expect)
 		})
@@ -1217,8 +1216,7 @@ func TestHandlers_PostMessage(t *testing.T) {
 	s := env.S(t, user.GetID())
 
 	req := &PostMessageRequest{
-		Content: "Hello, traP",
-		Embed:   true,
+		EditMessageRequest: EditMessageRequest{Content: "Hello, traP", Embed: true},
 	}
 
 	t.Run("not logged in", func(t *testing.T) {
@@ -1255,7 +1253,7 @@ func TestHandlers_PostMessage(t *testing.T) {
 		e := env.R(t)
 		e.POST(path, ch.ID).
 			WithCookie(session.CookieName, s).
-			WithJSON(&PostMessageRequest{Content: ""}).
+			WithJSON(&PostMessageRequest{}).
 			Expect().
 			Status(http.StatusBadRequest)
 	})
@@ -1368,8 +1366,7 @@ func TestHandlers_PostDirectMessage(t *testing.T) {
 	s := env.S(t, user.GetID())
 
 	req := &PostMessageRequest{
-		Content: "Hello, traP",
-		Embed:   true,
+		EditMessageRequest: EditMessageRequest{Content: "Hello, traP", Embed: true},
 	}
 
 	t.Run("not logged in", func(t *testing.T) {
@@ -1396,7 +1393,7 @@ func TestHandlers_PostDirectMessage(t *testing.T) {
 		e := env.R(t)
 		e.POST(path, user2.GetID()).
 			WithCookie(session.CookieName, s).
-			WithJSON(&PostMessageRequest{Content: ""}).
+			WithJSON(&PostMessageRequest{}).
 			Expect().
 			Status(http.StatusBadRequest)
 	})
@@ -1456,4 +1453,30 @@ func TestHandlers_PostDirectMessage(t *testing.T) {
 			messageEquals(t, m, obj)
 		}
 	})
+}
+
+func TestHandlers_MessageNonce(t *testing.T) {
+	t.Parallel()
+	env := Setup(t, common1)
+	e := env.R(t)
+	user := env.CreateUser(t, rand)
+	s := env.S(t, user.GetID())
+	ch := env.CreateChannel(t, rand)
+
+	const channelPath = "/api/v3/channels/{channelId}/messages"
+	const messagePath = "/api/v3/messages/{messageId}"
+	for _, nonce := range []string{"", "a b", "あ", strings.Repeat("a", 33)} {
+		e.POST(channelPath, ch.ID).WithCookie(session.CookieName, s).
+			WithJSON(map[string]string{"content": "test", "nonce": nonce}).
+			Expect().Status(http.StatusBadRequest)
+	}
+
+	nonce := strings.Repeat("aB0_", 8)
+	req := map[string]string{"content": "test", "nonce": nonce}
+	obj := e.POST(channelPath, ch.ID).WithCookie(session.CookieName, s).
+		WithJSON(req).Expect().Status(http.StatusCreated).JSON().Object()
+	obj.Value("content").String().IsEqual("test")
+	id := obj.Value("id").String().Raw()
+	e.PUT(messagePath, id).WithCookie(session.CookieName, s).
+		WithJSON(req).Expect().Status(http.StatusNoContent)
 }
