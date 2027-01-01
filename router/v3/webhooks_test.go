@@ -626,13 +626,13 @@ func TestHandlers_DeleteWebhookMessage(t *testing.T) {
 			Status(http.StatusNotFound)
 	})
 
-	t.Run("forbidden (message of another webhook)", func(t *testing.T) {
+	t.Run("not found (message of another webhook)", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
 		e.DELETE(path, wh2.GetID(), message.GetID()).
 			WithHeader("X-TRAQ-Signature", calcHMACSHA1(t, message.GetID().String(), wh2.GetSecret())).
 			Expect().
-			Status(http.StatusForbidden)
+			Status(http.StatusNotFound)
 	})
 
 	t.Run("archived channel", func(t *testing.T) {

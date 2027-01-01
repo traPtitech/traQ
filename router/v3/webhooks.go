@@ -293,17 +293,18 @@ func (h *Handlers) DeleteWebhookMessage(c *echo.Context) error {
 	botUserID := w.GetBotUserID()
 	messageUserID := m.GetUserID()
 
-	if botUserID == messageUserID {
-		if err := h.MessageManager.Delete(ctx, m.GetID()); err != nil {
-			switch {
-			case errors.Is(err, message.ErrChannelArchived):
-				return herror.BadRequest("the channel of this message has been archived")
-			default:
-				return herror.InternalServerError(err)
-			}
+	// 別のWebhookなどが投稿したメッセージの存在がステータスコードから漏れないように、403ではなく、メッセージがない場合と同じ404を返す。
+	if botUserID != messageUserID {
+		return herror.NotFound()
+	}
+
+	if err := h.MessageManager.Delete(ctx, m.GetID()); err != nil {
+		switch {
+		case errors.Is(err, message.ErrChannelArchived):
+			return herror.BadRequest("the channel of this message has been archived")
+		default:
+			return herror.InternalServerError(err)
 		}
-	} else {
-		return herror.Forbidden("you are not allowed to delete this message")
 	}
 
 	return c.NoContent(http.StatusNoContent)
