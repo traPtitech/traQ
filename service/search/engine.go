@@ -29,6 +29,8 @@ type Engine interface {
 	Available() bool
 	// Close 検索サービスを終了します
 	Close() error
+	// HandleImageWebhook embedding-serverからの画像埋め込みジョブ通知を処理します
+	HandleImageWebhook(ctx context.Context, jobID uuid.UUID) error
 }
 
 // Query 検索クエリ
