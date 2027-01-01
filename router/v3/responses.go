@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/traPtitech/traQ/model"
+	"github.com/traPtitech/traQ/service/message"
 	"github.com/traPtitech/traQ/utils/optional"
 
 	"github.com/gofrs/uuid"
@@ -430,36 +431,8 @@ func formatUserGroups(gs []*model.UserGroup) []*UserGroup {
 	return arr
 }
 
-// FileInfoOldThumbnail deprecated
-type FileInfoOldThumbnail struct {
-	Mime   string `json:"mime"`
-	Width  int    `json:"width,omitempty"`
-	Height int    `json:"height,omitempty"`
-}
-
-type FileInfoThumbnail struct {
-	Type   string `json:"type"`
-	Mime   string `json:"mime"`
-	Width  int    `json:"width,omitempty"`
-	Height int    `json:"height,omitempty"`
-}
-
-type FileInfo struct {
-	ID              uuid.UUID              `json:"id"`
-	Name            string                 `json:"name"`
-	Mime            string                 `json:"mime"`
-	Size            int64                  `json:"size"`
-	MD5             string                 `json:"md5"`
-	IsAnimatedImage bool                   `json:"isAnimatedImage"`
-	CreatedAt       time.Time              `json:"createdAt"`
-	Thumbnail       *FileInfoOldThumbnail  `json:"thumbnail"` // deprecated
-	ChannelID       optional.Of[uuid.UUID] `json:"channelId"`
-	UploaderID      optional.Of[uuid.UUID] `json:"uploaderId"`
-	Thumbnails      []FileInfoThumbnail    `json:"thumbnails"`
-}
-
-func formatFileInfo(meta model.File) *FileInfo {
-	fi := &FileInfo{
+func formatFileInfo(meta model.File) *message.FileInfo {
+	fi := &message.FileInfo{
 		ID:              meta.GetID(),
 		Name:            meta.GetFileName(),
 		Mime:            meta.GetMIMEType(),
@@ -471,16 +444,16 @@ func formatFileInfo(meta model.File) *FileInfo {
 		UploaderID:      meta.GetCreatorID(),
 	}
 	if ok, t := meta.GetThumbnail(model.ThumbnailTypeImage); ok {
-		fi.Thumbnail = &FileInfoOldThumbnail{
+		fi.Thumbnail = &message.FileInfoOldThumbnail{
 			Mime:   t.Mime,
 			Width:  t.Width,
 			Height: t.Height,
 		}
 	}
 	ts := meta.GetThumbnails()
-	fi.Thumbnails = make([]FileInfoThumbnail, len(ts))
+	fi.Thumbnails = make([]message.FileInfoThumbnail, len(ts))
 	for i, t := range ts {
-		fi.Thumbnails[i] = FileInfoThumbnail{
+		fi.Thumbnails[i] = message.FileInfoThumbnail{
 			Type:   t.Type.String(),
 			Mime:   t.Mime,
 			Width:  t.Width,
@@ -490,8 +463,8 @@ func formatFileInfo(meta model.File) *FileInfo {
 	return fi
 }
 
-func formatFileInfos(metas []model.File) []*FileInfo {
-	result := make([]*FileInfo, len(metas))
+func formatFileInfos(metas []model.File) []*message.FileInfo {
+	result := make([]*message.FileInfo, len(metas))
 	for i, meta := range metas {
 		result[i] = formatFileInfo(meta)
 	}

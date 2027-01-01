@@ -13,6 +13,7 @@ import (
 
 // FilesQuery GetFiles用クエリ
 type FilesQuery struct {
+	IDIn       optional.Of[[]uuid.UUID]
 	UploaderID optional.Of[uuid.UUID]
 	ChannelID  optional.Of[uuid.UUID]
 	Since      optional.Of[time.Time]

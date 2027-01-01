@@ -17,6 +17,9 @@ func (repo *Repository) GetFileMetas(ctx context.Context, q repository.FilesQuer
 		Where("files.type = ?", q.Type.String()).
 		Scopes(filePreloads)
 
+	if q.IDIn.Valid {
+		tx = tx.Where("files.id IN ?", q.IDIn.V)
+	}
 	if q.ChannelID.Valid {
 		if q.ChannelID.V == uuid.Nil {
 			tx = tx.Where("files.channel_id IS NULL")
