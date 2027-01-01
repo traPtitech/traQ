@@ -1660,12 +1660,9 @@ func TestManagerImpl_UpdateThread(t *testing.T) {
 		parent, err := cm.T.GetModel(cEK)
 		require.NoError(t, err)
 		parent.IsVisible = false
-		thread, err := cm.T.GetModel(cEKL)
-		require.NoError(t, err)
-		thread.IsVisible = false
+		thread := &model.Channel{ID: cEKL, ParentID: cEK, Type: model.ChannelTypeThread, Name: "thread", IsVisible: false}
 		cm.T.Lock()
 		cm.T.updateSingle(parent.ID, parent)
-		cm.T.updateSingle(thread.ID, thread)
 		cm.T.Unlock()
 
 		args := UpdateThreadArgs{
@@ -1689,12 +1686,9 @@ func TestManagerImpl_UpdateThread(t *testing.T) {
 		parent, err := cm.T.GetModel(cEK)
 		require.NoError(t, err)
 		parent.IsVisible = true
-		thread, err := cm.T.GetModel(cEKL)
-		require.NoError(t, err)
-		thread.IsVisible = false
+		thread := &model.Channel{ID: cEKL, ParentID: cEK, Type: model.ChannelTypeThread, Name: "thread", IsVisible: false}
 		cm.T.Lock()
 		cm.T.updateSingle(parent.ID, parent)
-		cm.T.updateSingle(thread.ID, thread)
 		cm.T.nodes[cEK].visibleThreadCount = 0
 		cm.T.nodes[cEK].totalThreadCount = 2
 		cm.T.Unlock()
@@ -1731,12 +1725,9 @@ func TestManagerImpl_UpdateThread(t *testing.T) {
 		parent, err := cm.T.GetModel(cEK)
 		require.NoError(t, err)
 		parent.IsVisible = false
-		thread, err := cm.T.GetModel(cEKL)
-		require.NoError(t, err)
-		thread.IsVisible = false
+		thread := &model.Channel{ID: cEKL, ParentID: cEK, Type: model.ChannelTypeThread, Name: "thread", IsVisible: false}
 		cm.T.Lock()
 		cm.T.updateSingle(parent.ID, parent)
-		cm.T.updateSingle(thread.ID, thread)
 		cm.T.Unlock()
 
 		args := UpdateThreadArgs{
@@ -1760,12 +1751,9 @@ func TestManagerImpl_UpdateThread(t *testing.T) {
 		parent, err := cm.T.GetModel(cEK)
 		require.NoError(t, err)
 		parent.IsVisible = true
-		thread, err := cm.T.GetModel(cEKL)
-		require.NoError(t, err)
-		thread.IsVisible = true
+		thread := &model.Channel{ID: cEKL, ParentID: cEK, Type: model.ChannelTypeThread, Name: "thread", IsVisible: true}
 		cm.T.Lock()
 		cm.T.updateSingle(parent.ID, parent)
-		cm.T.updateSingle(thread.ID, thread)
 		cm.T.nodes[cEK].visibleThreadCount = 1
 		cm.T.nodes[cEK].totalThreadCount = 2
 		cm.T.Unlock()
@@ -1802,12 +1790,9 @@ func TestManagerImpl_UpdateThread(t *testing.T) {
 		parent, err := cm.T.GetModel(cEK)
 		require.NoError(t, err)
 		parent.IsVisible = false
-		thread, err := cm.T.GetModel(cEKL)
-		require.NoError(t, err)
-		thread.IsVisible = false
+		thread := &model.Channel{ID: cEKL, ParentID: cEK, Type: model.ChannelTypeThread, Name: "thread", IsVisible: false}
 		cm.T.Lock()
 		cm.T.updateSingle(parent.ID, parent)
-		cm.T.updateSingle(thread.ID, thread)
 		cm.T.Unlock()
 
 		args := UpdateThreadArgs{
@@ -1831,12 +1816,9 @@ func TestManagerImpl_UpdateThread(t *testing.T) {
 		parent, err := cm.T.GetModel(cEK)
 		require.NoError(t, err)
 		parent.IsVisible = true
-		thread, err := cm.T.GetModel(cEKL)
-		require.NoError(t, err)
-		thread.IsVisible = false
+		thread := &model.Channel{ID: cEKL, ParentID: cEK, Type: model.ChannelTypeThread, Name: "thread", IsVisible: false}
 		cm.T.Lock()
 		cm.T.updateSingle(parent.ID, parent)
-		cm.T.updateSingle(thread.ID, thread)
 		cm.T.nodes[cEK].visibleThreadCount = 0
 		cm.T.nodes[cEK].totalThreadCount = 2
 		cm.T.Unlock()
@@ -2602,6 +2584,7 @@ func TestManagerImpl_GetChannelSubscribers(t *testing.T) {
 		cm := initCM(t, repo)
 		id := mustGenerateUUID()
 
+		repo.EXPECT().GetChannel(gomock.Any(), cEKL).Return(&model.Channel{ID: cEKL, Type: model.ChannelTypeThread}, nil)
 		repo.EXPECT().GetThreadSubscribers(gomock.Any(), cEKL).Return([]uuid.UUID{id}, nil)
 
 		users, err := cm.GetChannelSubscribers(context.Background(), cEKL)
@@ -2663,6 +2646,7 @@ func TestManagerImpl_GetChannelSubscribers(t *testing.T) {
 		cm := initCM(t, repo)
 		repoErr := errors.New("repository error")
 
+		repo.EXPECT().GetChannel(gomock.Any(), cEKL).Return(&model.Channel{ID: cEKL, Type: model.ChannelTypeThread}, nil)
 		repo.EXPECT().GetThreadSubscribers(gomock.Any(), cEKL).Return(nil, repoErr)
 
 		_, err := cm.GetChannelSubscribers(context.Background(), cEKL)
@@ -2701,6 +2685,7 @@ func TestManagerImpl_SetChannelSubscribers(t *testing.T) {
 		updater := mustGenerateUUID()
 		args := repository.ChangeChannelSubscriptionArgs{Subscription: map[uuid.UUID]model.ChannelSubscribeLevel{added: model.ChannelSubscribeLevelMarkAndNotify}, KeepOffLevel: true, Replace: true}
 
+		repo.EXPECT().GetChannel(gomock.Any(), cEKL).Return(&model.Channel{ID: cEKL, Type: model.ChannelTypeThread}, nil)
 		repo.EXPECT().ChangeThreadSubscription(gomock.Any(), cEKL, args).Return([]uuid.UUID{added}, []uuid.UUID{removed}, nil)
 		repo.EXPECT().RecordChannelEvent(gomock.Any(), cEKL, model.ChannelEventSubscribersChanged, model.ChannelEventDetail{"userId": updater, "on": []uuid.UUID{added}, "off": []uuid.UUID{removed}}, gomock.Any()).Return(nil)
 
@@ -2750,6 +2735,7 @@ func TestManagerImpl_SetChannelSubscribers(t *testing.T) {
 		cm := initCM(t, repo)
 		repoErr := errors.New("repository error")
 
+		repo.EXPECT().GetChannel(gomock.Any(), cEKL).Return(&model.Channel{ID: cEKL, Type: model.ChannelTypeThread}, nil)
 		repo.EXPECT().ChangeThreadSubscription(gomock.Any(), cEKL, gomock.Any()).Return(nil, nil, repoErr)
 
 		err := cm.SetChannelSubscribers(context.Background(), cEKL, nil, uuid.Nil)
@@ -2790,6 +2776,7 @@ func TestManagerImpl_EditChannelSubscribers(t *testing.T) {
 		updater := mustGenerateUUID()
 		args := repository.ChangeChannelSubscriptionArgs{Subscription: map[uuid.UUID]model.ChannelSubscribeLevel{added: model.ChannelSubscribeLevelMarkAndNotify, removed: model.ChannelSubscribeLevelNone}, KeepOffLevel: true}
 
+		repo.EXPECT().GetChannel(gomock.Any(), cEKL).Return(&model.Channel{ID: cEKL, Type: model.ChannelTypeThread}, nil)
 		repo.EXPECT().ChangeThreadSubscription(gomock.Any(), cEKL, args).Return([]uuid.UUID{added}, []uuid.UUID{removed}, nil)
 		repo.EXPECT().RecordChannelEvent(gomock.Any(), cEKL, model.ChannelEventSubscribersChanged, model.ChannelEventDetail{"userId": updater, "on": []uuid.UUID{added}, "off": []uuid.UUID{removed}}, gomock.Any()).Return(nil)
 
@@ -2839,6 +2826,7 @@ func TestManagerImpl_EditChannelSubscribers(t *testing.T) {
 		cm := initCM(t, repo)
 		repoErr := errors.New("repository error")
 
+		repo.EXPECT().GetChannel(gomock.Any(), cEKL).Return(&model.Channel{ID: cEKL, Type: model.ChannelTypeThread}, nil)
 		repo.EXPECT().ChangeThreadSubscription(gomock.Any(), cEKL, gomock.Any()).Return(nil, nil, repoErr)
 
 		err := cm.EditChannelSubscribers(context.Background(), cEKL, nil, nil, uuid.Nil)
