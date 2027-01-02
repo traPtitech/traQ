@@ -403,9 +403,9 @@ func TestHandlers_PatchRoomParticipants(t *testing.T) {
 	listenerSession := env.S(t, listener.GetID())
 
 	webinarID := env.CreateChannel(t, rand).ID
-	env.QallRepo.AddRoomState(qall.RoomStateFromLiveKit(webinarID, openedRoom(webinarID, webinarMetadata(t, owner.GetID()))))
+	env.LiveKit.addRoom(webinarID.String(), webinarMetadata(t, owner.GetID()), participantInfo(owner.GetID(), true))
 	normalID := env.CreateChannel(t, rand).ID
-	env.QallRepo.AddRoomState(qall.RoomStateFromLiveKit(normalID, openedRoom(normalID, `{"isWebinar":false}`)))
+	env.LiveKit.addRoom(normalID.String(), `{"isWebinar":false}`, participantInfo(owner.GetID(), true))
 
 	path := func(roomID uuid.UUID) string { return "/api/v3/qall/rooms/" + roomID.String() + "/participants" }
 	body := func(userID uuid.UUID, canPublish bool) any {
