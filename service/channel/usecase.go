@@ -3,7 +3,9 @@ package channel
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/gofrs/uuid"
 
@@ -62,35 +64,65 @@ const (
 	ThreadChannelSortCreatedAtAsc
 )
 
-type Usecase interface {
+type EventsQuery struct {
+	Channel   uuid.UUID
+	Since     optional.Of[time.Time]
+	Until     optional.Of[time.Time]
+	Inclusive bool
+	Limit     int
+	Offset    int
+	Asc       bool
+}
+
+// ReadChannelQuery は Until のメッセージを既読範囲に含める。
+type ReadChannelQuery struct {
+	ChannelID uuid.UUID
+	UserID    uuid.UUID
+	Until     optional.Of[uuid.UUID]
+}
+
+// Resolver provides shared channel lookups for background services.
+type Resolver interface {
 	GetChannel(ctx context.Context, id uuid.UUID) (*model.Channel, error)
 	GetChannelPathFromID(ctx context.Context, id uuid.UUID) string
 	GetChannelFromPath(ctx context.Context, path string) (*model.Channel, error)
+	GetDMChannelMembers(ctx context.Context, id uuid.UUID) ([]uuid.UUID, error)
+}
+
+type Usecase interface {
+	Resolver
 	CreatePublicChannel(ctx context.Context, name string, parent, creatorID uuid.UUID) (*model.Channel, error)
 	UpdateChannel(ctx context.Context, id uuid.UUID, args UpdateChannelArgs) error
-	PublicChannelTree(ctx context.Context) Tree
+	GetChannelEvents(ctx context.Context, query EventsQuery) ([]*model.ChannelEvent, bool, error)
+	ReadChannel(ctx context.Context, query ReadChannelQuery) error
+	GetUserUnreadChannels(ctx context.Context, userID uuid.UUID) ([]*model.UserUnreadChannel, error)
+	GetChannelStats(ctx context.Context, channelID uuid.UUID, excludeDeletedMessages bool) (*model.ChannelStats, error)
+	PublicChannelsJSON(ctx context.Context, includeArchivedThreads bool) json.RawMessage
+	GetChannelSubscriptions(ctx context.Context, userID uuid.UUID) ([]*model.UserSubscribeChannel, error)
+	GetThreadSubscriptionDefaults(ctx context.Context, userID uuid.UUID) ([]*model.UserThreadSubscriptionDefault, error)
+	GetThreadSubscriptions(ctx context.Context, userID uuid.UUID) ([]*model.UserThreadSubscription, error)
+	GetThreadSubscription(ctx context.Context, userID, channelID uuid.UUID) (*model.UserThreadSubscription, error)
+	SetThreadSubscription(ctx context.Context, userID, channelID uuid.UUID, level model.ChannelSubscribeLevel) error
+	SetThreadSubscriptionDefault(ctx context.Context, userID, channelID uuid.UUID, level model.ChannelSubscribeLevel) error
 
 	GetChannelSubscribers(ctx context.Context, channelID uuid.UUID) ([]uuid.UUID, error)
 	SetChannelSubscribers(ctx context.Context, channelID uuid.UUID, on []uuid.UUID, updaterID uuid.UUID) error
 	EditChannelSubscribers(ctx context.Context, channelID uuid.UUID, on, off []uuid.UUID, updaterID uuid.UUID) error
-	ChangeChannelSubscriptions(ctx context.Context, channelID uuid.UUID, subscriptions map[uuid.UUID]model.ChannelSubscribeLevel, keepOffLevel bool, updaterID uuid.UUID) error
-
-	ArchiveChannel(ctx context.Context, id uuid.UUID, updaterID uuid.UUID) error
-	UnarchiveChannel(ctx context.Context, id uuid.UUID, updaterID uuid.UUID) error
+	SetChannelSubscription(ctx context.Context, userID, channelID uuid.UUID, level model.ChannelSubscribeLevel) error
 
 	GetDMChannel(ctx context.Context, user1, user2 uuid.UUID) (*model.Channel, error)
-	GetDMChannelMembers(ctx context.Context, id uuid.UUID) ([]uuid.UUID, error)
 	GetDMChannelMapping(ctx context.Context, userID uuid.UUID) (map[uuid.UUID]uuid.UUID, error)
 
+	GetThread(ctx context.Context, id uuid.UUID) (*model.Thread, error)
+	GetThreadNames(ctx context.Context, parentID uuid.UUID) (map[string]uuid.UUID, error)
 	CreateThreadChannel(ctx context.Context, name string, parent, creatorID uuid.UUID) (*model.Thread, error)
 	GetThreadChannels(ctx context.Context, query ThreadChannelsQuery) ([]*model.Thread, error)
 	UpdateThread(ctx context.Context, id uuid.UUID, args UpdateThreadArgs) error
 
 	IsChannelAccessibleToUser(ctx context.Context, userID, channelID uuid.UUID) (bool, error)
-	IsArchivedChannel(ctx context.Context, id uuid.UUID) (bool, error)
 	IsPublicChannel(ctx context.Context, id uuid.UUID) bool
 	IsThreadChannel(ctx context.Context, id uuid.UUID) (bool, error)
 
-	// Wait マネージャーの処理の完了を待ちます
+	// Wait チャンネル履歴の記録完了を待ちます
 	Wait()
 }

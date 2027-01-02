@@ -658,7 +658,7 @@ func TestHandlers_CreateThreads(t *testing.T) {
 		parent := env.CreateChannel(t, rand)
 
 		msg := env.CreateMessage(t, user.GetID(), parent.ID, "parent")
-		require.NoError(t, env.CM.ArchiveChannel(ctx, parent.ID, user.GetID()))
+		require.NoError(t, env.CM.UpdateChannel(ctx, parent.ID, channelsvc.UpdateChannelArgs{Visibility: optional.From(false), UpdaterID: user.GetID()}))
 
 		env.R(t).POST(path).
 			WithCookie(session.CookieName, commonSession).
@@ -681,8 +681,8 @@ func TestHandlers_CreateThreads(t *testing.T) {
 			WithJSON(&PostThreadRequest{Name: "different-name", ParentMessageID: firstMessage.ID}).
 			Expect().
 			Status(http.StatusConflict)
-		var count int64
-		require.NoError(t, env.DB.Model(&model.Channel{}).Where("parent_id = ?", parent.ID).Count(&count).Error)
+		count, err := env.CountChildren(t.Context(), parent.ID)
+		require.NoError(t, err)
 		assert.EqualValues(t, 1, count)
 	})
 
@@ -702,8 +702,8 @@ func TestHandlers_CreateThreads(t *testing.T) {
 				Expect().
 				Status(http.StatusConflict)
 		}
-		var count int64
-		require.NoError(t, env.DB.Model(&model.Channel{}).Where("parent_id = ?", parent.ID).Count(&count).Error)
+		count, err := env.CountChildren(t.Context(), parent.ID)
+		require.NoError(t, err)
 		assert.EqualValues(t, 1, count)
 	})
 
@@ -724,8 +724,8 @@ func TestHandlers_CreateThreads(t *testing.T) {
 				Expect().
 				Status(http.StatusConflict)
 		}
-		var count int64
-		require.NoError(t, env.DB.Model(&model.Channel{}).Where("parent_id = ?", parent.ID).Count(&count).Error)
+		count, err := env.CountChildren(t.Context(), parent.ID)
+		require.NoError(t, err)
 		assert.EqualValues(t, 1, count)
 	})
 }
@@ -1045,7 +1045,7 @@ func TestHandlers_EditChannel(t *testing.T) {
 	unarchived := env.CreateChannel(t, rand)
 	dm := env.CreateDMChannel(t, admin.GetID(), user.GetID())
 	archived := env.CreateChannel(t, rand)
-	require.NoError(t, env.CM.ArchiveChannel(context.TODO(), archived.ID, admin.GetID()))
+	require.NoError(t, env.CM.UpdateChannel(context.TODO(), archived.ID, channelsvc.UpdateChannelArgs{Visibility: optional.From(false), UpdaterID: admin.GetID()}))
 
 	t.Run("not logged in", func(t *testing.T) {
 		t.Parallel()
@@ -1118,6 +1118,12 @@ func TestHandlers_EditChannel(t *testing.T) {
 			Expect().
 			Status(http.StatusNoContent)
 
+		stored, err := env.Repository.GetChannel(ctx, unarchived.ID)
+		require.NoError(t, err)
+		assert.Equal(t, admin.GetID(), stored.UpdaterID)
+		cached, err := env.CM.GetChannel(ctx, unarchived.ID)
+		require.NoError(t, err)
+		assert.Equal(t, admin.GetID(), cached.UpdaterID)
 		for _, id := range []uuid.UUID{unarchived.ID, child.ID, directThread.ChannelID, nestedThread.ChannelID} {
 			ch, err := env.CM.GetChannel(ctx, id)
 			require.NoError(t, err)
@@ -1180,7 +1186,7 @@ func TestHandlers_EditThread(t *testing.T) {
 		parentMessage := env.CreateMessage(t, user.GetID(), parent.ID, "parent")
 		thread, err := env.CM.CreateThreadChannel(ctx, "thread", parentMessage.ID, user.GetID())
 		require.NoError(t, err)
-		require.NoError(t, env.CM.ArchiveChannel(ctx, parent.ID, user.GetID()))
+		require.NoError(t, env.CM.UpdateChannel(ctx, parent.ID, channelsvc.UpdateChannelArgs{Visibility: optional.From(false), UpdaterID: user.GetID()}))
 
 		env.R(t).PATCH(path, thread.ChannelID).
 			WithCookie(session.CookieName, userSession).
@@ -1423,7 +1429,7 @@ func TestHandlers_EditChannelTopic(t *testing.T) {
 	dm := env.CreateDMChannel(t, user.GetID(), user2.GetID())
 	channel := env.CreateChannel(t, rand)
 	archived := env.CreateChannel(t, rand)
-	require.NoError(t, env.CM.ArchiveChannel(context.TODO(), archived.ID, user.GetID()))
+	require.NoError(t, env.CM.UpdateChannel(context.TODO(), archived.ID, channelsvc.UpdateChannelArgs{Visibility: optional.From(false), UpdaterID: user.GetID()}))
 	commonSession := env.S(t, user.GetID())
 
 	t.Run("not logged in", func(t *testing.T) {
@@ -1682,9 +1688,7 @@ func TestHandlers_GetChannelSubscribers(t *testing.T) {
 	user := env.CreateUser(t, rand)
 	user2 := env.CreateUser(t, rand)
 	channel := env.CreateChannel(t, rand)
-	err := env.CM.ChangeChannelSubscriptions(context.TODO(), channel.ID, map[uuid.UUID]model.ChannelSubscribeLevel{
-		user.GetID(): model.ChannelSubscribeLevelMarkAndNotify,
-	}, false, user.GetID())
+	err := env.CM.SetChannelSubscription(t.Context(), user.GetID(), channel.ID, model.ChannelSubscribeLevelMarkAndNotify)
 	require.NoError(t, err)
 	forced := env.CreateChannel(t, rand)
 	require.NoError(t, env.CM.UpdateChannel(context.TODO(), forced.ID, channelsvc.UpdateChannelArgs{ForcedNotification: optional.From(true)}))
@@ -1744,7 +1748,7 @@ func TestHandlers_GetChannelSubscribers(t *testing.T) {
 		t.Parallel()
 
 		thread := env.CreateThread(t, user.GetID(), channel.ID)
-		require.NoError(t, env.Repository.SetThreadSubscription(context.TODO(), user.GetID(), thread.ChannelID, -1))
+		require.NoError(t, env.CM.SetThreadSubscription(context.TODO(), user.GetID(), thread.ChannelID, -1))
 
 		obj := env.R(t).GET(path, thread.ChannelID).
 			WithCookie(session.CookieName, commonSession).
@@ -1768,9 +1772,7 @@ func TestHandlers_SetChannelSubscribers(t *testing.T) {
 	// user: none
 	// user2: mark and notify
 	channel := env.CreateChannel(t, rand)
-	err := env.CM.ChangeChannelSubscriptions(context.TODO(), channel.ID, map[uuid.UUID]model.ChannelSubscribeLevel{
-		user2.GetID(): model.ChannelSubscribeLevelMarkAndNotify,
-	}, false, user.GetID())
+	err := env.CM.SetChannelSubscription(t.Context(), user2.GetID(), channel.ID, model.ChannelSubscribeLevelMarkAndNotify)
 	require.NoError(t, err)
 	forced := env.CreateChannel(t, rand)
 	require.NoError(t, env.CM.UpdateChannel(context.TODO(), forced.ID, channelsvc.UpdateChannelArgs{ForcedNotification: optional.From(true)}))
@@ -1841,10 +1843,10 @@ func TestHandlers_SetChannelSubscribers(t *testing.T) {
 
 		parent := env.CreateChannel(t, rand)
 		thread := env.CreateThread(t, user.GetID(), parent.ID)
-		require.NoError(t, env.Repository.SetThreadSubscription(context.TODO(), user.GetID(), thread.ChannelID, 0))
+		require.NoError(t, env.CM.SetThreadSubscription(context.TODO(), user.GetID(), thread.ChannelID, 0))
 
 		// 親のデフォルトから通知されるuser2を外し、userを通知対象にする。
-		require.NoError(t, env.Repository.SetThreadSubscriptionDefault(context.TODO(), user2.GetID(), parent.ID, 2))
+		require.NoError(t, env.CM.SetThreadSubscriptionDefault(context.TODO(), user2.GetID(), parent.ID, 2))
 
 		env.R(t).PUT(path, thread.ChannelID).
 			WithCookie(session.CookieName, commonSession).
@@ -1876,13 +1878,14 @@ func TestHandlers_EditChannelSubscribers(t *testing.T) {
 	// user4: mark and notify
 	// user5: mark and notify
 	channel := env.CreateChannel(t, rand)
-	err := env.CM.ChangeChannelSubscriptions(context.TODO(), channel.ID, map[uuid.UUID]model.ChannelSubscribeLevel{
+	for id, level := range map[uuid.UUID]model.ChannelSubscribeLevel{
 		user2.GetID(): model.ChannelSubscribeLevelMark,
 		user3.GetID(): model.ChannelSubscribeLevelMarkAndNotify,
 		user4.GetID(): model.ChannelSubscribeLevelMarkAndNotify,
 		user5.GetID(): model.ChannelSubscribeLevelMarkAndNotify,
-	}, false, user.GetID())
-	require.NoError(t, err)
+	} {
+		require.NoError(t, env.CM.SetChannelSubscription(t.Context(), id, channel.ID, level))
+	}
 	forced := env.CreateChannel(t, rand)
 	require.NoError(t, env.CM.UpdateChannel(context.TODO(), forced.ID, channelsvc.UpdateChannelArgs{ForcedNotification: optional.From(true)}))
 	dm := env.CreateDMChannel(t, user.GetID(), user2.GetID())
@@ -1980,13 +1983,13 @@ func TestHandlers_EditChannelSubscribers(t *testing.T) {
 
 		parent := env.CreateChannel(t, rand)
 		thread := env.CreateThread(t, user.GetID(), parent.ID)
-		require.NoError(t, env.Repository.SetThreadSubscription(context.TODO(), user.GetID(), thread.ChannelID, 0))
+		require.NoError(t, env.CM.SetThreadSubscription(context.TODO(), user.GetID(), thread.ChannelID, 0))
 
 		// 親のデフォルトから通知されるuser2を外し、userを通知対象にする。
-		require.NoError(t, env.Repository.SetThreadSubscriptionDefault(context.TODO(), user2.GetID(), parent.ID, 2))
+		require.NoError(t, env.CM.SetThreadSubscriptionDefault(context.TODO(), user2.GetID(), parent.ID, 2))
 
 		// onとoffの両方に含まれるuser3は継承設定のままにする。
-		require.NoError(t, env.Repository.SetThreadSubscriptionDefault(context.TODO(), user3.GetID(), parent.ID, 2))
+		require.NoError(t, env.CM.SetThreadSubscriptionDefault(context.TODO(), user3.GetID(), parent.ID, 2))
 
 		env.R(t).PATCH(path, thread.ChannelID).
 			WithCookie(session.CookieName, commonSession).

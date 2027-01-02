@@ -12,8 +12,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/traPtitech/traQ/event"
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
+	"github.com/traPtitech/traQ/service/channel"
+	"github.com/traPtitech/traQ/utils/optional"
 )
 
 func isolatedEvents(t *testing.T) *eventRepo { return withEvents(t, repositories[common]) }
@@ -59,6 +62,46 @@ func TestTransactionScopeAndMessageCache(t *testing.T) {
 	fresh, err = r.GetMessageByID(ctx, msg.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "committed", fresh.Text)
+}
+
+func TestChannelPatchRollsBackArchiveOnThreadNameConflict(t *testing.T) {
+	t.Parallel()
+	r := isolatedEvents(t)
+	ctx := t.Context()
+	uid := mustMakeUser(t, r, rand, false).GetID()
+	parent := mustMakeChannel(t, r, rand)
+	cm := channelsForTest(t, r)
+	child, err := cm.CreatePublicChannel(ctx, "child", parent.ID, uid)
+	require.NoError(t, err)
+	msg := mustMakeMessage(t, r, uid, parent.ID)
+	_, err = cm.CreateThreadChannel(ctx, "taken", msg.ID, uid)
+	require.NoError(t, err)
+	reply := mustMakeMessage(t, r, uid, child.ID)
+	thread, err := cm.CreateThreadChannel(ctx, "child-thread", reply.ID, uid)
+	require.NoError(t, err)
+	sub := r.hub.Subscribe(4, event.ChannelUpdated, event.ThreadUpdated)
+	// A thread is absent from the public tree, so this conflict is detected
+	// by the database only after the archive statements have run.
+	args := channel.UpdateChannelArgs{UpdaterID: uid, Name: optional.From("taken"), Visibility: optional.From(false)}
+	require.ErrorIs(t, cm.UpdateChannel(ctx, child.ID, args), channel.ErrChannelNameConflicts)
+	assert.Empty(t, sub.Receiver)
+	for _, id := range []uuid.UUID{child.ID, thread.ChannelID} {
+		ch, err := r.GetChannel(ctx, id)
+		require.NoError(t, err)
+		assert.True(t, ch.IsVisible)
+	}
+	cached, err := cm.GetChannel(ctx, child.ID)
+	require.NoError(t, err)
+	assert.True(t, cached.IsVisible)
+	assert.EqualValues(t, 1, cached.VisibleThreadCount)
+	args.Name = optional.From("renamed")
+	require.NoError(t, cm.UpdateChannel(ctx, child.ID, args))
+	require.Len(t, sub.Receiver, 2)
+	cached, err = cm.GetChannel(ctx, child.ID)
+	require.NoError(t, err)
+	assert.False(t, cached.IsVisible)
+	assert.Equal(t, "renamed", cached.Name)
+	assert.EqualValues(t, 0, cached.VisibleThreadCount)
 }
 
 func TestTransactionRejectsForeignAndExpiredContexts(t *testing.T) {

@@ -11,7 +11,6 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/labstack/echo/v5"
 
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/consts"
 	"github.com/traPtitech/traQ/router/extension"
 	"github.com/traPtitech/traQ/router/extension/herror"
@@ -46,9 +45,8 @@ func (h *Handlers) GetChannels(c *echo.Context) error {
 		return extension.ServeJSONWithETag(c, res)
 	}
 
-	tree := h.ChannelUsecase.PublicChannelTree(ctx)
 	res = map[string]any{
-		"public": tree.CachedJSON(includeArchivedThreads),
+		"public": h.ChannelUsecase.PublicChannelsJSON(ctx, includeArchivedThreads),
 	}
 	if isTrue(c.QueryParam("include-dm")) {
 		mapping, err := h.ChannelUsecase.GetDMChannelMapping(ctx, getRequestUserID(c))
@@ -97,16 +95,16 @@ func (h *Handlers) CreateChannels(c *echo.Context) error {
 
 	ch, err := h.ChannelUsecase.CreatePublicChannel(ctx, req.Name, req.Parent.V, userID)
 	if err != nil {
-		switch err {
-		case channel.ErrChannelArchived:
+		switch {
+		case errors.Is(err, channel.ErrChannelArchived):
 			return herror.BadRequest("parent channel has been archived")
-		case channel.ErrInvalidChannelName:
+		case errors.Is(err, channel.ErrInvalidChannelName):
 			return herror.BadRequest("invalid channel name")
-		case channel.ErrInvalidParentChannel:
+		case errors.Is(err, channel.ErrInvalidParentChannel):
 			return herror.BadRequest("invalid parent channel")
-		case channel.ErrTooDeepChannel:
+		case errors.Is(err, channel.ErrTooDeepChannel):
 			return herror.BadRequest("channel depth limit exceeded")
-		case channel.ErrChannelNameConflicts:
+		case errors.Is(err, channel.ErrChannelNameConflicts):
 			return herror.Conflict("channel name conflicts")
 		default:
 			return herror.InternalServerError(err)
@@ -128,32 +126,29 @@ func (h *Handlers) CreateThreads(c *echo.Context) error {
 
 	th, err := h.ChannelUsecase.CreateThreadChannel(ctx, req.Name, req.ParentMessageID, userID)
 	if err != nil {
-		switch err {
-		case channel.ErrChannelArchived:
+		switch {
+		case errors.Is(err, channel.ErrChannelArchived):
 			return herror.BadRequest("parent channel has been archived")
-		case channel.ErrInvalidChannelName:
+		case errors.Is(err, channel.ErrInvalidChannelName):
 			return herror.BadRequest("invalid channel name")
-		case channel.ErrInvalidParentChannel:
+		case errors.Is(err, channel.ErrInvalidParentChannel):
 			return herror.BadRequest("invalid parent channel")
-		case channel.ErrChannelThreadParent:
+		case errors.Is(err, channel.ErrChannelThreadParent):
 			return herror.BadRequest("parent channel is a thread channel")
-		case channel.ErrTooDeepChannel:
+		case errors.Is(err, channel.ErrTooDeepChannel):
 			return herror.BadRequest("channel depth limit exceeded")
-		case channel.ErrChannelNameConflicts:
+		case errors.Is(err, channel.ErrChannelNameConflicts):
 			return herror.Conflict("channel name conflicts")
-		case channel.ErrParentMessageNotFound:
+		case errors.Is(err, channel.ErrParentMessageNotFound):
 			return herror.NotFound("parent message is not found")
-		case channel.ErrThreadConflicts:
+		case errors.Is(err, channel.ErrThreadConflicts):
 			return herror.Conflict("thread already exists for this message or channel name conflicts")
-		case channel.ErrChannelNotFound:
+		case errors.Is(err, channel.ErrChannelNotFound):
 			return herror.NotFound("parent channel not found")
 		default:
 			return herror.InternalServerError(err)
 		}
 	}
-
-	// TODO(refactor): スレッド作成と親メッセージのキャッシュ破棄をservice層にまとめる
-	h.MessageUsecase.InvalidateCache(req.ParentMessageID)
 
 	return c.JSON(http.StatusCreated, formatThreadChannel(th))
 }
@@ -189,16 +184,16 @@ func (h *Handlers) EditThread(c *echo.Context) error {
 		Visibility: visibility,
 	}
 	if err := h.ChannelUsecase.UpdateThread(ctx, channelID, args); err != nil {
-		switch err {
-		case channel.ErrChannelNotFound:
+		switch {
+		case errors.Is(err, channel.ErrChannelNotFound):
 			return herror.NotFound("thread not found")
-		case channel.ErrInvalidParentChannel:
+		case errors.Is(err, channel.ErrInvalidParentChannel):
 			return herror.BadRequest("invalid parent channel")
-		case channel.ErrInvalidChannelName:
+		case errors.Is(err, channel.ErrInvalidChannelName):
 			return herror.BadRequest("invalid channel name")
-		case channel.ErrChannelNameConflicts:
+		case errors.Is(err, channel.ErrChannelNameConflicts):
 			return herror.Conflict("channel name conflicts")
-		case channel.ErrInvalidChannelType:
+		case errors.Is(err, channel.ErrInvalidChannelType):
 			return herror.Conflict("invalid channel type")
 		default:
 			return herror.InternalServerError(err)
@@ -213,7 +208,7 @@ func (h *Handlers) GetChannel(c *echo.Context) error {
 	ch := getParamChannel(c)
 	res := formatChannel(ch, isTrue(c.QueryParam("include-archived-threads")))
 	if ch.IsThread() {
-		thread, err := h.Repo.GetThread(ctx, ch.ID)
+		thread, err := h.ChannelUsecase.GetThread(ctx, ch.ID)
 		if err != nil {
 			return herror.InternalServerError(err)
 		}
@@ -251,43 +246,27 @@ func (h *Handlers) EditChannel(c *echo.Context) error {
 		return err
 	}
 
-	if req.Archived.Valid {
-		if req.Archived.V {
-			if err := h.ChannelUsecase.ArchiveChannel(ctx, channelID, getRequestUserID(c)); err != nil {
-				switch err {
-				case channel.ErrInvalidChannel:
-					return herror.BadRequest("invalid channel id")
-				default:
-					return herror.InternalServerError(err)
-				}
-			}
-		} else {
-			if err := h.ChannelUsecase.UnarchiveChannel(ctx, channelID, getRequestUserID(c)); err != nil {
-				switch err {
-				case channel.ErrInvalidParentChannel:
-					return herror.BadRequest("the parent channel has been archived")
-				default:
-					return herror.InternalServerError(err)
-				}
-			}
-		}
-	}
-
 	args := channel.UpdateChannelArgs{
 		UpdaterID:          getRequestUserID(c),
 		Name:               req.Name,
+		Visibility:         optional.New(!req.Archived.V, req.Archived.Valid),
 		ForcedNotification: req.Force,
 		Parent:             req.Parent,
 	}
 	if err := h.ChannelUsecase.UpdateChannel(ctx, channelID, args); err != nil {
-		switch err {
-		case channel.ErrInvalidChannelName:
+		switch {
+		case errors.Is(err, channel.ErrInvalidChannelName):
 			return herror.BadRequest("invalid channel name")
-		case channel.ErrInvalidParentChannel:
+		case errors.Is(err, channel.ErrInvalidChannel):
+			return herror.BadRequest("invalid channel id")
+		case errors.Is(err, channel.ErrInvalidParentChannel):
+			if req.Archived.Valid && !req.Archived.V && !req.Parent.Valid {
+				return herror.BadRequest("the parent channel has been archived")
+			}
 			return herror.BadRequest("invalid parent channel")
-		case channel.ErrTooDeepChannel:
+		case errors.Is(err, channel.ErrTooDeepChannel):
 			return herror.BadRequest("channel depth limit exceeded")
-		case channel.ErrChannelNameConflicts:
+		case errors.Is(err, channel.ErrChannelNameConflicts):
 			return herror.Conflict("channel name conflicts")
 		default:
 			return herror.InternalServerError(err)
@@ -307,7 +286,7 @@ func (h *Handlers) GetChannelViewers(c *echo.Context) error {
 func (h *Handlers) GetChannelStats(c *echo.Context) error {
 	channelID := getParamAsUUID(c, consts.ParamChannelID)
 	excludeDeletedMessages := isTrue(c.QueryParam("exclude-deleted-messages"))
-	stats, err := h.Repo.GetChannelStats(c.Request().Context(), channelID, excludeDeletedMessages)
+	stats, err := h.ChannelUsecase.GetChannelStats(c.Request().Context(), channelID, excludeDeletedMessages)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -353,8 +332,8 @@ func (h *Handlers) EditChannelTopic(c *echo.Context) error {
 		UpdaterID: getRequestUserID(c),
 		Topic:     optional.From(req.Topic),
 	}); err != nil {
-		switch err {
-		case channel.ErrChannelArchived:
+		switch {
+		case errors.Is(err, channel.ErrChannelArchived):
 			return herror.BadRequest("channel has been archived")
 		default:
 			return herror.InternalServerError(err)
@@ -368,7 +347,7 @@ func (h *Handlers) EditChannelTopic(c *echo.Context) error {
 func (h *Handlers) GetChannelPins(c *echo.Context) error {
 	channelID := getParamAsUUID(c, consts.ParamChannelID)
 
-	pins, err := h.Repo.GetPinnedMessageByChannelID(c.Request().Context(), channelID)
+	pins, err := h.MessageUsecase.GetChannelPins(c.Request().Context(), channelID)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -395,8 +374,8 @@ func (q *channelEventsQuery) Validate() error {
 	)
 }
 
-func (q *channelEventsQuery) convert(cid uuid.UUID) repository.ChannelEventsQuery {
-	return repository.ChannelEventsQuery{
+func (q *channelEventsQuery) convert(cid uuid.UUID) channel.EventsQuery {
+	return channel.EventsQuery{
 		Since:     q.Since,
 		Until:     q.Until,
 		Inclusive: q.Inclusive,
@@ -416,7 +395,7 @@ func (h *Handlers) GetChannelEvents(c *echo.Context) error {
 		return err
 	}
 
-	events, more, err := h.Repo.GetChannelEvents(c.Request().Context(), req.convert(channelID))
+	events, more, err := h.ChannelUsecase.GetChannelEvents(c.Request().Context(), req.convert(channelID))
 	if err != nil {
 		return herror.InternalServerError(err)
 	}

@@ -6,6 +6,7 @@ package mock_channel
 
 import (
 	context "context"
+	json "encoding/json"
 	reflect "reflect"
 
 	uuid "github.com/gofrs/uuid"
@@ -13,6 +14,88 @@ import (
 	model "github.com/traPtitech/traQ/model"
 	channel "github.com/traPtitech/traQ/service/channel"
 )
+
+// MockResolver is a mock of Resolver interface.
+type MockResolver struct {
+	ctrl     *gomock.Controller
+	recorder *MockResolverMockRecorder
+}
+
+// MockResolverMockRecorder is the mock recorder for MockResolver.
+type MockResolverMockRecorder struct {
+	mock *MockResolver
+}
+
+// NewMockResolver creates a new mock instance.
+func NewMockResolver(ctrl *gomock.Controller) *MockResolver {
+	mock := &MockResolver{ctrl: ctrl}
+	mock.recorder = &MockResolverMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockResolver) EXPECT() *MockResolverMockRecorder {
+	return m.recorder
+}
+
+// GetChannel mocks base method.
+func (m *MockResolver) GetChannel(ctx context.Context, id uuid.UUID) (*model.Channel, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetChannel", ctx, id)
+	ret0, _ := ret[0].(*model.Channel)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetChannel indicates an expected call of GetChannel.
+func (mr *MockResolverMockRecorder) GetChannel(ctx, id interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChannel", reflect.TypeOf((*MockResolver)(nil).GetChannel), ctx, id)
+}
+
+// GetChannelFromPath mocks base method.
+func (m *MockResolver) GetChannelFromPath(ctx context.Context, path string) (*model.Channel, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetChannelFromPath", ctx, path)
+	ret0, _ := ret[0].(*model.Channel)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetChannelFromPath indicates an expected call of GetChannelFromPath.
+func (mr *MockResolverMockRecorder) GetChannelFromPath(ctx, path interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChannelFromPath", reflect.TypeOf((*MockResolver)(nil).GetChannelFromPath), ctx, path)
+}
+
+// GetChannelPathFromID mocks base method.
+func (m *MockResolver) GetChannelPathFromID(ctx context.Context, id uuid.UUID) string {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetChannelPathFromID", ctx, id)
+	ret0, _ := ret[0].(string)
+	return ret0
+}
+
+// GetChannelPathFromID indicates an expected call of GetChannelPathFromID.
+func (mr *MockResolverMockRecorder) GetChannelPathFromID(ctx, id interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChannelPathFromID", reflect.TypeOf((*MockResolver)(nil).GetChannelPathFromID), ctx, id)
+}
+
+// GetDMChannelMembers mocks base method.
+func (m *MockResolver) GetDMChannelMembers(ctx context.Context, id uuid.UUID) ([]uuid.UUID, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetDMChannelMembers", ctx, id)
+	ret0, _ := ret[0].([]uuid.UUID)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetDMChannelMembers indicates an expected call of GetDMChannelMembers.
+func (mr *MockResolverMockRecorder) GetDMChannelMembers(ctx, id interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetDMChannelMembers", reflect.TypeOf((*MockResolver)(nil).GetDMChannelMembers), ctx, id)
+}
 
 // MockUsecase is a mock of Usecase interface.
 type MockUsecase struct {
@@ -35,34 +118,6 @@ func NewMockUsecase(ctrl *gomock.Controller) *MockUsecase {
 // EXPECT returns an object that allows the caller to indicate expected use.
 func (m *MockUsecase) EXPECT() *MockUsecaseMockRecorder {
 	return m.recorder
-}
-
-// ArchiveChannel mocks base method.
-func (m *MockUsecase) ArchiveChannel(ctx context.Context, id, updaterID uuid.UUID) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ArchiveChannel", ctx, id, updaterID)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// ArchiveChannel indicates an expected call of ArchiveChannel.
-func (mr *MockUsecaseMockRecorder) ArchiveChannel(ctx, id, updaterID interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ArchiveChannel", reflect.TypeOf((*MockUsecase)(nil).ArchiveChannel), ctx, id, updaterID)
-}
-
-// ChangeChannelSubscriptions mocks base method.
-func (m *MockUsecase) ChangeChannelSubscriptions(ctx context.Context, channelID uuid.UUID, subscriptions map[uuid.UUID]model.ChannelSubscribeLevel, keepOffLevel bool, updaterID uuid.UUID) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ChangeChannelSubscriptions", ctx, channelID, subscriptions, keepOffLevel, updaterID)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// ChangeChannelSubscriptions indicates an expected call of ChangeChannelSubscriptions.
-func (mr *MockUsecaseMockRecorder) ChangeChannelSubscriptions(ctx, channelID, subscriptions, keepOffLevel, updaterID interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ChangeChannelSubscriptions", reflect.TypeOf((*MockUsecase)(nil).ChangeChannelSubscriptions), ctx, channelID, subscriptions, keepOffLevel, updaterID)
 }
 
 // CreatePublicChannel mocks base method.
@@ -95,6 +150,20 @@ func (mr *MockUsecaseMockRecorder) CreateThreadChannel(ctx, name, parent, creato
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateThreadChannel", reflect.TypeOf((*MockUsecase)(nil).CreateThreadChannel), ctx, name, parent, creatorID)
 }
 
+// EditChannelSubscribers mocks base method.
+func (m *MockUsecase) EditChannelSubscribers(ctx context.Context, channelID uuid.UUID, on, off []uuid.UUID, updaterID uuid.UUID) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "EditChannelSubscribers", ctx, channelID, on, off, updaterID)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// EditChannelSubscribers indicates an expected call of EditChannelSubscribers.
+func (mr *MockUsecaseMockRecorder) EditChannelSubscribers(ctx, channelID, on, off, updaterID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "EditChannelSubscribers", reflect.TypeOf((*MockUsecase)(nil).EditChannelSubscribers), ctx, channelID, on, off, updaterID)
+}
+
 // GetChannel mocks base method.
 func (m *MockUsecase) GetChannel(ctx context.Context, id uuid.UUID) (*model.Channel, error) {
 	m.ctrl.T.Helper()
@@ -108,6 +177,22 @@ func (m *MockUsecase) GetChannel(ctx context.Context, id uuid.UUID) (*model.Chan
 func (mr *MockUsecaseMockRecorder) GetChannel(ctx, id interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChannel", reflect.TypeOf((*MockUsecase)(nil).GetChannel), ctx, id)
+}
+
+// GetChannelEvents mocks base method.
+func (m *MockUsecase) GetChannelEvents(ctx context.Context, query channel.EventsQuery) ([]*model.ChannelEvent, bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetChannelEvents", ctx, query)
+	ret0, _ := ret[0].([]*model.ChannelEvent)
+	ret1, _ := ret[1].(bool)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
+}
+
+// GetChannelEvents indicates an expected call of GetChannelEvents.
+func (mr *MockUsecaseMockRecorder) GetChannelEvents(ctx, query interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChannelEvents", reflect.TypeOf((*MockUsecase)(nil).GetChannelEvents), ctx, query)
 }
 
 // GetChannelFromPath mocks base method.
@@ -139,6 +224,21 @@ func (mr *MockUsecaseMockRecorder) GetChannelPathFromID(ctx, id interface{}) *go
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChannelPathFromID", reflect.TypeOf((*MockUsecase)(nil).GetChannelPathFromID), ctx, id)
 }
 
+// GetChannelStats mocks base method.
+func (m *MockUsecase) GetChannelStats(ctx context.Context, channelID uuid.UUID, excludeDeletedMessages bool) (*model.ChannelStats, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetChannelStats", ctx, channelID, excludeDeletedMessages)
+	ret0, _ := ret[0].(*model.ChannelStats)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetChannelStats indicates an expected call of GetChannelStats.
+func (mr *MockUsecaseMockRecorder) GetChannelStats(ctx, channelID, excludeDeletedMessages interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChannelStats", reflect.TypeOf((*MockUsecase)(nil).GetChannelStats), ctx, channelID, excludeDeletedMessages)
+}
+
 // GetChannelSubscribers mocks base method.
 func (m *MockUsecase) GetChannelSubscribers(ctx context.Context, channelID uuid.UUID) ([]uuid.UUID, error) {
 	m.ctrl.T.Helper()
@@ -152,6 +252,21 @@ func (m *MockUsecase) GetChannelSubscribers(ctx context.Context, channelID uuid.
 func (mr *MockUsecaseMockRecorder) GetChannelSubscribers(ctx, channelID interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChannelSubscribers", reflect.TypeOf((*MockUsecase)(nil).GetChannelSubscribers), ctx, channelID)
+}
+
+// GetChannelSubscriptions mocks base method.
+func (m *MockUsecase) GetChannelSubscriptions(ctx context.Context, userID uuid.UUID) ([]*model.UserSubscribeChannel, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetChannelSubscriptions", ctx, userID)
+	ret0, _ := ret[0].([]*model.UserSubscribeChannel)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetChannelSubscriptions indicates an expected call of GetChannelSubscriptions.
+func (mr *MockUsecaseMockRecorder) GetChannelSubscriptions(ctx, userID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChannelSubscriptions", reflect.TypeOf((*MockUsecase)(nil).GetChannelSubscriptions), ctx, userID)
 }
 
 // GetDMChannel mocks base method.
@@ -199,6 +314,21 @@ func (mr *MockUsecaseMockRecorder) GetDMChannelMembers(ctx, id interface{}) *gom
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetDMChannelMembers", reflect.TypeOf((*MockUsecase)(nil).GetDMChannelMembers), ctx, id)
 }
 
+// GetThread mocks base method.
+func (m *MockUsecase) GetThread(ctx context.Context, id uuid.UUID) (*model.Thread, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetThread", ctx, id)
+	ret0, _ := ret[0].(*model.Thread)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetThread indicates an expected call of GetThread.
+func (mr *MockUsecaseMockRecorder) GetThread(ctx, id interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetThread", reflect.TypeOf((*MockUsecase)(nil).GetThread), ctx, id)
+}
+
 // GetThreadChannels mocks base method.
 func (m *MockUsecase) GetThreadChannels(ctx context.Context, query channel.ThreadChannelsQuery) ([]*model.Thread, error) {
 	m.ctrl.T.Helper()
@@ -214,6 +344,81 @@ func (mr *MockUsecaseMockRecorder) GetThreadChannels(ctx, query interface{}) *go
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetThreadChannels", reflect.TypeOf((*MockUsecase)(nil).GetThreadChannels), ctx, query)
 }
 
+// GetThreadNames mocks base method.
+func (m *MockUsecase) GetThreadNames(ctx context.Context, parentID uuid.UUID) (map[string]uuid.UUID, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetThreadNames", ctx, parentID)
+	ret0, _ := ret[0].(map[string]uuid.UUID)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetThreadNames indicates an expected call of GetThreadNames.
+func (mr *MockUsecaseMockRecorder) GetThreadNames(ctx, parentID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetThreadNames", reflect.TypeOf((*MockUsecase)(nil).GetThreadNames), ctx, parentID)
+}
+
+// GetThreadSubscription mocks base method.
+func (m *MockUsecase) GetThreadSubscription(ctx context.Context, userID, channelID uuid.UUID) (*model.UserThreadSubscription, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetThreadSubscription", ctx, userID, channelID)
+	ret0, _ := ret[0].(*model.UserThreadSubscription)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetThreadSubscription indicates an expected call of GetThreadSubscription.
+func (mr *MockUsecaseMockRecorder) GetThreadSubscription(ctx, userID, channelID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetThreadSubscription", reflect.TypeOf((*MockUsecase)(nil).GetThreadSubscription), ctx, userID, channelID)
+}
+
+// GetThreadSubscriptionDefaults mocks base method.
+func (m *MockUsecase) GetThreadSubscriptionDefaults(ctx context.Context, userID uuid.UUID) ([]*model.UserThreadSubscriptionDefault, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetThreadSubscriptionDefaults", ctx, userID)
+	ret0, _ := ret[0].([]*model.UserThreadSubscriptionDefault)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetThreadSubscriptionDefaults indicates an expected call of GetThreadSubscriptionDefaults.
+func (mr *MockUsecaseMockRecorder) GetThreadSubscriptionDefaults(ctx, userID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetThreadSubscriptionDefaults", reflect.TypeOf((*MockUsecase)(nil).GetThreadSubscriptionDefaults), ctx, userID)
+}
+
+// GetThreadSubscriptions mocks base method.
+func (m *MockUsecase) GetThreadSubscriptions(ctx context.Context, userID uuid.UUID) ([]*model.UserThreadSubscription, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetThreadSubscriptions", ctx, userID)
+	ret0, _ := ret[0].([]*model.UserThreadSubscription)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetThreadSubscriptions indicates an expected call of GetThreadSubscriptions.
+func (mr *MockUsecaseMockRecorder) GetThreadSubscriptions(ctx, userID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetThreadSubscriptions", reflect.TypeOf((*MockUsecase)(nil).GetThreadSubscriptions), ctx, userID)
+}
+
+// GetUserUnreadChannels mocks base method.
+func (m *MockUsecase) GetUserUnreadChannels(ctx context.Context, userID uuid.UUID) ([]*model.UserUnreadChannel, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetUserUnreadChannels", ctx, userID)
+	ret0, _ := ret[0].([]*model.UserUnreadChannel)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetUserUnreadChannels indicates an expected call of GetUserUnreadChannels.
+func (mr *MockUsecaseMockRecorder) GetUserUnreadChannels(ctx, userID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetUserUnreadChannels", reflect.TypeOf((*MockUsecase)(nil).GetUserUnreadChannels), ctx, userID)
+}
+
 // IsChannelAccessibleToUser mocks base method.
 func (m *MockUsecase) IsChannelAccessibleToUser(ctx context.Context, userID, channelID uuid.UUID) (bool, error) {
 	m.ctrl.T.Helper()
@@ -227,21 +432,6 @@ func (m *MockUsecase) IsChannelAccessibleToUser(ctx context.Context, userID, cha
 func (mr *MockUsecaseMockRecorder) IsChannelAccessibleToUser(ctx, userID, channelID interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "IsChannelAccessibleToUser", reflect.TypeOf((*MockUsecase)(nil).IsChannelAccessibleToUser), ctx, userID, channelID)
-}
-
-// IsArchivedChannel mocks base method.
-func (m *MockUsecase) IsArchivedChannel(ctx context.Context, id uuid.UUID) (bool, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "IsArchivedChannel", ctx, id)
-	ret0, _ := ret[0].(bool)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// IsArchivedChannel indicates an expected call of IsArchivedChannel.
-func (mr *MockUsecaseMockRecorder) IsArchivedChannel(ctx, id interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "IsArchivedChannel", reflect.TypeOf((*MockUsecase)(nil).IsArchivedChannel), ctx, id)
 }
 
 // IsPublicChannel mocks base method.
@@ -273,32 +463,88 @@ func (mr *MockUsecaseMockRecorder) IsThreadChannel(ctx, id interface{}) *gomock.
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "IsThreadChannel", reflect.TypeOf((*MockUsecase)(nil).IsThreadChannel), ctx, id)
 }
 
-// PublicChannelTree mocks base method.
-func (m *MockUsecase) PublicChannelTree(ctx context.Context) channel.Tree {
+// PublicChannelsJSON mocks base method.
+func (m *MockUsecase) PublicChannelsJSON(ctx context.Context, includeArchivedThreads bool) json.RawMessage {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "PublicChannelTree", ctx)
-	ret0, _ := ret[0].(channel.Tree)
+	ret := m.ctrl.Call(m, "PublicChannelsJSON", ctx, includeArchivedThreads)
+	ret0, _ := ret[0].(json.RawMessage)
 	return ret0
 }
 
-// PublicChannelTree indicates an expected call of PublicChannelTree.
-func (mr *MockUsecaseMockRecorder) PublicChannelTree(ctx interface{}) *gomock.Call {
+// PublicChannelsJSON indicates an expected call of PublicChannelsJSON.
+func (mr *MockUsecaseMockRecorder) PublicChannelsJSON(ctx, includeArchivedThreads interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PublicChannelTree", reflect.TypeOf((*MockUsecase)(nil).PublicChannelTree), ctx)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PublicChannelsJSON", reflect.TypeOf((*MockUsecase)(nil).PublicChannelsJSON), ctx, includeArchivedThreads)
 }
 
-// UnarchiveChannel mocks base method.
-func (m *MockUsecase) UnarchiveChannel(ctx context.Context, id, updaterID uuid.UUID) error {
+// ReadChannel mocks base method.
+func (m *MockUsecase) ReadChannel(ctx context.Context, query channel.ReadChannelQuery) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "UnarchiveChannel", ctx, id, updaterID)
+	ret := m.ctrl.Call(m, "ReadChannel", ctx, query)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
-// UnarchiveChannel indicates an expected call of UnarchiveChannel.
-func (mr *MockUsecaseMockRecorder) UnarchiveChannel(ctx, id, updaterID interface{}) *gomock.Call {
+// ReadChannel indicates an expected call of ReadChannel.
+func (mr *MockUsecaseMockRecorder) ReadChannel(ctx, query interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UnarchiveChannel", reflect.TypeOf((*MockUsecase)(nil).UnarchiveChannel), ctx, id, updaterID)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReadChannel", reflect.TypeOf((*MockUsecase)(nil).ReadChannel), ctx, query)
+}
+
+// SetChannelSubscribers mocks base method.
+func (m *MockUsecase) SetChannelSubscribers(ctx context.Context, channelID uuid.UUID, on []uuid.UUID, updaterID uuid.UUID) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SetChannelSubscribers", ctx, channelID, on, updaterID)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// SetChannelSubscribers indicates an expected call of SetChannelSubscribers.
+func (mr *MockUsecaseMockRecorder) SetChannelSubscribers(ctx, channelID, on, updaterID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetChannelSubscribers", reflect.TypeOf((*MockUsecase)(nil).SetChannelSubscribers), ctx, channelID, on, updaterID)
+}
+
+// SetChannelSubscription mocks base method.
+func (m *MockUsecase) SetChannelSubscription(ctx context.Context, userID, channelID uuid.UUID, level model.ChannelSubscribeLevel) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SetChannelSubscription", ctx, userID, channelID, level)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// SetChannelSubscription indicates an expected call of SetChannelSubscription.
+func (mr *MockUsecaseMockRecorder) SetChannelSubscription(ctx, userID, channelID, level interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetChannelSubscription", reflect.TypeOf((*MockUsecase)(nil).SetChannelSubscription), ctx, userID, channelID, level)
+}
+
+// SetThreadSubscription mocks base method.
+func (m *MockUsecase) SetThreadSubscription(ctx context.Context, userID, channelID uuid.UUID, level model.ChannelSubscribeLevel) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SetThreadSubscription", ctx, userID, channelID, level)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// SetThreadSubscription indicates an expected call of SetThreadSubscription.
+func (mr *MockUsecaseMockRecorder) SetThreadSubscription(ctx, userID, channelID, level interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetThreadSubscription", reflect.TypeOf((*MockUsecase)(nil).SetThreadSubscription), ctx, userID, channelID, level)
+}
+
+// SetThreadSubscriptionDefault mocks base method.
+func (m *MockUsecase) SetThreadSubscriptionDefault(ctx context.Context, userID, channelID uuid.UUID, level model.ChannelSubscribeLevel) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SetThreadSubscriptionDefault", ctx, userID, channelID, level)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// SetThreadSubscriptionDefault indicates an expected call of SetThreadSubscriptionDefault.
+func (mr *MockUsecaseMockRecorder) SetThreadSubscriptionDefault(ctx, userID, channelID, level interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetThreadSubscriptionDefault", reflect.TypeOf((*MockUsecase)(nil).SetThreadSubscriptionDefault), ctx, userID, channelID, level)
 }
 
 // UpdateChannel mocks base method.
@@ -339,32 +585,4 @@ func (m *MockUsecase) Wait() {
 func (mr *MockUsecaseMockRecorder) Wait() *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Wait", reflect.TypeOf((*MockUsecase)(nil).Wait))
-}
-
-// EditChannelSubscribers mocks base method.
-func (m *MockUsecase) EditChannelSubscribers(ctx context.Context, channelID uuid.UUID, on, off []uuid.UUID, updaterID uuid.UUID) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "EditChannelSubscribers", ctx, channelID, on, off, updaterID)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// EditChannelSubscribers indicates an expected call of EditChannelSubscribers.
-func (mr *MockUsecaseMockRecorder) EditChannelSubscribers(ctx, channelID, on, off, updaterID interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "EditChannelSubscribers", reflect.TypeOf((*MockUsecase)(nil).EditChannelSubscribers), ctx, channelID, on, off, updaterID)
-}
-
-// SetChannelSubscribers mocks base method.
-func (m *MockUsecase) SetChannelSubscribers(ctx context.Context, channelID uuid.UUID, on []uuid.UUID, updaterID uuid.UUID) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "SetChannelSubscribers", ctx, channelID, on, updaterID)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// SetChannelSubscribers indicates an expected call of SetChannelSubscribers.
-func (mr *MockUsecaseMockRecorder) SetChannelSubscribers(ctx, channelID, on, updaterID interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetChannelSubscribers", reflect.TypeOf((*MockUsecase)(nil).SetChannelSubscribers), ctx, channelID, on, updaterID)
 }
