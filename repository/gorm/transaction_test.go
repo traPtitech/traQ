@@ -64,6 +64,102 @@ func TestTransactionScopeAndMessageCache(t *testing.T) {
 	assert.Equal(t, "committed", fresh.Text)
 }
 
+func TestThreadCommitInvalidatesParentAndCopiesRelations(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r := isolatedEvents(t)
+	u := mustMakeUser(t, r, rand, false).GetID()
+	parent := mustMakeChannel(t, r, rand)
+	msg := mustMakeMessage(t, r, u, parent.ID)
+	stamp := mustMakeStamp(t, r, rand, u)
+	mustAddMessageStamp(t, r, msg.ID, stamp.ID, u)
+	mustMakePin(t, r, msg.ID, u)
+	mm := messagesForTest(t, r)
+	cm := channelsForTest(t, r)
+	old, err := r.GetMessageByID(ctx, msg.ID)
+	require.NoError(t, err)
+	require.Nil(t, old.Thread)
+	// Block publication of the second event while a subscriber to the first
+	// reads the message and tree. This catches unlock/invalidation on return.
+	sub := r.hub.Subscribe(0, event.ThreadCreated, event.MessageUpdated)
+	var th *model.Thread
+	done := make(chan error, 1)
+	go func() {
+		var err error
+		th, err = cm.CreateThreadChannel(ctx, "discussion", msg.ID, u)
+		done <- err
+	}()
+	var created event.ThreadCreatedPayload
+	select {
+	case ev := <-sub.Receiver:
+		assert.Equal(t, event.ThreadCreated, ev.Name)
+		created = event.MustPayload[event.ThreadCreatedPayload](ev.Fields)
+	case err := <-done:
+		t.Fatalf("no thread event: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("thread creation blocked")
+	}
+	observed := make(chan error, 1)
+	go func() {
+		fresh, err := mm.Get(ctx, msg.ID)
+		if err != nil {
+			observed <- err
+			return
+		}
+		if fresh.Thread == nil || fresh.Thread.ChannelID != created.ChannelID {
+			observed <- errors.New("stale parent at ThreadCreated")
+			return
+		}
+		ch, err := cm.GetChannel(ctx, parent.ID)
+		if err == nil && (ch.VisibleThreadCount != 1 || ch.TotalThreadCount != 1) {
+			err = errors.New("stale thread counts at ThreadCreated")
+		}
+		observed <- err
+	}()
+	select {
+	case err := <-observed:
+		assert.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Error("tree still locked during ThreadCreated")
+	}
+	var update event.MessageUpdatedPayload
+	select {
+	case ev := <-sub.Receiver:
+		update = event.MustPayload[event.MessageUpdatedPayload](ev.Fields)
+	case <-time.After(5 * time.Second):
+		t.Fatal("missing MessageUpdated")
+	}
+	require.NoError(t, <-done)
+	require.NotNil(t, th.Message.Thread)
+	require.Equal(t, th.ChannelID, th.Message.Thread.ChannelID)
+	require.Nil(t, update.OldMessage.Thread)
+	require.NotNil(t, update.OldMessage.Pin)
+	require.Len(t, update.OldMessage.Stamps, 1)
+	require.Equal(t, created.ChannelID, update.Message.Thread.ChannelID)
+	th.Channel.Name = "caller"
+	th.Message.Thread.ChannelID = uuid.Nil
+	th.Message.Pin.UserID = uuid.Nil
+	th.Message.Stamps[0].Count = 999
+	assert.Equal(t, "discussion", created.Thread.Channel.Name)
+	assert.Equal(t, created.ChannelID, update.Message.Thread.ChannelID)
+	assert.Equal(t, u, update.Message.Pin.UserID)
+	assert.Equal(t, 1, update.Message.Stamps[0].Count)
+	first, err := r.GetMessageByID(ctx, msg.ID)
+	require.NoError(t, err)
+	require.NotNil(t, first.Pin)
+	require.Len(t, first.Stamps, 1)
+	first.Text = "modified"
+	first.Pin.UserID = uuid.Nil
+	first.Thread.ChannelID = uuid.Nil
+	first.Stamps[0].Count = 999
+	again, err := r.GetMessageByID(ctx, msg.ID)
+	require.NoError(t, err)
+	assert.Equal(t, msg.Text, again.Text)
+	assert.Equal(t, u, again.Pin.UserID)
+	assert.Equal(t, created.ChannelID, again.Thread.ChannelID)
+	assert.Equal(t, 1, again.Stamps[0].Count)
+}
+
 func TestChannelPatchRollsBackArchiveOnThreadNameConflict(t *testing.T) {
 	t.Parallel()
 	r := isolatedEvents(t)
@@ -161,8 +257,31 @@ func TestChannelAndMessageWritesRequireTransaction(t *testing.T) {
 	check(err)
 	_, err = r.ArchiveChannels(ctx, []uuid.UUID{id})
 	check(err)
+	_, err = r.CreateThread(ctx, model.Channel{}, model.Thread{MessageID: id})
+	check(err)
+	_, err = r.UpdateThread(ctx, id, repository.UpdateThreadArgs{})
+	check(err)
 	_, err = r.ReadChannel(ctx, repository.ReadChannelQuery{UserID: id, ChannelID: id})
 	check(err)
+}
+
+func TestArchivedParentPreventsThreadUpdate(t *testing.T) {
+	t.Parallel()
+	r := isolatedEvents(t)
+	ctx := t.Context()
+	uid := mustMakeUser(t, r, rand, false).GetID()
+	parent := mustMakeChannel(t, r, rand)
+	thread := mustMakeThread(t, r, uid, parent.ID, "discussion", true)
+	cm := channelsForTest(t, r)
+	other := channelsForTest(t, r)
+	require.NoError(t, other.UpdateChannel(ctx, parent.ID, channel.UpdateChannelArgs{Visibility: optional.From(false), UpdaterID: uid}))
+	sub := r.hub.Subscribe(1, event.ThreadUpdated)
+	err := cm.UpdateThread(ctx, thread.ChannelID, channel.UpdateThreadArgs{UpdaterID: uid, Visibility: optional.From(true)})
+	require.ErrorIs(t, err, channel.ErrInvalidParentChannel)
+	assert.Empty(t, sub.Receiver)
+	current, err := r.GetChannel(ctx, thread.ChannelID)
+	require.NoError(t, err)
+	assert.True(t, current.IsArchived())
 }
 
 func TestOrdinaryTransactionReadsDoNotLock(t *testing.T) {

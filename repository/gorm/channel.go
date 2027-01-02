@@ -29,7 +29,7 @@ func (repo *Repository) CreateChannel(ctx context.Context, ch model.Channel) (*m
 }
 
 // CreateThread implements ChannelRepository interface.
-func (repo *Repository) CreateThread(ctx context.Context, ch model.Channel, th model.Thread) (*model.Thread, error) {
+func (repo *Repository) CreateThread(ctx context.Context, ch model.Channel, th model.Thread) (*repository.CreatedThread, error) {
 	arr := []interface{}{&ch, &th}
 	var changed []uuid.UUID
 	var oldMes, newMes model.Message
@@ -39,7 +39,7 @@ func (repo *Repository) CreateThread(ctx context.Context, ch model.Channel, th m
 	ch.Type = model.ChannelTypeThread
 	ch.DeletedAt = gorm.DeletedAt{}
 
-	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := repo.withRequiredTx(ctx, func(tx *gorm.DB) error {
 		if err := tx.Scopes(messagePreloads).First(&oldMes, "id = ?", th.MessageID).Error; err != nil {
 			return err
 		}
@@ -69,23 +69,9 @@ func (repo *Repository) CreateThread(ctx context.Context, ch model.Channel, th m
 		return nil, err
 	}
 
+	repo.invalidateMessage(ctx, th.MessageID)
 	th.Channel = &ch
-	// 呼び出し元が戻り値の Message を設定するため、イベントにはコピーを渡す。
-	created := th
-	event.Publish(repo.hub, event.ThreadCreatedPayload{ChannelID: ch.ID, Thread: &created})
-	event.Publish(repo.hub, event.MessageUpdatedPayload{
-		MessageID:  th.MessageID,
-		OldMessage: &oldMes,
-		Message:    &newMes,
-	})
-	if len(changed) > 0 {
-		event.Publish(repo.hub, event.ThreadSubscribersChangedPayload{
-			ChannelID:     ch.ID,
-			SubscriberIDs: changed,
-		})
-	}
-
-	return &th, nil
+	return &repository.CreatedThread{Thread: &th, OldParent: &oldMes, Parent: &newMes, SubscriberIDs: changed}, nil
 }
 
 // UpdateChannel implements ChannelRepository interface.
@@ -141,13 +127,13 @@ func getThreadWithChannel(tx *gorm.DB, channelID uuid.UUID) (*model.Thread, erro
 }
 
 // UpdateThread implements ChannelRepository interface.
-func (repo *Repository) UpdateThread(ctx context.Context, channelID uuid.UUID, args repository.UpdateThreadArgs) (*model.Channel, error) {
+func (repo *Repository) UpdateThread(ctx context.Context, channelID uuid.UUID, args repository.UpdateThreadArgs) (*model.Thread, error) {
 	if channelID == uuid.Nil {
 		return nil, repository.ErrNilID
 	}
 
 	var thread *model.Thread
-	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := repo.withRequiredTx(ctx, func(tx *gorm.DB) error {
 		var ch model.Channel
 		if err := tx.First(&ch, &model.Channel{ID: channelID}).Error; err != nil {
 			return convertError(err)
@@ -175,8 +161,7 @@ func (repo *Repository) UpdateThread(ctx context.Context, channelID uuid.UUID, a
 		return nil, err
 	}
 
-	event.Publish(repo.hub, event.ThreadUpdatedPayload{ChannelID: channelID, Thread: thread})
-	return thread.Channel, nil
+	return thread, nil
 }
 
 // ArchiveChannels implements ChannelRepository interface.
@@ -270,7 +255,7 @@ func (repo *Repository) GetThread(ctx context.Context, channelID uuid.UUID) (*mo
 		return nil, repository.ErrNotFound
 	}
 	var thread model.Thread
-	if err := repo.db.WithContext(ctx).First(&thread, &model.Thread{ChannelID: channelID}).Error; err != nil {
+	if err := repo.dbFor(ctx).First(&thread, &model.Thread{ChannelID: channelID}).Error; err != nil {
 		return nil, convertError(err)
 	}
 	return &thread, nil
@@ -282,7 +267,7 @@ func (repo *Repository) GetThreadNames(ctx context.Context, parentID uuid.UUID) 
 		ID   uuid.UUID
 		Name string
 	}
-	err := repo.db.WithContext(ctx).Model(&model.Channel{}).
+	err := repo.dbFor(ctx).Model(&model.Channel{}).
 		Select("id", "name").
 		Where("parent_id = ? AND type = ?", parentID, model.ChannelTypeThread).
 		Find(&rows).Error
@@ -298,7 +283,7 @@ func (repo *Repository) GetThreadNames(ctx context.Context, parentID uuid.UUID) 
 
 // GetThreadChannels implements ChannelRepository interface.
 func (repo *Repository) GetThreadChannels(ctx context.Context, query repository.ThreadChannelsQuery) ([]*model.Thread, error) {
-	tx := repo.db.WithContext(ctx).Model(&model.Thread{}).
+	tx := repo.dbFor(ctx).Model(&model.Thread{}).
 		InnerJoins("Channel").
 		Where("Channel.parent_id = ?", query.ParentID)
 
@@ -323,7 +308,7 @@ func (repo *Repository) GetThreadChannels(ctx context.Context, query repository.
 // GetThreadIDs implements ChannelRepository interface.
 func (repo *Repository) GetThreadIDs(ctx context.Context, parentID uuid.UUID) ([]uuid.UUID, error) {
 	var ids []uuid.UUID
-	err := repo.db.WithContext(ctx).Model(&model.Channel{}).
+	err := repo.dbFor(ctx).Model(&model.Channel{}).
 		Where("parent_id = ? AND type = ?", parentID, model.ChannelTypeThread).
 		Pluck("id", &ids).Error
 	return ids, err
