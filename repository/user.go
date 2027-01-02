@@ -115,25 +115,14 @@ func (q UsersQuery) LoadProfile() UsersQuery {
 	return q
 }
 
-// UserStats ユーザー統計情報
-type UserStats struct {
-	TotalMessageCount int64 `json:"totalMessageCount"`
-	Stamps            []struct {
-		ID    uuid.UUID `json:"id"`
-		Count int64     `json:"count"`
-		Total int64     `json:"total"`
-	} `json:"stamps"`
-	DateTime time.Time `json:"datetime"`
-}
-
 // UserRepository ユーザーリポジトリ
 type UserRepository interface {
-	// CreateUser ユーザーを作成します
+	// CreateUser トランザクション内でユーザーを作成します
 	//
 	// 成功した場合、ユーザーとnilを返します。
 	// Nameが既に使われている場合、ErrAlreadyExistsを返します。
 	// DBによるエラーを返すことがあります。
-	CreateUser(ctx context.Context, args CreateUserArgs) (model.UserInfo, error)
+	CreateUser(ctx context.Context, args CreateUserArgs) (*model.User, error)
 	// GetUser 指定したIDのユーザーを取得します
 	//
 	// 成功した場合、ユーザーとnilを返します。
@@ -167,15 +156,16 @@ type UserRepository interface {
 	// 存在する場合、trueとnilを返します。
 	// DBによるエラーを返すことがあります。
 	UserExists(ctx context.Context, id uuid.UUID) (bool, error)
-	// UpdateUser 指定したユーザーの情報を更新します
+	// UpdateUser トランザクション内で指定したユーザーの情報を更新します
 	//
-	// 成功した場合、nilを返します。
+	// 成功した場合、更新後のユーザーとnilを返します。
 	// 存在しないユーザーの場合、ErrNotFoundを返します。
 	// 引数に問題がある場合、ArgumentErrorを返します。
 	// 引数にuuid.Nilを指定した場合、ErrNilIDを返します。
 	// DBによるエラーを返すことがあります。
-	UpdateUser(ctx context.Context, id uuid.UUID, args UpdateUserArgs) error
-	// LinkExternalUserAccount 指定したユーザーに外部ログインアカウントを関連付けします
+	UpdateUser(ctx context.Context, id uuid.UUID, args UpdateUserArgs) (*model.User, error)
+
+	// LinkExternalUserAccount トランザクション内で指定したユーザーに外部ログインアカウントを関連付けします
 	//
 	// 成功した場合、nilを返します。
 	// 存在しないユーザーの場合、ErrNotFoundを返します。
@@ -189,7 +179,7 @@ type UserRepository interface {
 	// 成功した場合、外部ログインアカウントの配列とnilを返します。
 	// DBによるエラーを返すことがあります。
 	GetLinkedExternalUserAccounts(ctx context.Context, userID uuid.UUID) ([]*model.ExternalProviderUser, error)
-	// UnlinkExternalUserAccount 指定したユーザーに関連づけられている指定した外部ログインアカウントの関連付けを解除します
+	// UnlinkExternalUserAccount トランザクション内で指定したユーザーに関連づけられている指定した外部ログインアカウントの関連付けを解除します
 	//
 	// 成功した場合、nilを返します。
 	// 既に関連付けが無い場合、ErrNotFoundを返します。
@@ -201,5 +191,5 @@ type UserRepository interface {
 	// ユーザーが存在しない場合、(nil, ErrNotFound)を返します。
 	// 引数にuuid.Nilを指定した場合、(nil, ErrNilID)を返します。
 	// DBによるエラーを返すことがあります。
-	GetUserStats(ctx context.Context, userID uuid.UUID) (*UserStats, error)
+	GetUserStats(ctx context.Context, userID uuid.UUID) (*model.UserStats, error)
 }

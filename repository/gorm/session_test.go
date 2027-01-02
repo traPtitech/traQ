@@ -9,9 +9,12 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/traPtitech/traQ/event"
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/service/session"
+	"github.com/traPtitech/traQ/service/user"
+	"github.com/traPtitech/traQ/utils/optional"
 )
 
 // Fail during the second write, after the first has reached MariaDB.
@@ -21,6 +24,13 @@ type failedSessionWrite struct {
 }
 
 func (f failedSessionWrite) CreateSession(context.Context, *model.SessionRecord) error { return f.err }
+func (f failedSessionWrite) DeleteSessionsByUserID(ctx context.Context, id uuid.UUID) error {
+	if err := f.Repository.DeleteSessionsByUserID(ctx, id); err != nil {
+		return err
+	}
+	return f.err
+}
+
 func TestSessionRenewal(t *testing.T) {
 	ctx := t.Context()
 	r := isolatedEvents(t)
@@ -74,6 +84,79 @@ func TestSessionRenewal(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, records, 1)
 	require.NotEqual(t, old.Token(), records[0].Token())
+}
+
+func TestUserSessionRevocation(t *testing.T) {
+	const password = "changed-password"
+	for _, tc := range []struct {
+		name           string
+		args           user.UpdateArgs
+		revoke, notify bool
+	}{
+		{"password", user.UpdateArgs{Password: optional.From(password)}, true, false},
+		{"deactivate", user.UpdateArgs{UserState: optional.From(model.UserAccountStatusDeactivated)}, true, true},
+		{"suspend", user.UpdateArgs{UserState: optional.From(model.UserAccountStatusSuspended)}, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			r := isolatedEvents(t)
+			tx := NewTxManager(r.db)
+			u := mustMakeUser(t, r, rand, false)
+			id := u.GetID()
+			uc := session.NewUsecase(r, tx)
+			old, err := uc.IssueSession(ctx, id, nil)
+			require.NoError(t, err)
+			_, err = uc.GetSessionByToken(ctx, old.Token())
+			require.NoError(t, err)
+			sub := r.hub.Subscribe(2, event.UserUpdated)
+			if tc.revoke {
+				rollback := errors.New("delete failed")
+				failing := user.NewUsecase(failedSessionWrite{r, rollback}, tx, r.hub)
+				require.ErrorIs(t, failing.Update(ctx, id, tc.args), rollback)
+				require.Empty(t, sub.Receiver)
+				require.NoError(t, tx.WithinTransaction(ctx, func(inner context.Context) error {
+					current, err := r.GetUser(inner, id, false)
+					require.NoError(t, err)
+					require.Equal(t, u.GetState(), current.GetState())
+					require.Error(t, current.Authenticate(password))
+					_, err = r.GetSessionByToken(inner, old.Token())
+					return err
+				}))
+			}
+			users := user.NewUsecase(r, observedTx{TxManager: tx, before: func(inner context.Context) error {
+				require.Empty(t, sub.Receiver)
+				_, err := uc.GetSessionByToken(ctx, old.Token())
+				require.NoError(t, err)
+				if tc.revoke {
+					_, err = uc.GetSessionByToken(inner, old.Token())
+					require.ErrorIs(t, err, session.ErrSessionNotFound)
+				}
+				return nil
+			}, after: func() {
+				require.Empty(t, sub.Receiver)
+				_, err := uc.GetSessionByToken(ctx, old.Token())
+				if tc.revoke {
+					require.ErrorIs(t, err, session.ErrSessionNotFound)
+				} else {
+					require.NoError(t, err)
+				}
+			}}, r.hub)
+			require.NoError(t, users.Update(ctx, id, tc.args))
+			current, err := users.Get(ctx, id)
+			require.NoError(t, err)
+			if tc.args.Password.Valid {
+				require.NoError(t, current.Authenticate(password))
+			}
+			if tc.args.UserState.Valid {
+				require.Equal(t, tc.args.UserState.V, current.GetState())
+			}
+			if tc.notify {
+				require.Len(t, sub.Receiver, 1)
+			} else {
+				require.Empty(t, sub.Receiver)
+			}
+		})
+	}
 }
 
 func TestConcurrentSessionDataUpdates(t *testing.T) {
