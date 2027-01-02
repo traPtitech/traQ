@@ -1,6 +1,7 @@
 package router
 
 import (
+	"context"
 	"net/http"
 
 	echootel "github.com/labstack/echo-opentelemetry"
@@ -32,8 +33,8 @@ type Router struct {
 	oauth2    *oauth2.Handler
 }
 
-func Setup(hub *hub.Hub, db *gorm.DB, repo repository.Repository, ss *service.Services, logger *zap.Logger, config *Config) *echo.Echo {
-	r := newRouter(hub, db, repo, ss, logger.Named("router"), config)
+func Setup(ctx context.Context, hub *hub.Hub, db *gorm.DB, repo repository.Repository, ss *service.Services, logger *zap.Logger, config *Config) *echo.Echo {
+	r := newRouter(ctx, hub, db, repo, ss, logger.Named("router"), config)
 
 	wellKnown := r.e.Group("/.well-known")
 	{

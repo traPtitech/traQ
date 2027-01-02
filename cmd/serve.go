@@ -110,8 +110,11 @@ func serveCommand() *cobra.Command {
 				logger.Warn("a temporary key for QRCode JWT was generated. This key is valid only during this running.", zap.String("public_key", string(pubRaw)))
 			}
 
+			lifecycleCtx, stopLifecycle := context.WithCancel(cmd.Context())
+			defer stopLifecycle()
+
 			// サーバー作成
-			server, err := newServer(hub, engine, repo, fs, logger, &c)
+			server, err := newServer(lifecycleCtx, hub, engine, repo, fs, logger, &c)
 			if err != nil {
 				logger.Fatal("failed to create server", zap.Error(err))
 			}
@@ -182,6 +185,7 @@ func serveCommand() *cobra.Command {
 			case serveErr = <-serveResult:
 			}
 			stop()
+			stopLifecycle()
 
 			logger.Info("traQ shutting down...")
 			ctx, cancel := context.WithTimeout(context.Background(), timeout)

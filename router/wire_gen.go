@@ -7,6 +7,7 @@
 package router
 
 import (
+	"context"
 	"github.com/leandro-lugaresi/hub"
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/oauth2"
@@ -22,7 +23,7 @@ import (
 
 // Injectors from router_wire.go:
 
-func newRouter(hub2 *hub.Hub, db *gorm.DB, repo repository.Repository, ss *service.Services, logger *zap.Logger, config *Config) *Router {
+func newRouter(ctx context.Context, hub2 *hub.Hub, db *gorm.DB, repo repository.Repository, ss *service.Services, logger *zap.Logger, config *Config) *Router {
 	manager := ss.ChannelManager
 	echo := newEcho(logger, config, repo, manager)
 	store := session.NewGormStore(db)
@@ -79,6 +80,7 @@ func newRouter(hub2 *hub.Hub, db *gorm.DB, repo repository.Repository, ss *servi
 		NonceManager:   nonceManager,
 		Soundboard:     soundboard,
 		QallRepo:       roomStateManager,
+		Lifetime:       ctx,
 		Config:         v3Config,
 	}
 	oauth2Config := provideOAuth2Config(config)

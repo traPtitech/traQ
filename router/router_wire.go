@@ -3,6 +3,8 @@
 package router
 
 import (
+	"context"
+
 	"github.com/google/wire"
 	"github.com/leandro-lugaresi/hub"
 	"go.uber.org/zap"
@@ -18,7 +20,7 @@ import (
 	"github.com/traPtitech/traQ/utils/message"
 )
 
-func newRouter(hub *hub.Hub, db *gorm.DB, repo repository.Repository, ss *service.Services, logger *zap.Logger, config *Config) *Router {
+func newRouter(ctx context.Context, hub *hub.Hub, db *gorm.DB, repo repository.Repository, ss *service.Services, logger *zap.Logger, config *Config) *Router {
 	wire.Build(
 		service.ProviderSet,
 		newEcho,

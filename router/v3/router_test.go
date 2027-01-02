@@ -153,6 +153,7 @@ func TestMain(m *testing.M) {
 			QallRepo:       env.QallRepo,
 			Logger:         l,
 			Imaging:        env.IP,
+			Lifetime:       context.Background(),
 			Config: Config{
 				Version:          "version",
 				Revision:         "revision",
