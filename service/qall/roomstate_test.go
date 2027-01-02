@@ -107,8 +107,9 @@ func TestRepository_AddParticipantToRoomState(t *testing.T) {
 		}
 
 		repo := &Repository{
-			Hub:       h,
-			RoomState: []RoomWithParticipants{roomState},
+			Hub:            h,
+			RoomState:      []RoomWithParticipants{roomState},
+			ChannelManager: everyChannel{},
 		}
 
 		// LiveKitのルームとパーティシパント情報を準備
@@ -153,8 +154,9 @@ func TestRepository_AddParticipantToRoomState(t *testing.T) {
 		}
 
 		repo := &Repository{
-			Hub:       h,
-			RoomState: []RoomWithParticipants{roomState},
+			Hub:            h,
+			RoomState:      []RoomWithParticipants{roomState},
+			ChannelManager: everyChannel{},
 		}
 
 		// LiveKitのルームとパーティシパント情報を準備
@@ -170,9 +172,10 @@ func TestRepository_AddParticipantToRoomState(t *testing.T) {
 		// テスト実行
 		repo.AddParticipantToRoomState(room, participant)
 
-		// 検証 - 何も変わらないはず
-		assert.Equal(t, 1, len(repo.RoomState))
+		assert.Equal(t, 2, len(repo.RoomState))
 		assert.Equal(t, 0, len(repo.RoomState[0].Participants))
+		assert.Equal(t, otherRoomID, repo.RoomState[1].RoomID)
+		assert.Equal(t, 1, len(repo.RoomState[1].Participants))
 	})
 }
 
@@ -210,7 +213,7 @@ func TestRepository_RemoveParticipant(t *testing.T) {
 		}
 
 		// テスト実行
-		repo.RemoveParticipant(roomID.String(), participantID)
+		repo.RemoveParticipant(roomID.String(), &livekit.ParticipantInfo{Identity: participantID})
 
 		// 検証
 		assert.Equal(t, 1, len(repo.RoomState))
@@ -247,7 +250,7 @@ func TestRepository_RemoveParticipant(t *testing.T) {
 		}
 
 		// テスト実行
-		repo.RemoveParticipant(otherRoomID.String(), participantID)
+		repo.RemoveParticipant(otherRoomID.String(), &livekit.ParticipantInfo{Identity: participantID})
 
 		// 検証 - 何も変わらないはず
 		assert.Equal(t, 1, len(repo.RoomState))
@@ -283,7 +286,7 @@ func TestRepository_RemoveParticipant(t *testing.T) {
 		}
 
 		// テスト実行
-		repo.RemoveParticipant(roomID.String(), "nonexistent_user")
+		repo.RemoveParticipant(roomID.String(), &livekit.ParticipantInfo{Identity: "nonexistent_user"})
 
 		// 検証 - 何も変わらないはず
 		assert.Equal(t, 1, len(repo.RoomState))
@@ -673,7 +676,7 @@ func TestNewRoomStateManager(t *testing.T) {
 		h := hub.New()
 
 		// テスト実行
-		manager := NewRoomStateManager(liveKitHost, apiKey, apiSecret, h)
+		manager := NewRoomStateManager(liveKitHost, apiKey, apiSecret, h, everyChannel{})
 
 		// 型アサーションを行い、適切な型が返されていることを確認
 		repo, ok := manager.(*Repository)
@@ -685,6 +688,7 @@ func TestNewRoomStateManager(t *testing.T) {
 		assert.Equal(t, apiSecret, repo.APISecret)
 		assert.Equal(t, 0, len(repo.RoomState))
 		assert.Equal(t, h, repo.Hub)
+		assert.Equal(t, everyChannel{}, repo.ChannelManager)
 	})
 }
 

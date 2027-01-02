@@ -44,9 +44,8 @@ func (m *soundboardManager) SaveSoundboardItem(ctx context.Context, soundID uuid
 	}
 
 	// ファイルの秒数をチェック
-	if err := checkAudioDuration(b, contentType, 30); err != nil {
-		m.l.Error("failed to check audio duration", zap.Error(err))
-		return err
+	if err := checkAudioDuration(b, contentType, MaxSoundboardDurationSeconds); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidSoundboardAudio, err)
 	}
 
 	// ファイルを保存
@@ -85,8 +84,21 @@ func (m *soundboardManager) SaveSoundboardItem(ctx context.Context, soundID uuid
 	return nil
 }
 
-func (m *soundboardManager) GetURL(soundID uuid.UUID) (string, error) {
-	return m.fs.GenerateAccessURL(soundID.String(), model.FileTypeSoundboardItem)
+func (m *soundboardManager) GetURL(ctx context.Context, soundID uuid.UUID) (string, error) {
+	if _, err := m.repo.GetSoundboardItem(ctx, soundID); err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return "", ErrSoundNotFound
+		}
+		return "", err
+	}
+	url, err := m.fs.GenerateAccessURL(soundID.String(), model.FileTypeSoundboardItem)
+	if err != nil {
+		return "", err
+	}
+	if url == "" {
+		return "", errors.New("soundboard is not available with the current file storage")
+	}
+	return url, nil
 }
 
 func (m *soundboardManager) DeleteSoundboardItem(ctx context.Context, soundID uuid.UUID) error {
@@ -114,8 +126,11 @@ func (m *soundboardManager) DeleteSoundboardItem(ctx context.Context, soundID uu
 	return nil
 }
 
+// mp3PaddingSeconds はエンコーダーがMP3の前後に足す無音の長さの上限。サンプリングレートが低いほど長く、16kHzで約0.13秒になる
+const mp3PaddingSeconds = 0.15
+
 // checkAudioDuration は拡張子(ext)に基づいて対応ライブラリを使い、秒数をチェックする
-// mp3 / wav / ogg に対応し、それ以外は "we only support mp3, wav, ogg" エラー
+// mp3 / wav / Ogg Vorbis に対応し、それ以外はエラー
 func checkAudioDuration(fileBytes []byte, contentType string, maxSeconds float64) error {
 	switch contentType {
 	case "audio/mpeg", "audio/mp3":
@@ -123,12 +138,12 @@ func checkAudioDuration(fileBytes []byte, contentType string, maxSeconds float64
 		if err != nil {
 			return fmt.Errorf("mp3 decode error: %w", err)
 		}
-		if dur > maxSeconds {
+		if dur > maxSeconds+mp3PaddingSeconds {
 			return fmt.Errorf("audio is too long (%.1f sec). Must be <= %.0f", dur, maxSeconds)
 		}
 		return nil
 
-	case "audio/wav", "audio/x-wav":
+	case "audio/wav", "audio/x-wav", "audio/wave", "audio/vnd.wave":
 		dur, err := getWavDuration(fileBytes)
 		if err != nil {
 			return fmt.Errorf("wav decode error: %w", err)
@@ -149,7 +164,7 @@ func checkAudioDuration(fileBytes []byte, contentType string, maxSeconds float64
 		return nil
 
 	default:
-		return errors.New("we only support .mp3, .wav, .ogg")
+		return errors.New("we only support mp3, wav, and Ogg Vorbis")
 	}
 }
 
@@ -160,10 +175,10 @@ func getMp3Duration(data []byte) (float64, error) {
 	if err != nil {
 		return 0, err
 	}
-	// decoder.Length() はサンプル数
+	// decoder.Length() はバイト数。常に 16bit・2ch に展開されるので、1サンプルは4バイト
 	// decoder.SampleRate() はサンプリングレート(例: 44100)
 	sampleRate := float64(decoder.SampleRate())
-	totalSamples := float64(decoder.Length())
+	totalSamples := float64(decoder.Length()) / 4
 	if sampleRate <= 0 {
 		return 0, errors.New("invalid mp3 sample rate")
 	}
@@ -183,7 +198,7 @@ func getWavDuration(data []byte) (float64, error) {
 		return 0, errors.New("invalid wav format or buffer")
 	}
 	sampleRate := float64(buf.Format.SampleRate)
-	sampleCount := float64(len(buf.Data)) // PCMBufferのサンプル数
+	sampleCount := float64(buf.NumFrames()) // buf.Data には全チャンネルのサンプルが並ぶ
 	if sampleRate <= 0 {
 		return 0, errors.New("invalid wav sample rate")
 	}

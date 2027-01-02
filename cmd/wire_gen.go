@@ -93,7 +93,7 @@ func newServer(hub2 *hub.Hub, db *gorm.DB, repo repository.Repository, fs storag
 	if err != nil {
 		return nil, err
 	}
-	roomStateManager := provideQallRoomStateManager(c2, hub2)
+	roomStateManager := provideQallRoomStateManager(c2, hub2, manager)
 	soundboard, err := provideQallSoundboard(repo, fs, logger, hub2)
 	if err != nil {
 		return nil, err

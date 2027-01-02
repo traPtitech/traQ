@@ -15,7 +15,6 @@ import (
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/service/fcm"
-	"github.com/traPtitech/traQ/service/qall"
 	"github.com/traPtitech/traQ/service/viewer"
 	"github.com/traPtitech/traQ/service/ws"
 	"github.com/traPtitech/traQ/utils/set"
@@ -67,7 +66,6 @@ var handlerMap = map[string]eventHandler{
 	event.ClipFolderDeleted:         clipFolderDeletedHandler,
 	event.ClipFolderMessageDeleted:  clipFolderMessageDeletedHandler,
 	event.ClipFolderMessageAdded:    clipFolderMessageAddedHandler,
-	event.QallRoomStateChanged:      qallRoomStateChangedHandler,
 	event.QallSoundboardItemCreated: qallSoundboardItemCreatedHandler,
 	event.QallSoundboardItemDeleted: qallSoundboardItemDeletedHandler,
 }
@@ -665,15 +663,6 @@ func userWebRTCv3StateChangedHandler(ns *Service, ev hub.Message) {
 			"user_id":    ev.Fields["user_id"].(uuid.UUID),
 			"channel_id": ev.Fields["channel_id"].(uuid.UUID),
 			"sessions":   sessions,
-		},
-	)
-}
-
-func qallRoomStateChangedHandler(ns *Service, ev hub.Message) {
-	broadcast(ns,
-		"QALL_ROOM_STATE_CHANGED",
-		map[string]interface{}{
-			"roomStates": ev.Fields["roomStates"].([]qall.RoomWithParticipants),
 		},
 	)
 }

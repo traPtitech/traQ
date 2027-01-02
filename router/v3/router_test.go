@@ -32,6 +32,7 @@ import (
 	"github.com/traPtitech/traQ/service/file"
 	"github.com/traPtitech/traQ/service/imaging"
 	"github.com/traPtitech/traQ/service/message"
+	"github.com/traPtitech/traQ/service/qall"
 	"github.com/traPtitech/traQ/service/rbac"
 	"github.com/traPtitech/traQ/service/rbac/role"
 	"github.com/traPtitech/traQ/service/search"
@@ -124,6 +125,11 @@ func TestMain(m *testing.M) {
 			ThumbnailMaxSize: image.Pt(360, 480),
 		})
 		env.FM, _ = file.InitFileManager(repo, storage.NewInMemoryFileStorage(), env.IP, l.Named("FM"))
+		env.Soundboard, _ = qall.NewSoundboardManager(repo, storage.NewInMemoryFileStorage(), l.Named("soundboard"), env.Hub)
+		var liveKitServer *httptest.Server
+		env.LiveKit, liveKitServer = newFakeLiveKit()
+		env.liveKitServer = liveKitServer
+		env.QallRepo = qall.NewRoomStateManager(liveKitServer.URL, "key", "secret-secret-secret-secret-secret", nil, env.CM)
 
 		// テスト用サーバー作成
 		e := echo.New()
@@ -143,13 +149,18 @@ func TestMain(m *testing.M) {
 			ChannelManager: env.CM,
 			MessageManager: env.MM,
 			FileManager:    env.FM,
+			Soundboard:     env.Soundboard,
+			QallRepo:       env.QallRepo,
 			Logger:         l,
 			Imaging:        env.IP,
 			Config: Config{
-				Version:         "version",
-				Revision:        "revision",
-				SkyWaySecretKey: "dummy.secret.key",
-				AllowSignUp:     false,
+				Version:          "version",
+				Revision:         "revision",
+				SkyWaySecretKey:  "dummy.secret.key",
+				LiveKitHost:      liveKitServer.URL,
+				LiveKitAPIKey:    "key",
+				LiveKitAPISecret: "secret-secret-secret-secret-secret",
+				AllowSignUp:      false,
 				EnabledExternalAccountProviders: map[string]bool{
 					"traq": true,
 				},
@@ -167,6 +178,7 @@ func TestMain(m *testing.M) {
 	// 後始末
 	for _, env := range envs {
 		env.Server.Close()
+		env.liveKitServer.Close()
 		db, _ := env.DB.DB()
 		_ = db.Close()
 		env.Hub.Close()
@@ -185,6 +197,11 @@ type Env struct {
 	SE         search.Engine
 	Hub        *hub.Hub
 	SessStore  session.Store
+	Soundboard qall.Soundboard
+	QallRepo   qall.RoomStateManager
+	LiveKit    *fakeLiveKit
+
+	liveKitServer *httptest.Server
 }
 
 // Setup テストセットアップ

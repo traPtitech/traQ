@@ -33,6 +33,9 @@ type Participant struct {
 
 	// Name 表示名
 	Name string `json:"name"`
+
+	// SID LiveKitへの接続ごとに変わるID
+	SID string `json:"-"`
 }
 
 // RoomWithParticipants defines model for RoomWithParticipants.
@@ -46,12 +49,15 @@ type RoomWithParticipants struct {
 
 	// RoomID ルームのID
 	RoomID uuid.UUID `json:"roomId"`
+
+	// SID LiveKitがルームを作るたびに振るID
+	SID string `json:"-"`
 }
 
 // RoomStateManager はQallルーム状態を管理するインターフェース
 type RoomStateManager interface {
 	// InitializeRoomState LiveKit APIから現在のルーム状態を取得 (初期化時に利用)
-	InitializeRoomState() error
+	InitializeRoomState(ctx context.Context) error
 
 	// AddParticipantToRoomState ルーム状態に参加者を追加
 	AddParticipantToRoomState(room *livekit.Room, participant *livekit.ParticipantInfo)
@@ -63,7 +69,7 @@ type RoomStateManager interface {
 	UpdateParticipant(roomID string, participant *livekit.ParticipantInfo)
 
 	// RemoveParticipant ルームから参加者を削除
-	RemoveParticipant(roomID string, participantID string)
+	RemoveParticipant(roomID string, participant *livekit.ParticipantInfo)
 
 	// GetRoomsWithParticipantsByLiveKitServerAndSave LiveKitサーバーからルーム状態を取得して保存
 	GetRoomsWithParticipantsByLiveKitServerAndSave(ctx context.Context) error
@@ -77,11 +83,14 @@ type RoomStateManager interface {
 	// RemoveRoomState ルーム状態を削除
 	RemoveRoomState(roomID string)
 
+	// FinishRoomState 終了したルームの状態を削除。同じIDで作り直したルームは残す
+	FinishRoomState(room *livekit.Room)
+
 	// GetRoomsByLiveKitServer LiveKitサーバーからルーム一覧を取得
 	GetRoomsByLiveKitServer(ctx context.Context) (*livekit.ListRoomsResponse, error)
 
-	// GetParticipantsByLiveKitServer LiveKitサーバーから参加者一覧を取得
-	GetParticipantsByLiveKitServer(ctx context.Context, roomID string) (*livekit.ListParticipantsResponse, error)
+	// GetParticipantsByLiveKitServer LiveKitサーバーから、ルームに参加している人の一覧を取得
+	GetParticipantsByLiveKitServer(ctx context.Context, roomID string) ([]*livekit.ParticipantInfo, error)
 
 	// GetRoomsWithParticipantsByLiveKitServer LiveKitサーバーからルーム状態と参加者一覧を取得
 	GetRoomsWithParticipantsByLiveKitServer(ctx context.Context) ([]RoomWithParticipants, error)
