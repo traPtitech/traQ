@@ -53,7 +53,7 @@ func BotJoined(ctx Context, datetime time.Time, _ string, fields hub.Fields) err
 
 	err = ctx.Unicast(
 		botevent.Joined,
-		payload.MakeJoined(datetime, ch, ctx.CM().PublicChannelTree(context.Background()).GetChannelPath(channelID), user),
+		payload.MakeJoined(datetime, ch, ctx.CM().GetChannelPathFromID(context.Background(), channelID), user),
 		bot,
 	)
 	if err != nil {

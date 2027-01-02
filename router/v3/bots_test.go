@@ -13,6 +13,7 @@ import (
 
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/router/session"
+	"github.com/traPtitech/traQ/service/bot"
 	botevent "github.com/traPtitech/traQ/service/bot/event"
 	"github.com/traPtitech/traQ/utils/optional"
 	"github.com/traPtitech/traQ/utils/random"
@@ -362,8 +363,9 @@ func TestHandlers_GetBot(t *testing.T) {
 	t.Run("success (detail=true, revoked=true)", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
-		err := env.Repository.DeleteTokenByID(t.Context(), bot1.AccessTokenID)
-		require.NoError(t, err)
+		require.NoError(t, env.TX.WithinTransaction(t.Context(), func(ctx context.Context) error {
+			return env.Repository.DeleteTokenByID(ctx, bot1.AccessTokenID)
+		}))
 
 		obj := e.GET(path, bot1.ID.String()).
 			WithCookie(session.CookieName, commonSession).
@@ -388,9 +390,9 @@ func TestHandlers_EditBot(t *testing.T) {
 	bot1 := env.CreateBot(t, rand, user1.GetID())
 	bot2 := env.CreateBot(t, rand, user1.GetID())
 	bot3 := env.CreateBot(t, rand, user2.GetID())
-	wsBotWithEndpoint, err := env.Repository.CreateBot(context.TODO(), random.AlphaNumeric(16), "po", "po", uuid.Nil, user1.GetID(), model.BotModeWebSocket, model.BotActive, "https://example.com")
+	wsBotWithEndpoint, _, err := env.BotUsecase.Create(t.Context(), bot.CreateArgs{Name: random.AlphaNumeric(16), DisplayName: "po", Description: "po", CreatorID: user1.GetID(), Mode: model.BotModeWebSocket, WebhookURL: "https://example.com"})
 	require.NoError(t, err)
-	wsBotWithoutEndpoint, err := env.Repository.CreateBot(context.TODO(), random.AlphaNumeric(16), "po", "po", uuid.Nil, user1.GetID(), model.BotModeWebSocket, model.BotActive, "")
+	wsBotWithoutEndpoint, _, err := env.BotUsecase.Create(t.Context(), bot.CreateArgs{Name: random.AlphaNumeric(16), DisplayName: "po", Description: "po", CreatorID: user1.GetID(), Mode: model.BotModeWebSocket})
 	require.NoError(t, err)
 
 	t.Run("not logged in", func(t *testing.T) {
@@ -716,7 +718,7 @@ func TestHandlers_GetBotLogs(t *testing.T) {
 		Code:      400,
 		DateTime:  time.Now(),
 	}
-	require.NoError(t, env.Repository.WriteBotEventLog(context.TODO(), log))
+	require.NoError(t, env.BotUsecase.WriteEventLog(t.Context(), log))
 
 	t.Run("not logged in", func(t *testing.T) {
 		t.Parallel()
@@ -787,7 +789,7 @@ func TestHandlers_GetChannelBots(t *testing.T) {
 	channel := env.CreateChannel(t, rand)
 	commonSession := env.S(t, user.GetID())
 	bot := env.CreateBot(t, rand, user.GetID())
-	require.NoError(t, env.Repository.AddBotToChannel(context.TODO(), bot.ID, channel.ID))
+	require.NoError(t, env.BotUsecase.JoinChannel(t.Context(), bot.ID, channel.ID))
 
 	t.Run("not logged in", func(t *testing.T) {
 		t.Parallel()
@@ -1064,7 +1066,7 @@ func TestHandlers_LetBotLeaveChannel(t *testing.T) {
 	bot2 := env.CreateBot(t, rand, user2.GetID())
 	channel1 := env.CreateChannel(t, rand)
 	channel2 := env.CreateChannel(t, rand)
-	require.NoError(t, env.Repository.AddBotToChannel(context.TODO(), bot1.ID, channel1.ID))
+	require.NoError(t, env.BotUsecase.JoinChannel(t.Context(), bot1.ID, channel1.ID))
 
 	t.Run("not logged in", func(t *testing.T) {
 		t.Parallel()

@@ -11,17 +11,17 @@ import (
 	"time"
 
 	vd "github.com/go-ozzo/ozzo-validation/v4"
+	"github.com/gofrs/uuid"
 	"github.com/google/go-querystring/query"
 	"github.com/labstack/echo/v5"
 	"github.com/samber/lo"
 	"go.uber.org/zap"
 
 	"github.com/traPtitech/traQ/model"
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/extension"
 	"github.com/traPtitech/traQ/router/extension/herror"
 	"github.com/traPtitech/traQ/router/session"
-	"github.com/traPtitech/traQ/utils/random"
+	"github.com/traPtitech/traQ/service/oauth2"
 	"github.com/traPtitech/traQ/utils/validator"
 )
 
@@ -54,6 +54,19 @@ func (r authorizeRequest) Validate() error {
 	)
 }
 
+func (r authorizeRequest) authorization(userID uuid.UUID) oauth2.Authorization {
+	return oauth2.Authorization{
+		ClientID:            r.ClientID,
+		UserID:              userID,
+		RedirectURI:         r.RedirectURI,
+		Scopes:              r.ValidScopes,
+		OriginalScopes:      r.Scopes,
+		CodeChallenge:       r.CodeChallenge,
+		CodeChallengeMethod: r.CodeChallengeMethod,
+		Nonce:               r.Nonce,
+	}
+}
+
 type responseType struct {
 	Code    bool
 	Token   bool
@@ -82,10 +95,10 @@ func (h *Handler) AuthorizationEndpointHandler(c *echo.Context) error {
 	req.AccessTime = time.Now()
 
 	// クライアント確認
-	client, err := h.Repo.GetClient(ctx, req.ClientID)
+	client, err := h.OAuth2.GetClient(ctx, req.ClientID)
 	if err != nil {
 		switch err {
-		case repository.ErrNotFound:
+		case oauth2.ErrNotFound:
 			return herror.BadRequest("unknown client")
 		default:
 			return herror.InternalServerError(err)
@@ -129,17 +142,8 @@ func (h *Handler) AuthorizationEndpointHandler(c *echo.Context) error {
 	}
 
 	// スコープ確認
-	reqScopes, err := h.splitAndValidateScope(req.RawScope)
+	req.Scopes, req.ValidScopes, err = oauth2.ResolveScopes(req.RawScope, client.Scopes)
 	if err != nil {
-		q.Set("error", errInvalidScope)
-		redirectURI.RawQuery = q.Encode()
-		return c.Redirect(http.StatusFound, redirectURI.String())
-	}
-	req.Scopes = reqScopes
-	req.ValidScopes = client.GetAvailableScopes(reqScopes)
-	if len(reqScopes) == 0 {
-		req.ValidScopes = client.Scopes
-	} else if len(req.ValidScopes) == 0 {
 		q.Set("error", errInvalidScope)
 		redirectURI.RawQuery = q.Encode()
 		return c.Redirect(http.StatusFound, redirectURI.String())
@@ -171,15 +175,15 @@ func (h *Handler) AuthorizationEndpointHandler(c *echo.Context) error {
 	req.Types = types
 
 	// セッション確認
-	se, err := h.SessStore.GetSession(c)
-	if err != nil && !errors.Is(err, session.ErrSessionNotFound) {
+	se, err := session.Get(c, h.Sessions)
+	if err != nil {
 		h.L(c).Error(err.Error(), zap.Error(err))
 		q.Set("error", errServerError)
 		redirectURI.RawQuery = q.Encode()
 		return c.Redirect(http.StatusFound, redirectURI.String())
 	}
 	if se != nil {
-		u, err := h.Repo.GetUser(ctx, se.UserID(), false)
+		user, err := h.Users.Get(ctx, se.UserID())
 		if err != nil {
 			h.L(c).Error(err.Error(), zap.Error(err))
 			q.Set("error", errServerError)
@@ -187,7 +191,7 @@ func (h *Handler) AuthorizationEndpointHandler(c *echo.Context) error {
 			return c.Redirect(http.StatusFound, redirectURI.String())
 		}
 		// ユーザーアカウント状態を確認
-		if !u.IsActive() {
+		if !user.IsActive() {
 			q.Set("error", errAccessDenied)
 			redirectURI.RawQuery = q.Encode()
 			return c.Redirect(http.StatusFound, redirectURI.String())
@@ -210,59 +214,19 @@ func (h *Handler) AuthorizationEndpointHandler(c *echo.Context) error {
 			redirectURI.RawQuery = q.Encode()
 			return c.Redirect(http.StatusFound, redirectURI.String())
 		}
-		tokens, err := h.Repo.GetTokensByUser(ctx, se.UserID())
+		code, err := h.OAuth2.IssueAuthorizationCode(ctx, req.authorization(se.UserID()), true)
+		if errors.Is(err, oauth2.ErrConsentRequired) {
+			q.Set("error", errConsentRequired)
+			redirectURI.RawQuery = q.Encode()
+			return c.Redirect(http.StatusFound, redirectURI.String())
+		}
 		if err != nil {
 			h.L(c).Error(err.Error(), zap.Error(err))
 			q.Set("error", errServerError)
 			redirectURI.RawQuery = q.Encode()
 			return c.Redirect(http.StatusFound, redirectURI.String())
 		}
-		ok := false
-		requiredScopes := req.Scopes
-		if len(requiredScopes) == 0 {
-			requiredScopes = req.ValidScopes
-		}
-		for _, v := range tokens {
-			if v.ClientID == req.ClientID {
-				all := true
-				for s := range requiredScopes {
-					if !v.Scopes.Contains(s) {
-						all = false
-						break
-					}
-				}
-				if all {
-					ok = true
-					break
-				}
-			}
-		}
-		if !ok {
-			q.Set("error", errConsentRequired)
-			redirectURI.RawQuery = q.Encode()
-			return c.Redirect(http.StatusFound, redirectURI.String())
-		}
-
-		data := &model.OAuth2Authorize{
-			Code:                random.SecureAlphaNumeric(36),
-			ClientID:            req.ClientID,
-			UserID:              se.UserID(),
-			CreatedAt:           time.Now(),
-			ExpiresIn:           authorizationCodeExp,
-			RedirectURI:         req.RedirectURI,
-			Scopes:              req.ValidScopes,
-			OriginalScopes:      req.Scopes,
-			CodeChallenge:       req.CodeChallenge,
-			CodeChallengeMethod: req.CodeChallengeMethod,
-			Nonce:               req.Nonce,
-		}
-		if err := h.Repo.SaveAuthorize(ctx, data); err != nil {
-			h.L(c).Error(err.Error(), zap.Error(err))
-			q.Set("error", errServerError)
-			redirectURI.RawQuery = q.Encode()
-			return c.Redirect(http.StatusFound, redirectURI.String())
-		}
-		q.Set("code", data.Code)
+		q.Set("code", code)
 		redirectURI.RawQuery = q.Encode()
 		return c.Redirect(http.StatusFound, redirectURI.String())
 
@@ -329,7 +293,7 @@ func (h *Handler) AuthorizationDecideHandler(c *echo.Context) error {
 	}
 
 	// セッション確認
-	se, err := h.SessStore.GetSession(c)
+	se, err := session.Get(c, h.Sessions)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -350,10 +314,10 @@ func (h *Handler) AuthorizationDecideHandler(c *echo.Context) error {
 	}
 
 	// クライアント確認
-	client, err := h.Repo.GetClient(ctx, reqAuth.ClientID)
+	client, err := h.OAuth2.GetClient(ctx, reqAuth.ClientID)
 	if err != nil {
 		switch err {
-		case repository.ErrNotFound:
+		case oauth2.ErrNotFound:
 			return herror.BadRequest("unknown client")
 		default:
 			return herror.InternalServerError(err)
@@ -395,26 +359,14 @@ func (h *Handler) AuthorizationDecideHandler(c *echo.Context) error {
 
 	switch {
 	case reqAuth.Types.Code && !reqAuth.Types.Token && !reqAuth.Types.IDToken: // 現状は Authorization Code Flow しかサポートしない
-		data := &model.OAuth2Authorize{
-			Code:                random.SecureAlphaNumeric(36),
-			ClientID:            reqAuth.ClientID,
-			UserID:              se.UserID(),
-			CreatedAt:           time.Now(),
-			ExpiresIn:           authorizationCodeExp,
-			RedirectURI:         reqAuth.RedirectURI,
-			Scopes:              reqAuth.ValidScopes,
-			OriginalScopes:      reqAuth.Scopes,
-			CodeChallenge:       reqAuth.CodeChallenge,
-			CodeChallengeMethod: reqAuth.CodeChallengeMethod,
-			Nonce:               reqAuth.Nonce,
-		}
-		if err := h.Repo.SaveAuthorize(c.Request().Context(), data); err != nil {
+		code, err := h.OAuth2.IssueAuthorizationCode(ctx, reqAuth.authorization(se.UserID()), false)
+		if err != nil {
 			h.L(c).Error(err.Error(), zap.Error(err))
 			q.Set("error", errServerError)
 			redirectURI.RawQuery = q.Encode()
 			return c.Redirect(http.StatusFound, redirectURI.String())
 		}
-		q.Set("code", data.Code)
+		q.Set("code", code)
 
 	default:
 		q.Set("error", errUnsupportedResponseType)

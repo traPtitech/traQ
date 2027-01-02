@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -25,6 +26,7 @@ func TestArgError(t *testing.T) {
 func TestIsArgError(t *testing.T) {
 	t.Parallel()
 	assert.True(t, IsArgError(ArgError("", "")))
+	assert.True(t, IsArgError(fmt.Errorf("wrapped: %w", ArgError("", ""))))
 	assert.False(t, IsArgError(nil))
 	assert.False(t, IsArgError(ErrAlreadyExists))
 }

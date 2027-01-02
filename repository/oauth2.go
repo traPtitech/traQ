@@ -1,3 +1,4 @@
+//go:generate mockgen -source=$GOFILE -destination=mock_$GOPACKAGE/mock_$GOFILE
 package repository
 
 import (
@@ -29,6 +30,7 @@ func (q GetClientsQuery) IsDevelopedBy(userID uuid.UUID) GetClientsQuery {
 }
 
 // OAuth2Repository OAuth2用リポジトリ
+// 更新・削除・発行と ForUpdate による読み取りにはトランザクションが必要です。
 type OAuth2Repository interface {
 	// GetClient 指定したIDのクライアントを取得します
 	//
@@ -70,6 +72,8 @@ type OAuth2Repository interface {
 	// 存在しなかった場合、ErrNotFoundを返します。
 	// DBによるエラーを返すことがあります。
 	GetAuthorize(ctx context.Context, code string) (*model.OAuth2Authorize, error)
+	// GetAuthorizeForUpdate 認可コードの交換時に対象行をロックして取得します。
+	GetAuthorizeForUpdate(ctx context.Context, code string) (*model.OAuth2Authorize, error)
 	// DeleteAuthorize 指定したコードの認可データを削除します
 	//
 	// 成功した、或いは既に存在しない場合、nilを返します。
@@ -86,6 +90,8 @@ type OAuth2Repository interface {
 	// 存在しなかった場合、ErrNotFoundを返します。
 	// DBによるエラーを返すことがあります。
 	GetTokenByID(ctx context.Context, id uuid.UUID) (*model.OAuth2Token, error)
+	// GetTokenByIDForUpdate リフレッシュトークンの交換時に主キーで行をロックして取得します。
+	GetTokenByIDForUpdate(ctx context.Context, id uuid.UUID) (*model.OAuth2Token, error)
 	// GetTokenByIDWithDeleted 指定したIDのトークンを論理削除されたものも含めて取得します
 	//
 	// 成功した場合、トークンとnilを返します。

@@ -19,8 +19,10 @@ import (
 	"go.uber.org/zap/zaptest/observer"
 
 	"github.com/traPtitech/traQ/event"
+	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/repository/mock_repository"
+	userservice "github.com/traPtitech/traQ/service/user"
 	"github.com/traPtitech/traQ/service/ws"
 	"github.com/traPtitech/traQ/testutils"
 )
@@ -60,14 +62,15 @@ func TestPresenceNotificationsPersistBeforeDelivery(t *testing.T) {
 		var updateArgs repository.UpdateUserArgs
 		userRepo := mock_repository.NewMockUserRepository(gomock.NewController(t))
 		userRepo.EXPECT().UpdateUser(gomock.Any(), userID, gomock.Any()).
-			DoAndReturn(func(_ context.Context, _ uuid.UUID, args repository.UpdateUserArgs) error {
+			DoAndReturn(func(_ context.Context, _ uuid.UUID, args repository.UpdateUserArgs) (*model.User, error) {
 				updateArgs = args
 				<-resumeUpdate
-				return nil
+				return &model.User{ID: userID}, nil
 			})
+
 		repo := testutils.EmptyTestRepository{UserRepository: userRepo}
 		writer := &presenceWriter{}
-		newService(repo, nil, nil, nil, h, zap.NewNop(), nil, writer, nil, "")
+		newService(repo, userservice.NewUsecase(repo, &testutils.TransactionManager{}, h), nil, nil, nil, h, zap.NewNop(), nil, writer, nil, "")
 
 		h.Publish(hub.Message{Name: event.UserOffline, Fields: hub.Fields{
 			"user_id": userID, "datetime": disconnectedAt,
@@ -98,10 +101,10 @@ func TestPresenceNotificationsReportPersistenceFailure(t *testing.T) {
 		userID := uuid.Must(uuid.NewV4())
 		userRepo := mock_repository.NewMockUserRepository(gomock.NewController(t))
 		userRepo.EXPECT().UpdateUser(gomock.Any(), userID, gomock.Any()).
-			Return(errors.New("database unavailable"))
+			Return(nil, errors.New("database unavailable"))
 		repo := testutils.EmptyTestRepository{UserRepository: userRepo}
 		writer := &presenceWriter{}
-		newService(repo, nil, nil, nil, h, zap.New(core), nil, writer, nil, "")
+		newService(repo, userservice.NewUsecase(repo, &testutils.TransactionManager{}, h), nil, nil, nil, h, zap.New(core), nil, writer, nil, "")
 		h.Publish(hub.Message{Name: event.UserOffline, Fields: hub.Fields{
 			"user_id": userID, "datetime": time.Now(),
 		}})
@@ -127,18 +130,18 @@ func TestPresenceNotificationsContinueAfterPersistenceTimeout(t *testing.T) {
 		var updateErr error
 		userRepo := mock_repository.NewMockUserRepository(gomock.NewController(t))
 		userRepo.EXPECT().UpdateUser(gomock.Any(), userID, gomock.Any()).
-			DoAndReturn(func(ctx context.Context, _ uuid.UUID, _ repository.UpdateUserArgs) error {
+			DoAndReturn(func(ctx context.Context, _ uuid.UUID, _ repository.UpdateUserArgs) (*model.User, error) {
 				select {
 				case <-ctx.Done():
 					updateErr = ctx.Err()
-					return updateErr
+					return nil, updateErr
 				case <-stopUpdate:
-					return errors.New("test completed")
+					return nil, errors.New("test completed")
 				}
 			})
 		repo := testutils.EmptyTestRepository{UserRepository: userRepo}
 		writer := &presenceWriter{}
-		newService(repo, nil, nil, nil, h, zap.New(core), nil, writer, nil, "")
+		newService(repo, userservice.NewUsecase(repo, &testutils.TransactionManager{}, h), nil, nil, nil, h, zap.New(core), nil, writer, nil, "")
 		h.Publish(hub.Message{Name: event.UserOffline, Fields: hub.Fields{
 			"user_id": userID, "datetime": time.Now(),
 		}})

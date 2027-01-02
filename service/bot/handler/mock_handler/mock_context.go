@@ -5,13 +5,14 @@
 package mock_handler
 
 import (
+	context "context"
 	reflect "reflect"
 
 	uuid "github.com/gofrs/uuid"
 	gomock "github.com/golang/mock/gomock"
 	model "github.com/traPtitech/traQ/model"
 	repository "github.com/traPtitech/traQ/repository"
-	botevent "github.com/traPtitech/traQ/service/bot/event"
+	event "github.com/traPtitech/traQ/service/bot/event"
 	channel "github.com/traPtitech/traQ/service/channel"
 	zap "go.uber.org/zap"
 )
@@ -40,10 +41,10 @@ func (m *MockContext) EXPECT() *MockContextMockRecorder {
 }
 
 // CM mocks base method.
-func (m *MockContext) CM() channel.Manager {
+func (m *MockContext) CM() channel.Resolver {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "CM")
-	ret0, _ := ret[0].(channel.Manager)
+	ret0, _ := ret[0].(channel.Resolver)
 	return ret0
 }
 
@@ -53,11 +54,25 @@ func (mr *MockContextMockRecorder) CM() *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CM", reflect.TypeOf((*MockContext)(nil).CM))
 }
 
+// ChangeState mocks base method.
+func (m *MockContext) ChangeState(ctx context.Context, id uuid.UUID, state model.BotState) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ChangeState", ctx, id, state)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// ChangeState indicates an expected call of ChangeState.
+func (mr *MockContextMockRecorder) ChangeState(ctx, id, state interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ChangeState", reflect.TypeOf((*MockContext)(nil).ChangeState), ctx, id, state)
+}
+
 // D mocks base method.
-func (m *MockContext) D() botevent.Dispatcher {
+func (m *MockContext) D() event.Dispatcher {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "D")
-	ret0, _ := ret[0].(botevent.Dispatcher)
+	ret0, _ := ret[0].(event.Dispatcher)
 	return ret0
 }
 

@@ -26,6 +26,7 @@ import (
 	"github.com/traPtitech/traQ/service/fcm"
 	"github.com/traPtitech/traQ/service/imaging"
 	"github.com/traPtitech/traQ/service/message"
+	"github.com/traPtitech/traQ/service/oauth2"
 	"github.com/traPtitech/traQ/service/ogp"
 	"github.com/traPtitech/traQ/service/oidc"
 	"github.com/traPtitech/traQ/service/qall"
@@ -478,14 +479,14 @@ func initStackdriverProfiler(c *Config) error {
 	}, option.WithAuthCredentialsFile(option.ServiceAccount, c.GCP.ServiceAccount.File))
 }
 
-func newFCMClientIfAvailable(repo repository.Repository, logger *zap.Logger, unreadCounter counter.UnreadMessageCounter, file variable.FirebaseCredentialsFilePathString) (fcm.Client, error) {
+func newFCMClientIfAvailable(devices *fcm.DeviceUsecase, logger *zap.Logger, unreadCounter counter.UnreadMessageCounter, file variable.FirebaseCredentialsFilePathString) (fcm.Client, error) {
 	if len(file) > 0 {
-		return fcm.NewClientWithCredentialsFile(repo, logger, unreadCounter, file)
+		return fcm.NewClientWithCredentialsFile(devices, logger, unreadCounter, file)
 	}
 	return fcm.NewNullClient(), nil
 }
 
-func initSearchServiceIfAvailable(mm message.Manager, cm channel.Manager, repo repository.Repository, logger *zap.Logger, config search.ESEngineConfig) (search.Engine, error) {
+func initSearchServiceIfAvailable(mm message.Usecase, cm channel.Resolver, repo repository.Repository, logger *zap.Logger, config search.ESEngineConfig) (search.Engine, error) {
 	if len(config.URL) > 0 {
 		return search.NewESEngine(mm, cm, repo, logger, config)
 	}
@@ -526,6 +527,14 @@ func provideImageProcessorConfig(c *Config) imaging.Config {
 		MaxPixels:        c.Imaging.MaxPixels,
 		Concurrency:      c.Imaging.Concurrency,
 		ThumbnailMaxSize: image.Pt(360, 480),
+	}
+}
+
+func provideOAuth2Config(c *Config) oauth2.Config {
+	return oauth2.Config{
+		Origin:           c.Origin,
+		AccessTokenExp:   c.OAuth2.AccessTokenExpire,
+		IsRefreshEnabled: c.OAuth2.IsRefreshEnabled,
 	}
 }
 
@@ -601,8 +610,6 @@ func provideRouterConfig(c *Config) *router.Config {
 		AccessLogging:    c.AccessLog.Enabled,
 		Gzipped:          c.Gzip,
 		AllowSignUp:      c.AllowSignUp,
-		AccessTokenExp:   c.OAuth2.AccessTokenExpire,
-		IsRefreshEnabled: c.OAuth2.IsRefreshEnabled,
 		SkyWaySecretKey:  c.SkyWay.SecretKey,
 		LiveKitHost:      c.LiveKit.Host,
 		LiveKitAPIKey:    c.LiveKit.APIKey,
@@ -613,8 +620,4 @@ func provideRouterConfig(c *Config) *router.Config {
 
 func provideQallRoomStateManager(c *Config, h *hub.Hub) qall.RoomStateManager {
 	return qall.NewRoomStateManager(c.LiveKit.Host, c.LiveKit.APIKey, c.LiveKit.APISecret, h)
-}
-
-func provideQallSoundboard(repo repository.Repository, fs storage.FileStorage, logger *zap.Logger, h *hub.Hub) (qall.Soundboard, error) {
-	return qall.NewSoundboardManager(repo, fs, logger, h)
 }

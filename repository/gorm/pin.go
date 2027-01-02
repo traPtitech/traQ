@@ -6,7 +6,6 @@ import (
 	"github.com/gofrs/uuid"
 	"gorm.io/gorm"
 
-	"github.com/traPtitech/traQ/event"
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/utils/gormutil"
@@ -21,7 +20,7 @@ func (repo *Repository) PinMessage(ctx context.Context, messageID, userID uuid.U
 		p model.Pin
 		m model.Message
 	)
-	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := repo.withRequiredTx(ctx, func(tx *gorm.DB) error {
 		if err := forUpdate(tx).First(&m, &model.Message{ID: messageID}).Error; err != nil {
 			return convertError(err)
 		}
@@ -39,10 +38,7 @@ func (repo *Repository) PinMessage(ctx context.Context, messageID, userID uuid.U
 	if err != nil {
 		return nil, err
 	}
-	event.Publish(repo.hub, event.MessagePinnedPayload{
-		MessageID: messageID,
-		ChannelID: m.ChannelID,
-	})
+	repo.invalidateMessage(ctx, messageID)
 	return &p, err
 }
 
@@ -52,7 +48,7 @@ func (repo *Repository) UnpinMessage(ctx context.Context, messageID uuid.UUID) (
 		return nil, repository.ErrNilID
 	}
 	var pin model.Pin
-	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := repo.withRequiredTx(ctx, func(tx *gorm.DB) error {
 		if err := forUpdate(tx).Preload("Message").Where(&model.Pin{MessageID: messageID}).First(&pin).Error; err != nil {
 			return convertError(err)
 		}
@@ -61,11 +57,16 @@ func (repo *Repository) UnpinMessage(ctx context.Context, messageID uuid.UUID) (
 	if err != nil {
 		return nil, err
 	}
-	event.Publish(repo.hub, event.MessageUnpinnedPayload{
-		ChannelID: pin.Message.ChannelID,
-		MessageID: messageID,
-	})
+	repo.invalidateMessage(ctx, messageID)
 	return &pin, nil
+}
+
+func (repo *Repository) GetPinnedMessageIDs(ctx context.Context, channelID uuid.UUID) ([]uuid.UUID, error) {
+	var ids []uuid.UUID
+	err := repo.dbFor(ctx).Model(&model.Pin{}).
+		Joins("INNER JOIN messages ON messages.id = pins.message_id AND messages.channel_id = ?", channelID).
+		Pluck("pins.message_id", &ids).Error
+	return ids, err
 }
 
 // GetPinnedMessageByChannelID implements PinRepository interface.
@@ -74,7 +75,7 @@ func (repo *Repository) GetPinnedMessageByChannelID(ctx context.Context, channel
 	if channelID == uuid.Nil {
 		return pins, nil
 	}
-	err = repo.db.WithContext(ctx).
+	err = repo.dbFor(ctx).
 		Scopes(pinPreloads).
 		Joins("INNER JOIN messages ON messages.id = pins.message_id AND messages.channel_id = ?", channelID).
 		Find(&pins).

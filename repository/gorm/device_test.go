@@ -8,9 +8,51 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/traPtitech/traQ/model"
+	"github.com/traPtitech/traQ/repository"
 	random2 "github.com/traPtitech/traQ/utils/random"
 	"github.com/traPtitech/traQ/utils/set"
 )
+
+func registerDevice(t *testing.T, repo repository.Repository, userID uuid.UUID, token string) error {
+	t.Helper()
+	return NewTxManager(getDB(repo)).WithinTransaction(t.Context(), func(ctx context.Context) error {
+		return repo.RegisterDevice(ctx, userID, token)
+	})
+}
+
+func TestDeviceTransaction(t *testing.T) {
+	t.Parallel()
+	repo, _, require, user := setupWithUser(t, common, false)
+	tx := NewTxManager(getDB(repo))
+	id := user.GetID()
+	users := set.UUID{id: {}}
+	token := random2.AlphaNumeric(20)
+	require.ErrorIs(repo.RegisterDevice(t.Context(), id, token), repository.ErrTxRequired)
+	tokens, err := repo.GetDeviceTokens(t.Context(), users)
+	require.NoError(err)
+	require.Empty(tokens)
+	err = tx.WithinTransaction(t.Context(), func(ctx context.Context) error {
+		require.NoError(repo.RegisterDevice(ctx, id, token))
+		tokens, err := repo.GetDeviceTokens(ctx, users)
+		require.NoError(err)
+		require.Equal([]string{token}, tokens[id])
+		return context.Canceled
+	})
+	require.ErrorIs(err, context.Canceled)
+	tokens, err = repo.GetDeviceTokens(t.Context(), users)
+	require.NoError(err)
+	require.Empty(tokens)
+
+	require.NoError(registerDevice(t, repo, id, token))
+	err = tx.WithinTransaction(t.Context(), func(ctx context.Context) error {
+		require.NoError(repo.DeleteDeviceTokens(ctx, []string{token}))
+		return context.Canceled
+	})
+	require.ErrorIs(err, context.Canceled)
+	tokens, err = repo.GetDeviceTokens(t.Context(), users)
+	require.NoError(err)
+	require.Equal([]string{token}, tokens[id])
+}
 
 func TestRepositoryImpl_RegisterDevice(t *testing.T) {
 	t.Parallel()
@@ -42,7 +84,7 @@ func TestRepositoryImpl_RegisterDevice(t *testing.T) {
 	}
 
 	for _, v := range cases {
-		err := repo.RegisterDevice(context.TODO(), v.user, v.token)
+		err := registerDevice(t, repo, v.user, v.token)
 		if v.error {
 			assert.Error(err)
 		} else {
@@ -70,19 +112,19 @@ func TestRepositoryImpl_DeleteDeviceTokens(t *testing.T) {
 	token6 := random2.AlphaNumeric(20)
 	token7 := random2.AlphaNumeric(20)
 
-	err := repo.RegisterDevice(context.TODO(), id1, token1)
+	err := registerDevice(t, repo, id1, token1)
 	require.NoError(err)
-	err = repo.RegisterDevice(context.TODO(), id2, token2)
+	err = registerDevice(t, repo, id2, token2)
 	require.NoError(err)
-	err = repo.RegisterDevice(context.TODO(), id1, token3)
+	err = registerDevice(t, repo, id1, token3)
 	require.NoError(err)
-	err = repo.RegisterDevice(context.TODO(), id1, token4)
+	err = registerDevice(t, repo, id1, token4)
 	require.NoError(err)
-	err = repo.RegisterDevice(context.TODO(), id3, token5)
+	err = registerDevice(t, repo, id3, token5)
 	require.NoError(err)
-	err = repo.RegisterDevice(context.TODO(), id4, token6)
+	err = registerDevice(t, repo, id4, token6)
 	require.NoError(err)
-	err = repo.RegisterDevice(context.TODO(), id4, token7)
+	err = registerDevice(t, repo, id4, token7)
 	require.NoError(err)
 
 	cases := []struct {
@@ -97,7 +139,9 @@ func TestRepositoryImpl_DeleteDeviceTokens(t *testing.T) {
 		{[]string{token3, token2, token6}, 0},
 	}
 	for _, v := range cases {
-		assert.NoError(repo.DeleteDeviceTokens(context.TODO(), v.tokens))
+		assert.NoError(NewTxManager(getDB(repo)).WithinTransaction(t.Context(), func(ctx context.Context) error {
+			return repo.DeleteDeviceTokens(ctx, v.tokens)
+		}))
 		assert.EqualValues(v.expect, count(t, getDB(repo).Model(model.Device{}).Where("user_id IN (?, ?, ?, ?)", id1, id2, id3, id4)))
 	}
 }
@@ -115,13 +159,13 @@ func TestRepositoryImpl_GetDeviceTokens(t *testing.T) {
 	token3 := random2.AlphaNumeric(20)
 	token4 := random2.AlphaNumeric(20)
 
-	err := repo.RegisterDevice(context.TODO(), id1, token1)
+	err := registerDevice(t, repo, id1, token1)
 	require.NoError(err)
-	err = repo.RegisterDevice(context.TODO(), id2, token2)
+	err = registerDevice(t, repo, id2, token2)
 	require.NoError(err)
-	err = repo.RegisterDevice(context.TODO(), id1, token3)
+	err = registerDevice(t, repo, id1, token3)
 	require.NoError(err)
-	err = repo.RegisterDevice(context.TODO(), id3, token4)
+	err = registerDevice(t, repo, id3, token4)
 	require.NoError(err)
 
 	cases := []struct {

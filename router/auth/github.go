@@ -3,18 +3,19 @@ package auth
 import (
 	"context"
 	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+
 	"github.com/labstack/echo/v5"
 	"go.uber.org/zap"
 	"golang.org/x/exp/utf8string"
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/github"
-	"io"
-	"net/http"
-	"strconv"
 
-	"github.com/traPtitech/traQ/repository"
-	"github.com/traPtitech/traQ/router/session"
 	"github.com/traPtitech/traQ/service/file"
+	sessionservice "github.com/traPtitech/traQ/service/session"
+	userservice "github.com/traPtitech/traQ/service/user"
 	"github.com/traPtitech/traQ/utils/jsonutil"
 )
 
@@ -28,10 +29,10 @@ const (
 
 type GithubProvider struct {
 	config               GithubProviderConfig
-	repo                 repository.Repository
-	fm                   file.Manager
+	users                *userservice.Usecase
+	fm                   file.Usecase
 	logger               *zap.Logger
-	sessStore            session.Store
+	sessions             *sessionservice.Usecase
 	oa2                  oauth2.Config
 	allowedOrganizations []string
 }
@@ -83,12 +84,12 @@ func (u *githubUserInfo) GetDisplayName() string {
 	return u.displayName
 }
 
-func (u *githubUserInfo) GetProfileImage() ([]byte, error) {
+func (u *githubUserInfo) GetProfileImage(ctx context.Context) ([]byte, error) {
 	if len(u.profileImageURL) == 0 {
 		return nil, nil
 	}
-	c := u.p.oa2.Client(context.Background(), u.t)
-	resp, err := c.Get(u.profileImageURL)
+	c := u.p.oa2.Client(ctx, u.t)
+	resp, err := getWithContext(ctx, c, u.profileImageURL)
 	if err != nil {
 		return nil, fmt.Errorf(githubAPIRequestErrorFormat, err)
 	}
@@ -120,9 +121,9 @@ func (u *githubUserInfo) IsLoginAllowedUser() bool {
 	return true
 }
 
-func (u *githubUserInfo) fetchUserInfo() error {
-	c := u.p.oa2.Client(context.Background(), u.t)
-	resp, err := c.Get(githubProfileURL)
+func (u *githubUserInfo) fetchUserInfo(ctx context.Context) error {
+	c := u.p.oa2.Client(ctx, u.t)
+	resp, err := getWithContext(ctx, c, githubProfileURL)
 	if err != nil {
 		return fmt.Errorf(githubAPIRequestErrorFormat, err)
 	}
@@ -147,9 +148,9 @@ func (u *githubUserInfo) fetchUserInfo() error {
 	return nil
 }
 
-func (u *githubUserInfo) fetchOrganizations() error {
-	c := u.p.oa2.Client(context.Background(), u.t)
-	resp, err := c.Get(githubUserOrgsURL)
+func (u *githubUserInfo) fetchOrganizations(ctx context.Context) error {
+	c := u.p.oa2.Client(ctx, u.t)
+	resp, err := getWithContext(ctx, c, githubUserOrgsURL)
 	if err != nil {
 		return fmt.Errorf(githubAPIRequestErrorFormat, err)
 	}
@@ -171,17 +172,17 @@ func (u *githubUserInfo) fetchOrganizations() error {
 	return nil
 }
 
-func NewGithubProvider(repo repository.Repository, fm file.Manager, logger *zap.Logger, sessStore session.Store, config GithubProviderConfig) *GithubProvider {
+func NewGithubProvider(users *userservice.Usecase, fm file.Usecase, logger *zap.Logger, sessions *sessionservice.Usecase, config GithubProviderConfig) *GithubProvider {
 	scopes := make([]string, 0)
 	if len(config.AllowedOrganizations) > 0 {
 		scopes = append(scopes, githubScopeReadOrg)
 	}
 	return &GithubProvider{
-		repo:      repo,
-		fm:        fm,
-		config:    config,
-		logger:    logger,
-		sessStore: sessStore,
+		users:    users,
+		fm:       fm,
+		config:   config,
+		logger:   logger,
+		sessions: sessions,
 		oa2: oauth2.Config{
 			ClientID:     config.ClientID,
 			ClientSecret: config.ClientSecret,
@@ -193,24 +194,24 @@ func NewGithubProvider(repo repository.Repository, fm file.Manager, logger *zap.
 }
 
 func (p *GithubProvider) LoginHandler(c *echo.Context) error {
-	return defaultLoginHandler(p.sessStore, &p.oa2)(c)
+	return defaultLoginHandler(p.sessions, &p.oa2)(c)
 }
 
 func (p *GithubProvider) CallbackHandler(c *echo.Context) error {
-	return defaultCallbackHandler(p, &p.oa2, p.repo, p.fm, p.sessStore, p.config.RegisterUserIfNotFound)(c)
+	return defaultCallbackHandler(p, &p.oa2, p.users, p.fm, p.sessions, p.config.RegisterUserIfNotFound)(c)
 }
 
-func (p *GithubProvider) FetchUserInfo(t *oauth2.Token) (UserInfo, error) {
+func (p *GithubProvider) FetchUserInfo(ctx context.Context, t *oauth2.Token) (UserInfo, error) {
 	var ui githubUserInfo
 	ui.p = p
 	ui.t = t
 
-	err := ui.fetchUserInfo()
+	err := ui.fetchUserInfo(ctx)
 	if err != nil {
 		return nil, err
 	}
 	if len(p.allowedOrganizations) > 0 {
-		err = ui.fetchOrganizations()
+		err = ui.fetchOrganizations(ctx)
 		if err != nil {
 			return nil, err
 		}

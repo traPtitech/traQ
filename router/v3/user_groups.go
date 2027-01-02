@@ -11,21 +11,20 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/labstack/echo/v5"
 
-	"github.com/traPtitech/traQ/model"
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/consts"
 	"github.com/traPtitech/traQ/router/extension"
 	"github.com/traPtitech/traQ/router/extension/herror"
 	"github.com/traPtitech/traQ/router/utils"
 	file2 "github.com/traPtitech/traQ/service/file"
 	"github.com/traPtitech/traQ/service/rbac/permission"
+	"github.com/traPtitech/traQ/service/usergroup"
 	"github.com/traPtitech/traQ/utils/optional"
 	"github.com/traPtitech/traQ/utils/validator"
 )
 
 // GetUserGroups GET /groups
 func (h *Handlers) GetUserGroups(c *echo.Context) error {
-	gs, err := h.Repo.GetAllUserGroups(c.Request().Context())
+	gs, err := h.UserGroups.List(c.Request().Context())
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -66,14 +65,14 @@ func (h *Handlers) PostUserGroups(c *echo.Context) error {
 		return herror.Forbidden("you are not permitted to create groups of this type")
 	}
 
-	iconFileID, err := file2.GenerateIconFile(c.Request().Context(), h.FileManager, req.Name)
+	iconFileID, err := file2.GenerateIconFile(c.Request().Context(), h.FileUsecase, req.Name)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
 
-	g, err := h.Repo.CreateUserGroup(c.Request().Context(), req.Name, req.Description, req.Type, reqUserID, iconFileID)
+	g, err := h.UserGroups.Create(c.Request().Context(), req.Name, req.Description, req.Type, reqUserID, iconFileID)
 	if err != nil {
-		if err == repository.ErrAlreadyExists {
+		if err == usergroup.ErrAlreadyExists {
 			return herror.Conflict("group with the name already exists")
 		}
 		return herror.InternalServerError(err)
@@ -121,13 +120,13 @@ func (h *Handlers) EditUserGroup(c *echo.Context) error {
 		return herror.Forbidden("you are not permitted to create groups of this type")
 	}
 
-	args := repository.UpdateUserGroupArgs{
+	args := usergroup.UpdateArgs{
 		Name:        req.Name,
 		Description: req.Description,
 		Type:        req.Type,
 	}
-	if err := h.Repo.UpdateUserGroup(c.Request().Context(), g.ID, args); err != nil {
-		if err == repository.ErrAlreadyExists {
+	if err := h.UserGroups.Update(c.Request().Context(), g.ID, args); err != nil {
+		if err == usergroup.ErrAlreadyExists {
 			return herror.Conflict("group with the name already exists")
 		}
 		return herror.InternalServerError(err)
@@ -140,12 +139,12 @@ func (h *Handlers) EditUserGroup(c *echo.Context) error {
 func (h *Handlers) PutUserGroupIcon(c *echo.Context) error {
 	g := getParamGroup(c)
 
-	fileID, err := utils.SaveUploadIconImage(h.Imaging, c, h.FileManager, "file")
+	fileID, err := utils.SaveUploadIconImage(h.Imaging, c, h.FileUsecase, "file")
 	if err != nil {
 		return err
 	}
 
-	if err := h.Repo.UpdateUserGroup(c.Request().Context(), g.ID, repository.UpdateUserGroupArgs{Icon: optional.From(fileID)}); err != nil {
+	if err := h.UserGroups.Update(c.Request().Context(), g.ID, usergroup.UpdateArgs{Icon: optional.From(fileID)}); err != nil {
 		return herror.InternalServerError(err)
 	}
 
@@ -156,7 +155,7 @@ func (h *Handlers) PutUserGroupIcon(c *echo.Context) error {
 func (h *Handlers) DeleteUserGroup(c *echo.Context) error {
 	g := getParamGroup(c)
 
-	if err := h.Repo.DeleteUserGroup(c.Request().Context(), g.ID); err != nil {
+	if err := h.UserGroups.Delete(c.Request().Context(), g.ID); err != nil {
 		return herror.InternalServerError(err)
 	}
 
@@ -192,7 +191,7 @@ func (h *Handlers) AddUserGroupMember(c *echo.Context) error {
 	var singleReq PostUserGroupMemberRequest
 	c.Request().Body = io.NopCloser(bytes.NewBuffer(bodyBytes))
 	if err := bindAndValidate(c, &singleReq); err == nil {
-		if err := h.Repo.AddUserToGroup(c.Request().Context(), singleReq.ID, g.ID, singleReq.Role); err != nil {
+		if err := h.UserGroups.AddMember(c.Request().Context(), g.ID, singleReq.ID, singleReq.Role); err != nil {
 			return herror.InternalServerError(err)
 		}
 		return c.NoContent(http.StatusNoContent)
@@ -205,11 +204,11 @@ func (h *Handlers) AddUserGroupMember(c *echo.Context) error {
 	if len(reqs) == 0 {
 		return herror.BadRequest(errors.New("no users provided"))
 	}
-	users := make([]model.UserGroupMember, len(reqs))
+	users := make([]usergroup.Member, len(reqs))
 	for i, req := range reqs {
-		users[i] = model.UserGroupMember{UserID: req.ID, Role: req.Role, GroupID: g.ID}
+		users[i] = usergroup.Member{UserID: req.ID, Role: req.Role}
 	}
-	if err := h.Repo.AddUsersToGroup(c.Request().Context(), users, g.ID); err != nil {
+	if err := h.UserGroups.AddMembers(c.Request().Context(), g.ID, users); err != nil {
 		return herror.InternalServerError(err)
 	}
 	return c.NoContent(http.StatusNoContent)
@@ -241,7 +240,7 @@ func (h *Handlers) EditUserGroupMember(c *echo.Context) error {
 		return herror.BadRequest("this user is not this group's member")
 	}
 
-	if err := h.Repo.AddUserToGroup(c.Request().Context(), uid, g.ID, req.Role); err != nil {
+	if err := h.UserGroups.AddMember(c.Request().Context(), g.ID, uid, req.Role); err != nil {
 		return herror.InternalServerError(err)
 	}
 
@@ -252,7 +251,7 @@ func (h *Handlers) EditUserGroupMember(c *echo.Context) error {
 func (h *Handlers) RemoveUserGroupMember(c *echo.Context) error {
 	userID := getParamAsUUID(c, consts.ParamUserID)
 	g := getParamGroup(c)
-	if err := h.Repo.RemoveUserFromGroup(c.Request().Context(), userID, g.ID); err != nil {
+	if err := h.UserGroups.RemoveMember(c.Request().Context(), g.ID, userID); err != nil {
 		return herror.InternalServerError(err)
 	}
 
@@ -262,7 +261,7 @@ func (h *Handlers) RemoveUserGroupMember(c *echo.Context) error {
 // RemoveUserGroupMembers DELETE /groups/:groupID/members
 func (h *Handlers) RemoveUserGroupMembers(c *echo.Context) error {
 	g := getParamGroup(c)
-	if err := h.Repo.RemoveUsersFromGroup(c.Request().Context(), g.ID); err != nil {
+	if err := h.UserGroups.RemoveAllMembers(c.Request().Context(), g.ID); err != nil {
 		return herror.InternalServerError(err)
 	}
 	return c.NoContent(http.StatusNoContent)
@@ -293,7 +292,7 @@ func (h *Handlers) AddUserGroupAdmin(c *echo.Context) error {
 		return err
 	}
 
-	if err := h.Repo.AddUserToGroupAdmin(c.Request().Context(), req.ID, g.ID); err != nil {
+	if err := h.UserGroups.AddAdmin(c.Request().Context(), g.ID, req.ID); err != nil {
 		return herror.InternalServerError(err)
 	}
 
@@ -305,8 +304,8 @@ func (h *Handlers) RemoveUserGroupAdmin(c *echo.Context) error {
 	userID := getParamAsUUID(c, consts.ParamUserID)
 	g := getParamGroup(c)
 
-	if err := h.Repo.RemoveUserFromGroupAdmin(c.Request().Context(), userID, g.ID); err != nil {
-		if err == repository.ErrForbidden {
+	if err := h.UserGroups.RemoveAdmin(c.Request().Context(), g.ID, userID); err != nil {
+		if err == usergroup.ErrLastAdmin {
 			return herror.BadRequest()
 		}
 		return herror.InternalServerError(err)

@@ -2,7 +2,7 @@ package gorm
 
 import (
 	"context"
-	"database/sql"
+
 	"errors"
 	"fmt"
 	"time"
@@ -11,20 +11,18 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	"github.com/traPtitech/traQ/event"
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
-	"github.com/traPtitech/traQ/utils/message"
-	"github.com/traPtitech/traQ/utils/optional"
 )
 
 // CreateMessage implements MessageRepository interface.
-func (repo *Repository) CreateMessage(ctx context.Context, userID, channelID uuid.UUID, text string) (*model.Message, error) {
+func (repo *Repository) CreateMessage(ctx context.Context, userID, channelID uuid.UUID, text string) (*repository.CreatedMessage, error) {
 	if userID == uuid.Nil || channelID == uuid.Nil {
 		return nil, repository.ErrNilID
 	}
 
-	ch, err := repo.GetChannel(ctx, channelID)
+	// Keep the first consistent read of a thread after its row lock.
+	ch, err := repo.GetChannelForShare(ctx, channelID)
 	if err != nil {
 		return nil, err
 	}
@@ -39,10 +37,10 @@ func (repo *Repository) CreateMessage(ctx context.Context, userID, channelID uui
 
 	var thread *model.Thread
 	var isFirstThreadMessage bool
-	err = repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err = repo.withRequiredTx(ctx, func(tx *gorm.DB) error {
 		if ch.IsThread() {
 			thread = &model.Thread{}
-			err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			err := forUpdate(tx).
 				Where("channel_id = ?", channelID).Take(thread).Error
 			if err != nil {
 				return err
@@ -76,35 +74,20 @@ func (repo *Repository) CreateMessage(ctx context.Context, userID, channelID uui
 		return nil, err
 	}
 
-	parseResult := message.Parse(text)
-	event.Publish(repo.hub, event.MessageCreatedPayload{
-		MessageID:            m.ID,
-		Message:              m,
-		Thread:               thread,
-		ParseResult:          parseResult,
-		IsFirstThreadMessage: isFirstThreadMessage,
-	})
-	if len(parseResult.Citation) > 0 {
-		event.Publish(repo.hub, event.MessageCitedPayload{
-			MessageID: m.ID,
-			Message:   m,
-			CitedIDs:  parseResult.Citation,
-		})
-	}
-	return m, nil
+	return &repository.CreatedMessage{Message: m, Thread: thread, IsFirstThreadMessage: isFirstThreadMessage}, nil
 }
 
 // UpdateMessage implements MessageRepository interface.
-func (repo *Repository) UpdateMessage(ctx context.Context, messageID uuid.UUID, text string) error {
+func (repo *Repository) UpdateMessage(ctx context.Context, messageID uuid.UUID, text string) (*model.Message, error) {
 	if messageID == uuid.Nil {
-		return repository.ErrNilID
+		return nil, repository.ErrNilID
 	}
 
 	var (
 		oldMes model.Message
 		newMes model.Message
 	)
-	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := repo.withRequiredTx(ctx, func(tx *gorm.DB) error {
 		if err := forUpdate(tx).First(&oldMes, &model.Message{ID: messageID}).Error; err != nil {
 			return convertError(err)
 		}
@@ -128,27 +111,23 @@ func (repo *Repository) UpdateMessage(ctx context.Context, messageID uuid.UUID, 
 		return tx.Preload("Thread").Where(&model.Message{ID: messageID}).First(&newMes).Error
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
-	event.Publish(repo.hub, event.MessageUpdatedPayload{
-		MessageID:  messageID,
-		OldMessage: &oldMes,
-		Message:    &newMes,
-	})
-	return nil
+	repo.invalidateMessage(ctx, messageID)
+	return &newMes, nil
 }
 
 // DeleteMessage implements MessageRepository interface.
-func (repo *Repository) DeleteMessage(ctx context.Context, messageID uuid.UUID) error {
+func (repo *Repository) DeleteMessage(ctx context.Context, messageID uuid.UUID) (*repository.DeletedMessage, error) {
 	if messageID == uuid.Nil {
-		return repository.ErrNilID
+		return nil, repository.ErrNilID
 	}
 
 	var (
 		m       model.Message
 		unreads []*model.Unread
 	)
-	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := repo.withRequiredTx(ctx, func(tx *gorm.DB) error {
 		if err := forUpdate(tx).Where(&model.Message{ID: messageID}).First(&m).Error; err != nil {
 			return convertError(err)
 		}
@@ -170,7 +149,8 @@ func (repo *Repository) DeleteMessage(ctx context.Context, messageID uuid.UUID) 
 			return err
 		}
 
-		// 同じチャンネルでの投稿・削除と競合しないよう、最新メッセージを選び直す前に更新先をロックする。
+		// REPEATABLE READ で直前の投稿・削除を反映するため、呼び出し元も含めて
+		// このロックを取得するまでは通常の SELECT でスナップショットを確定させない。
 		if err := forUpdate(tx).Where("channel_id = ?", m.ChannelID).Find(&model.ChannelLatestMessage{}).Error; err != nil {
 			return err
 		}
@@ -192,23 +172,32 @@ func (repo *Repository) DeleteMessage(ctx context.Context, messageID uuid.UUID) 
 		}).Error
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
-	event.Publish(repo.hub, event.MessageDeletedPayload{
-		MessageID:      messageID,
-		Message:        &m,
-		DeletedUnreads: unreads,
-	})
-	return nil
+	repo.invalidateMessage(ctx, messageID)
+	return &repository.DeletedMessage{Message: &m, Unreads: unreads}, nil
 }
 
-// GetMessageByID implements MessageRepository interface.
-func (repo *Repository) GetMessageByID(ctx context.Context, messageID uuid.UUID) (*model.Message, error) {
+func (repo *Repository) GetMessageForUpdate(ctx context.Context, messageID uuid.UUID) (*model.Message, error) {
+	if messageID == uuid.Nil {
+		return nil, repository.ErrNotFound
+	}
+	var msg model.Message
+	err := repo.withRequiredTx(ctx, func(tx *gorm.DB) error {
+		return forUpdate(tx).Where("id = ?", messageID).Take(&msg).Error
+	})
+	if err != nil {
+		return nil, convertError(err)
+	}
+	return &msg, nil
+}
+
+func (repo *Repository) loadMessage(ctx context.Context, messageID uuid.UUID) (*model.Message, error) {
 	if messageID == uuid.Nil {
 		return nil, repository.ErrNotFound
 	}
 	message := &model.Message{}
-	if err := repo.db.WithContext(ctx).Scopes(messagePreloads).Where(&model.Message{ID: messageID}).Take(message).Error; err != nil {
+	if err := repo.dbFor(ctx).Scopes(messagePreloads).Where(&model.Message{ID: messageID}).Take(message).Error; err != nil {
 		return nil, convertError(err)
 	}
 	return message, nil
@@ -218,7 +207,7 @@ func (repo *Repository) GetMessageByID(ctx context.Context, messageID uuid.UUID)
 func (repo *Repository) GetMessages(ctx context.Context, query repository.MessagesQuery) (messages []*model.Message, more bool, err error) {
 	messages = make([]*model.Message, 0)
 
-	tx := repo.db.WithContext(ctx)
+	tx := repo.dbFor(ctx)
 	if !query.DisablePreload {
 		tx = tx.Scopes(messagePreloads)
 	}
@@ -295,8 +284,7 @@ func (repo *Repository) GetMessages(ctx context.Context, query repository.Messag
 
 // GetUpdatedMessagesAfter implements MessageRepository interface.
 func (repo *Repository) GetUpdatedMessagesAfter(ctx context.Context, after time.Time, limit int) (messages []*model.Message, more bool, err error) {
-	err = repo.db.
-		WithContext(ctx).
+	err = repo.dbFor(ctx).
 		Raw("SELECT * FROM `messages` USE INDEX (idx_messages_deleted_at_updated_at) WHERE `messages`.`deleted_at` IS NULL AND `messages`.`updated_at` > ? ORDER BY `messages`.`updated_at` LIMIT ?", after, limit+1).
 		Scan(&messages).
 		Error
@@ -310,8 +298,7 @@ func (repo *Repository) GetUpdatedMessagesAfter(ctx context.Context, after time.
 
 // GetDeletedMessagesAfter implements MessageRepository interface.
 func (repo *Repository) GetDeletedMessagesAfter(ctx context.Context, after time.Time, limit int) (messages []*model.Message, more bool, err error) {
-	err = repo.db.
-		WithContext(ctx).
+	err = repo.dbFor(ctx).
 		Raw("SELECT * FROM `messages` USE INDEX (idx_messages_deleted_at_updated_at) WHERE `messages`.`deleted_at` > ? ORDER BY `messages`.`deleted_at` LIMIT ?", after, limit+1).
 		Scan(&messages).
 		Error
@@ -324,24 +311,24 @@ func (repo *Repository) GetDeletedMessagesAfter(ctx context.Context, after time.
 }
 
 // SetMessageUnreads implements MessageRepository interface.
-func (repo *Repository) SetMessageUnreads(ctx context.Context, userNoticeableMap map[uuid.UUID]bool, messageID uuid.UUID) error {
+func (repo *Repository) SetMessageUnreads(ctx context.Context, userNoticeableMap map[uuid.UUID]bool, messageID uuid.UUID) ([]*model.Unread, error) {
 	if messageID == uuid.Nil {
-		return repository.ErrNilID
+		return nil, repository.ErrNilID
 	}
 	if len(userNoticeableMap) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	userIDs := make([]uuid.UUID, 0, len(userNoticeableMap))
 	for userID := range userNoticeableMap {
 		if userID == uuid.Nil {
-			return repository.ErrNilID
+			return nil, repository.ErrNilID
 		}
 		userIDs = append(userIDs, userID)
 	}
 
 	unreadListToInsert := make([]*model.Unread, 0, len(userNoticeableMap))
-	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := repo.withRequiredTx(ctx, func(tx *gorm.DB) error {
 		var msg model.Message
 		err := forUpdate(tx).First(&msg, &model.Message{ID: messageID}).Error
 		if err != nil {
@@ -405,19 +392,11 @@ func (repo *Repository) SetMessageUnreads(ctx context.Context, userNoticeableMap
 		}
 
 		return nil
-	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	})
 	if err != nil {
-		return err
+		return nil, err
 	}
-	for _, unread := range unreadListToInsert {
-		event.Publish(repo.hub, event.MessageUnreadPayload{
-			MessageID:  messageID,
-			UserID:     unread.UserID,
-			Noticeable: unread.Noticeable,
-		})
-	}
-
-	return nil
+	return unreadListToInsert, nil
 }
 
 // GetUnreadMessagesByUserID implements MessageRepository interface.
@@ -426,8 +405,7 @@ func (repo *Repository) GetUnreadMessagesByUserID(ctx context.Context, userID uu
 	if userID == uuid.Nil {
 		return unreads, nil
 	}
-	err = repo.db.
-		WithContext(ctx).
+	err = repo.dbFor(ctx).
 		Joins("INNER JOIN unreads ON unreads.message_id = messages.id AND unreads.user_id = ?", userID.String()).
 		Order("messages.created_at").
 		Find(&unreads).
@@ -436,12 +414,12 @@ func (repo *Repository) GetUnreadMessagesByUserID(ctx context.Context, userID uu
 }
 
 // GetUserUnreadChannels implements MessageRepository interface.
-func (repo *Repository) GetUserUnreadChannels(ctx context.Context, userID uuid.UUID) ([]*repository.UserUnreadChannel, error) {
-	res := make([]*repository.UserUnreadChannel, 0)
+func (repo *Repository) GetUserUnreadChannels(ctx context.Context, userID uuid.UUID) ([]*model.UserUnreadChannel, error) {
+	res := make([]*model.UserUnreadChannel, 0)
 	if userID == uuid.Nil {
 		return res, nil
 	}
-	return res, repo.db.WithContext(ctx).Raw(`
+	return res, repo.dbFor(ctx).Raw(`
 		SELECT
 			a.channel_id,
 			c.parent_id AS parent_id,
@@ -492,26 +470,27 @@ func (repo *Repository) GetUserUnreadChannels(ctx context.Context, userID uuid.U
 }
 
 // ReadChannel implements MessageRepository interface.
-func (repo *Repository) ReadChannel(ctx context.Context, query repository.ReadChannelQuery) error {
+func (repo *Repository) ReadChannel(ctx context.Context, query repository.ReadChannelQuery) (*repository.ReadChannelResult, error) {
 	if query.ChannelID == uuid.Nil || query.UserID == uuid.Nil || (query.Until.Valid && query.Until.V == uuid.Nil) {
-		return repository.ErrNilID
+		return nil, repository.ErrNilID
 	}
 
-	db := repo.db.WithContext(ctx)
+	db, err := repo.requireTx(ctx)
+	if err != nil {
+		return nil, err
+	}
 	unreads := db.Where("user_id = ? AND channel_id = ?", query.UserID, query.ChannelID)
-	var until optional.Of[event.ReadBoundary]
+	var boundary model.Message
 
 	if query.Until.Valid {
-		var boundary event.ReadBoundary
 		err := db.Unscoped().Model(&model.Message{}).
 			Select("id", "created_at").
 			Where("id = ? AND channel_id = ?", query.Until.V, query.ChannelID).
 			Take(&boundary).Error
 		if err != nil {
-			return convertError(err)
+			return nil, convertError(err)
 		}
 
-		until = optional.From(boundary)
 		unreads = unreads.Where(
 			"message_created_at < ? OR (message_created_at = ? AND message_id <= ?)",
 			boundary.CreatedAt, boundary.CreatedAt, boundary.ID,
@@ -520,27 +499,17 @@ func (repo *Repository) ReadChannel(ctx context.Context, query repository.ReadCh
 
 	result := unreads.Delete(&model.Unread{})
 	if result.Error != nil {
-		return result.Error
+		return nil, result.Error
 	}
 
-	if result.RowsAffected > 0 {
-		event.Publish(repo.hub, event.ChannelReadPayload{
-			ChannelID:       query.ChannelID,
-			UserID:          query.UserID,
-			Until:           until,
-			ReadMessagesNum: int(result.RowsAffected),
-		})
-	}
-
-	return nil
+	return &repository.ReadChannelResult{Count: int(result.RowsAffected), UntilCreatedAt: boundary.CreatedAt}, nil
 }
 
 // GetChannelLatestMessages implements MessageRepository interface.
 func (repo *Repository) GetChannelLatestMessages(ctx context.Context, query repository.ChannelLatestMessagesQuery) ([]*model.Message, error) {
 	var messages []*model.Message
 
-	tx := repo.db.
-		WithContext(ctx).
+	tx := repo.dbFor(ctx).
 		Unscoped().
 		Select("m.id, m.user_id, m.channel_id, m.text, m.created_at, m.updated_at, m.deleted_at").
 		Table("channel_latest_messages clm").
@@ -570,8 +539,11 @@ func (repo *Repository) AddStampToMessage(ctx context.Context, messageID, stampI
 		return nil, repository.ErrNilID
 	}
 
-	err = repo.db.
-		WithContext(ctx).
+	tx, err := repo.requireTx(ctx)
+	if err != nil {
+		return nil, err
+	}
+	err = tx.
 		Clauses(clause.OnConflict{
 			DoUpdates: clause.Assignments(map[string]interface{}{
 				"count":      gorm.Expr(fmt.Sprintf("count + %d", count)),
@@ -586,31 +558,25 @@ func (repo *Repository) AddStampToMessage(ctx context.Context, messageID, stampI
 
 	// 楽観的に取得し直す。
 	ms = &model.MessageStamp{}
-	if err := repo.db.WithContext(ctx).Take(ms, &model.MessageStamp{MessageID: messageID, StampID: stampID, UserID: userID}).Error; err != nil {
+	if err := tx.Take(ms, &model.MessageStamp{MessageID: messageID, StampID: stampID, UserID: userID}).Error; err != nil {
 		return nil, err
 	}
-	event.Publish(repo.hub, event.MessageStampedPayload{
-		MessageID: messageID,
-		StampID:   stampID,
-		UserID:    userID,
-		Count:     ms.Count,
-		CreatedAt: ms.CreatedAt,
-	})
+	repo.invalidateMessage(ctx, messageID)
 	return ms, nil
 }
 
 // RemoveStampsFromMessage implements MessageRepository interface.
-func (repo *Repository) RemoveStampsFromMessage(ctx context.Context, messageID, stampID uuid.UUID, userIDs []uuid.UUID) (err error) {
+func (repo *Repository) RemoveStampsFromMessage(ctx context.Context, messageID, stampID uuid.UUID, userIDs []uuid.UUID) (stamps []model.MessageStamp, err error) {
 	if messageID == uuid.Nil || stampID == uuid.Nil || len(userIDs) == 0 {
-		return repository.ErrNilID
+		return nil, repository.ErrNilID
 	}
 	for _, userID := range userIDs {
 		if userID == uuid.Nil {
-			return repository.ErrNilID
+			return nil, repository.ErrNilID
 		}
 	}
-	var stamps []model.MessageStamp
-	err = repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+
+	err = repo.withRequiredTx(ctx, func(tx *gorm.DB) error {
 		if err := forUpdate(tx).
 			Where("message_id = ? AND stamp_id = ? AND user_id IN (?)", messageID, stampID, userIDs).
 			Find(&stamps).
@@ -626,17 +592,10 @@ func (repo *Repository) RemoveStampsFromMessage(ctx context.Context, messageID, 
 			Error
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
-
-	for _, stamp := range stamps {
-		event.Publish(repo.hub, event.MessageUnstampedPayload{
-			MessageID: stamp.MessageID,
-			StampID:   stamp.StampID,
-			UserID:    stamp.UserID,
-		})
-	}
-	return nil
+	repo.invalidateMessage(ctx, messageID)
+	return stamps, nil
 }
 
 func messagePreloads(db *gorm.DB) *gorm.DB {

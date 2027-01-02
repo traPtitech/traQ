@@ -42,7 +42,7 @@ func (h *Handlers) GetActivityTimeline(c *echo.Context) error {
 		return err
 	}
 
-	messages, err := h.MessageManager.ListActivity(ctx, userID, message.ActivityOptions{
+	messages, err := h.MessageUsecase.ListActivity(ctx, userID, message.ActivityOptions{
 		Limit:      req.Limit,
 		All:        req.All,
 		PerChannel: req.PerChannel,

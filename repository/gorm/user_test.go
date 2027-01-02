@@ -13,6 +13,7 @@ import (
 	"github.com/traPtitech/traQ/event"
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
+	usersvc "github.com/traPtitech/traQ/service/user"
 	"github.com/traPtitech/traQ/utils/optional"
 	random2 "github.com/traPtitech/traQ/utils/random"
 )
@@ -162,7 +163,7 @@ func TestRepositoryImpl_UpdateUserProfileConcurrently(t *testing.T) {
 		{TwitterID: optional.From("traq")},
 	}
 	runConcurrently(len(args), func(i int) {
-		assert.NoError(repo.UpdateUser(t.Context(), user.GetID(), args[i]))
+		assert.NoError(updateUserInTx(t.Context(), repo, user.GetID(), args[i]))
 	})
 
 	updated, err := repo.GetUser(t.Context(), user.GetID(), true)
@@ -177,10 +178,10 @@ func TestRepositoryImpl_SetHomeChannelAndSubscribeConcurrently(t *testing.T) {
 	ctx := t.Context()
 	runConcurrently(2, func(i int) {
 		if i == 0 {
-			assert.NoError(repo.UpdateUser(ctx, user.GetID(), repository.UpdateUserArgs{HomeChannel: optional.From(ch.ID)}))
+			assert.NoError(updateUserInTx(ctx, repo, user.GetID(), repository.UpdateUserArgs{HomeChannel: optional.From(ch.ID)}))
 			return
 		}
-		on, _, err := repo.ChangeChannelSubscription(ctx, ch.ID, repository.ChangeChannelSubscriptionArgs{
+		on, _, err := writes(repo).ChangeChannelSubscription(ctx, ch.ID, repository.ChangeChannelSubscriptionArgs{
 			Subscription: map[uuid.UUID]model.ChannelSubscribeLevel{user.GetID(): model.ChannelSubscribeLevelMarkAndNotify},
 		})
 		assert.NoError(err)
@@ -200,25 +201,25 @@ func TestRepositoryImpl_UpdateUser(t *testing.T) {
 		t.Parallel()
 		assert := assert.New(t)
 
-		assert.NoError(repo.UpdateUser(context.TODO(), user.GetID(), repository.UpdateUserArgs{}))
+		assert.NoError(updateUserInTx(context.TODO(), repo, user.GetID(), repository.UpdateUserArgs{}))
 	})
 
 	t.Run("Nil ID", func(t *testing.T) {
 		t.Parallel()
 		assert := assert.New(t)
-		assert.EqualError(repo.UpdateUser(context.TODO(), uuid.Nil, repository.UpdateUserArgs{}), repository.ErrNilID.Error())
+		assert.EqualError(updateUserInTx(context.TODO(), repo, uuid.Nil, repository.UpdateUserArgs{}), repository.ErrNilID.Error())
 	})
 
 	t.Run("Unknown User(UUIDv4)", func(t *testing.T) {
 		t.Parallel()
 		assert := assert.New(t)
-		assert.EqualError(repo.UpdateUser(context.TODO(), uuid.Must(uuid.NewV4()), repository.UpdateUserArgs{}), repository.ErrNotFound.Error())
+		assert.EqualError(updateUserInTx(context.TODO(), repo, uuid.Must(uuid.NewV4()), repository.UpdateUserArgs{}), repository.ErrNotFound.Error())
 	})
 
 	t.Run("Unknown User(UUIDv7)", func(t *testing.T) {
 		t.Parallel()
 		assert := assert.New(t)
-		assert.EqualError(repo.UpdateUser(context.TODO(), uuid.Must(uuid.NewV7()), repository.UpdateUserArgs{}), repository.ErrNotFound.Error())
+		assert.EqualError(updateUserInTx(context.TODO(), repo, uuid.Must(uuid.NewV7()), repository.UpdateUserArgs{}), repository.ErrNotFound.Error())
 	})
 
 	t.Run("DisplayName", func(t *testing.T) {
@@ -230,7 +231,7 @@ func TestRepositoryImpl_UpdateUser(t *testing.T) {
 			assert, require := assertAndRequire(t)
 			newDN := random2.AlphaNumeric(32)
 
-			if assert.NoError(repo.UpdateUser(context.TODO(), user.GetID(), repository.UpdateUserArgs{DisplayName: optional.From(newDN)})) {
+			if assert.NoError(updateUserInTx(context.TODO(), repo, user.GetID(), repository.UpdateUserArgs{DisplayName: optional.From(newDN)})) {
 				u, err := repo.GetUser(context.TODO(), user.GetID(), true)
 				require.NoError(err)
 				assert.Equal(newDN, u.GetDisplayName())
@@ -246,7 +247,7 @@ func TestRepositoryImpl_UpdateUser(t *testing.T) {
 		t.Run("Failed", func(t *testing.T) {
 			assert := assert.New(t)
 
-			err := repo.UpdateUser(context.TODO(), user.GetID(), repository.UpdateUserArgs{TwitterID: optional.From("ああああ")})
+			err := updateUserInTx(context.TODO(), repo, user.GetID(), repository.UpdateUserArgs{TwitterID: optional.From("ああああ")})
 			if assert.IsType(&repository.ArgumentError{}, err) {
 				assert.Equal("args.TwitterID", err.(*repository.ArgumentError).FieldName)
 			}
@@ -256,7 +257,7 @@ func TestRepositoryImpl_UpdateUser(t *testing.T) {
 			assert, require := assertAndRequire(t)
 			newTwitter := "aiueo"
 
-			if assert.NoError(repo.UpdateUser(context.TODO(), user.GetID(), repository.UpdateUserArgs{TwitterID: optional.From(newTwitter)})) {
+			if assert.NoError(updateUserInTx(context.TODO(), repo, user.GetID(), repository.UpdateUserArgs{TwitterID: optional.From(newTwitter)})) {
 				u, err := repo.GetUser(context.TODO(), user.GetID(), true)
 				require.NoError(err)
 				assert.Equal(newTwitter, u.GetTwitterID())
@@ -267,7 +268,7 @@ func TestRepositoryImpl_UpdateUser(t *testing.T) {
 			assert, require := assertAndRequire(t)
 			newTwitter := ""
 
-			if assert.NoError(repo.UpdateUser(context.TODO(), user.GetID(), repository.UpdateUserArgs{TwitterID: optional.From(newTwitter)})) {
+			if assert.NoError(updateUserInTx(context.TODO(), repo, user.GetID(), repository.UpdateUserArgs{TwitterID: optional.From(newTwitter)})) {
 				u, err := repo.GetUser(context.TODO(), user.GetID(), true)
 				require.NoError(err)
 				assert.Equal(newTwitter, u.GetTwitterID())
@@ -283,7 +284,7 @@ func TestRepositoryImpl_UpdateUser(t *testing.T) {
 		t.Run("Success", func(t *testing.T) {
 			assert, require := assertAndRequire(t)
 
-			if assert.NoError(repo.UpdateUser(context.TODO(), user.GetID(), repository.UpdateUserArgs{Role: optional.From("admin")})) {
+			if assert.NoError(updateUserInTx(context.TODO(), repo, user.GetID(), repository.UpdateUserArgs{Role: optional.From("admin")})) {
 				u, err := repo.GetUser(context.TODO(), user.GetID(), false)
 				require.NoError(err)
 				assert.Equal("admin", u.GetRole())
@@ -301,12 +302,13 @@ func TestRepositoryImpl_UpdateUser(t *testing.T) {
 		require.NoError(err)
 		require.False(cached.GetLastOnline().Valid)
 
-		h := repo.(*Repository).hub
+		h := eventBus(t, repo)
+		users := usersvc.NewUsecase(repo, NewTxManager(getDB(repo)), h)
 		sub := h.Subscribe(100, event.UserUpdated)
 		defer h.Unsubscribe(sub)
 		first := time.Date(2026, 9, 24, 10, 15, 0, 123456000, time.UTC)
 		for _, lastOnline := range []time.Time{first, first.Add(time.Hour)} {
-			require.NoError(repo.UpdateUser(ctx, userID, repository.UpdateUserArgs{LastOnline: optional.From(lastOnline)}))
+			require.NoError(users.Update(ctx, userID, usersvc.UpdateArgs{LastOnline: optional.From(lastOnline)}))
 			fresh, err := repo.GetUser(ctx, userID, true)
 			require.NoError(err)
 			assert.True(fresh.GetLastOnline().Valid)
@@ -362,8 +364,8 @@ func TestGormRepository_GetUserStats(t *testing.T) {
 		for i := range 15 {
 			messages[i] = mustMakeMessage(t, repo, user.GetID(), channel.ID)
 		}
-		require.NoError(t, repo.DeleteMessage(context.TODO(), messages[14].ID))
-		require.NoError(t, repo.DeleteMessage(context.TODO(), messages[13].ID))
+		require.NoError(t, writes(repo).DeleteMessage(context.TODO(), messages[14].ID))
+		require.NoError(t, writes(repo).DeleteMessage(context.TODO(), messages[13].ID))
 
 		for i := range 5 {
 			for range 3 {
@@ -413,17 +415,17 @@ func TestRepositoryImpl_GetUserIDs_ThreadSubscribers(t *testing.T) {
 		}).Error)
 
 		message := mustMakeMessage(t, repo, id, parent.ID)
-		thread, err := repo.CreateThread(ctx, model.Channel{
+		thread, err := writes(repo).CreateThread(ctx, model.Channel{
 			Name: "notification", ParentID: parent.ID, CreatorID: id, UpdaterID: id,
 		}, model.Thread{MessageID: message.ID})
 		require.NoError(t, err)
 
-		_, _, err = repo.ChangeChannelSubscription(ctx, parent.ID, repository.ChangeChannelSubscriptionArgs{
+		_, _, err = writes(repo).ChangeChannelSubscription(ctx, parent.ID, repository.ChangeChannelSubscriptionArgs{
 			Subscription: map[uuid.UUID]model.ChannelSubscribeLevel{id: model.ChannelSubscribeLevel(parentLevel)},
 		})
 		require.NoError(t, err)
-		require.NoError(t, repo.SetThreadSubscriptionDefault(ctx, id, parent.ID, defaultLevel))
-		require.NoError(t, repo.SetThreadSubscription(ctx, id, thread.ChannelID, threadLevel))
+		require.NoError(t, channelsForTest(t, repo).SetThreadSubscriptionDefault(ctx, id, parent.ID, defaultLevel))
+		require.NoError(t, channelsForTest(t, repo).SetThreadSubscription(ctx, id, thread.ChannelID, threadLevel))
 
 		q := repository.UsersQuery{}.NameOf(user.GetName()).Active().NotBot()
 		mark, err := repo.GetUserIDs(ctx, q.ThreadSubscriberAtMarkLevelOf(thread.ChannelID))
@@ -529,4 +531,36 @@ func TestRepositoryImpl_GetUserIDs_ThreadSubscribers(t *testing.T) {
 		t.Parallel()
 		checkSubscriber(t, 2, -1, 0, false, model.UserAccountStatusActive, true, false, false)
 	})
+}
+
+func updateUserInTx(ctx context.Context, repo repository.Repository, id uuid.UUID, args repository.UpdateUserArgs) error {
+	return NewTxManager(getDB(repo)).WithinTransaction(ctx, func(ctx context.Context) error {
+		_, err := repo.UpdateUser(ctx, id, args)
+		return err
+	})
+}
+func TestUserWritesRequireTransaction(t *testing.T) {
+	t.Parallel()
+	r, _, _, u := setupWithUser(t, common3, false)
+	ctx, id := t.Context(), u.GetID()
+	name := random2.AlphaNumeric(20)
+	_, err := r.CreateUser(ctx, repository.CreateUserArgs{Name: name})
+	require.ErrorIs(t, err, repository.ErrTxRequired)
+	_, err = r.GetUserByName(ctx, name, false)
+	require.ErrorIs(t, err, repository.ErrNotFound)
+	_, err = r.UpdateUser(ctx, id, repository.UpdateUserArgs{DisplayName: optional.From(name)})
+	require.ErrorIs(t, err, repository.ErrTxRequired)
+	fresh, err := r.GetUserByName(ctx, u.GetName(), false)
+	require.NoError(t, err)
+	require.Equal(t, u.GetDisplayName(), fresh.GetDisplayName())
+	link := repository.LinkExternalUserAccountArgs{ProviderName: "test", ExternalID: id.String(), Extra: model.JSON{}}
+	require.ErrorIs(t, r.LinkExternalUserAccount(ctx, id, link), repository.ErrTxRequired)
+	err = NewTxManager(getDB(r)).WithinTransaction(ctx, func(inner context.Context) error {
+		return r.LinkExternalUserAccount(inner, id, link)
+	})
+	require.NoError(t, err)
+	require.ErrorIs(t, r.UnlinkExternalUserAccount(ctx, id, link.ProviderName), repository.ErrTxRequired)
+	links, err := r.GetLinkedExternalUserAccounts(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, links, 1)
 }

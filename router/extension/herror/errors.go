@@ -5,8 +5,6 @@ import (
 	"net/http"
 
 	"github.com/labstack/echo/v5"
-
-	"github.com/traPtitech/traQ/repository"
 )
 
 func NotFound(err ...interface{}) error {
@@ -38,8 +36,6 @@ func HTTPError(code int, err interface{}) error {
 		return HTTPError(code, nil)
 	case string:
 		return echo.NewHTTPError(code, v)
-	case *repository.ArgumentError:
-		return echo.NewHTTPError(code, v.Error())
 	case nil:
 		return echo.NewHTTPError(code, http.StatusText(code))
 	default:

@@ -5,6 +5,7 @@ import (
 
 	"github.com/gofrs/uuid"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/utils/optional"
@@ -53,7 +54,7 @@ e : 6301b259-2a3e-4a30-9ec8-78737c4b539d force
 │ 　 └ j : 071eefb9-0a77-4cc4-8d38-5c214aca85f0
 └ k : 2636a1e1-5356-4c5f-8822-c52eeb914689
 */
-func makeTestChannelTree(t *testing.T) *treeImpl {
+func makeTestChannelTree(t *testing.T) *channelTree {
 	t.Helper()
 	tree, err := makeChannelTree([]*model.Channel{
 		{ID: cA, Name: "a", ParentID: uuid.Nil, Topic: "", IsForced: false, Type: model.ChannelTypePublic, IsVisible: true},
@@ -102,10 +103,10 @@ func TestMakeChannelTree(t *testing.T) {
 		if assert.NoError(t, err) {
 			assertCachedThreadCounts(t, tree, cA, 2, 3)
 			for _, all := range []bool{false, true} {
-				assert.Contains(t, string(tree.CachedJSON(all)), `"topic":"<a&b>"`)
+				assert.Contains(t, string(tree.cachedJSON(all)), `"topic":"<a&b>"`)
 			}
-			assert.Contains(t, string(tree.CachedJSON(false)), `"threadCount":2`)
-			assert.Contains(t, string(tree.CachedJSON(true)), `"threadCount":3`)
+			assert.Contains(t, string(tree.cachedJSON(false)), `"threadCount":2`)
+			assert.Contains(t, string(tree.cachedJSON(true)), `"threadCount":3`)
 		}
 	})
 }
@@ -113,30 +114,30 @@ func TestMakeChannelTree(t *testing.T) {
 func TestTreeImpl_threadJSONCache(t *testing.T) {
 	t.Parallel()
 	tree := makeTestChannelTree(t)
-	tree.CachedJSON(false)
-	tree.CachedJSON(true)
+	tree.cachedJSON(false)
+	tree.cachedJSON(true)
 
 	tree.addThread(cA)
 	assert.Nil(t, tree.visibleThreadsJSON)
 	assert.Nil(t, tree.allThreadsJSON)
-	assert.Contains(t, string(tree.CachedJSON(false)), `"threadCount":1`)
+	assert.Contains(t, string(tree.cachedJSON(false)), `"threadCount":1`)
 	assert.Nil(t, tree.allThreadsJSON)
-	all := tree.CachedJSON(true)
+	all := tree.cachedJSON(true)
 
 	tree.updateThreadVisibility(cA, false)
 	assert.Nil(t, tree.visibleThreadsJSON)
 	assert.Equal(t, all, tree.allThreadsJSON)
-	assert.NotContains(t, string(tree.CachedJSON(false)), `"threadCount":1`)
+	assert.NotContains(t, string(tree.cachedJSON(false)), `"threadCount":1`)
 }
 
 func TestTreeImpl_missingThreadParent(t *testing.T) {
 	t.Parallel()
 	tree := makeTestChannelTree(t)
-	before := tree.CachedJSON(false)
+	before := tree.cachedJSON(false)
 	tree.addThread(uuid.Nil)
 	tree.updateThreadVisibility(uuid.Nil, false)
 	tree.archiveChannels([]*model.Channel{{Type: model.ChannelTypeThread, ParentID: uuid.Nil}})
-	assert.Equal(t, before, tree.CachedJSON(false))
+	assert.Equal(t, before, tree.cachedJSON(false))
 }
 
 func TestTreeImpl_move(t *testing.T) {
@@ -168,108 +169,118 @@ func TestChannelTreeImpl_GetChildrenIDs(t *testing.T) {
 	t.Parallel()
 	tree := makeTestChannelTree(t)
 
-	assert.ElementsMatch(t, tree.GetChildrenIDs(uuid.Nil), []uuid.UUID{cA, cE})
-	assert.ElementsMatch(t, tree.GetChildrenIDs(cA), []uuid.UUID{cAB, cAD})
-	assert.ElementsMatch(t, tree.GetChildrenIDs(cAB), []uuid.UUID{cABC, cABF, cABB})
-	assert.ElementsMatch(t, tree.GetChildrenIDs(cABCD), []uuid.UUID{})
-	assert.ElementsMatch(t, tree.GetChildrenIDs(cNotFound), []uuid.UUID{})
+	assert.Len(t, tree.roots, 2)
+	assert.Contains(t, tree.roots, cA)
+	assert.Contains(t, tree.roots, cE)
+	for id, want := range map[uuid.UUID][]uuid.UUID{cA: {cAB, cAD}, cAB: {cABC, cABF, cABB}, cABCD: {}} {
+		ch, err := tree.lookupModel(id)
+		require.NoError(t, err)
+		assert.ElementsMatch(t, want, ch.ChildrenID)
+	}
+	_, err := tree.lookupModel(cNotFound)
+	assert.ErrorIs(t, err, ErrChannelNotFound)
 }
 
 func TestChannelTreeImpl_GetDescendantIDs(t *testing.T) {
 	t.Parallel()
 	tree := makeTestChannelTree(t)
 
-	assert.ElementsMatch(t, tree.GetDescendantIDs(uuid.Nil), []uuid.UUID{cA, cAB, cABC, cABCD, cABCE, cABF, cABFA, cABB, cABBC, cAD, cE, cEF, cEFG, cEFGH, cEFGHI, cEFGJ, cEK})
-	assert.ElementsMatch(t, tree.GetDescendantIDs(cA), []uuid.UUID{cAB, cABC, cABCD, cABCE, cABF, cABFA, cABB, cABBC, cAD})
-	assert.ElementsMatch(t, tree.GetDescendantIDs(cAB), []uuid.UUID{cABC, cABCD, cABCE, cABF, cABFA, cABB, cABBC})
-	assert.ElementsMatch(t, tree.GetDescendantIDs(cABCD), []uuid.UUID{})
-	assert.ElementsMatch(t, tree.GetDescendantIDs(cNotFound), []uuid.UUID{})
+	assert.ElementsMatch(t, tree.getDescendantIDs(uuid.Nil), []uuid.UUID{cA, cAB, cABC, cABCD, cABCE, cABF, cABFA, cABB, cABBC, cAD, cE, cEF, cEFG, cEFGH, cEFGHI, cEFGJ, cEK})
+	assert.ElementsMatch(t, tree.getDescendantIDs(cA), []uuid.UUID{cAB, cABC, cABCD, cABCE, cABF, cABFA, cABB, cABBC, cAD})
+	assert.ElementsMatch(t, tree.getDescendantIDs(cAB), []uuid.UUID{cABC, cABCD, cABCE, cABF, cABFA, cABB, cABBC})
+	assert.ElementsMatch(t, tree.getDescendantIDs(cABCD), []uuid.UUID{})
+	assert.ElementsMatch(t, tree.getDescendantIDs(cNotFound), []uuid.UUID{})
 }
 
 func TestChannelTreeImpl_GetAscendantIDs(t *testing.T) {
 	t.Parallel()
 	tree := makeTestChannelTree(t)
 
-	assert.ElementsMatch(t, tree.GetAscendantIDs(uuid.Nil), []uuid.UUID{})
-	assert.ElementsMatch(t, tree.GetAscendantIDs(cA), []uuid.UUID{})
-	assert.ElementsMatch(t, tree.GetAscendantIDs(cAB), []uuid.UUID{cA})
-	assert.ElementsMatch(t, tree.GetAscendantIDs(cABCD), []uuid.UUID{cA, cAB, cABC})
-	assert.ElementsMatch(t, tree.GetAscendantIDs(cNotFound), []uuid.UUID{})
+	assert.ElementsMatch(t, tree.getAscendantIDs(uuid.Nil), []uuid.UUID{})
+	assert.ElementsMatch(t, tree.getAscendantIDs(cA), []uuid.UUID{})
+	assert.ElementsMatch(t, tree.getAscendantIDs(cAB), []uuid.UUID{cA})
+	assert.ElementsMatch(t, tree.getAscendantIDs(cABCD), []uuid.UUID{cA, cAB, cABC})
+	assert.ElementsMatch(t, tree.getAscendantIDs(cNotFound), []uuid.UUID{})
 }
 
 func TestChannelTreeImpl_GetChannelDepth(t *testing.T) {
 	t.Parallel()
 	tree := makeTestChannelTree(t)
 
-	assert.EqualValues(t, 0, tree.GetChannelDepth(uuid.Nil))
-	assert.EqualValues(t, 4, tree.GetChannelDepth(cA))
-	assert.EqualValues(t, 3, tree.GetChannelDepth(cAB))
-	assert.EqualValues(t, 1, tree.GetChannelDepth(cABCD))
-	assert.EqualValues(t, 0, tree.GetChannelDepth(cNotFound))
+	assert.EqualValues(t, 0, tree.getChannelDepth(uuid.Nil))
+	assert.EqualValues(t, 4, tree.getChannelDepth(cA))
+	assert.EqualValues(t, 3, tree.getChannelDepth(cAB))
+	assert.EqualValues(t, 1, tree.getChannelDepth(cABCD))
+	assert.EqualValues(t, 0, tree.getChannelDepth(cNotFound))
 }
 
 func TestChannelTreeImpl_IsChannelPresent(t *testing.T) {
 	t.Parallel()
 	tree := makeTestChannelTree(t)
 
-	assert.False(t, tree.IsChannelPresent(uuid.Nil))
-	assert.True(t, tree.IsChannelPresent(cA))
-	assert.True(t, tree.IsChannelPresent(cAB))
-	assert.True(t, tree.IsChannelPresent(cABCD))
-	assert.False(t, tree.IsChannelPresent(cNotFound))
+	assert.False(t, tree.contains(uuid.Nil))
+	assert.True(t, tree.contains(cA))
+	assert.True(t, tree.contains(cAB))
+	assert.True(t, tree.contains(cABCD))
+	assert.False(t, tree.contains(cNotFound))
 }
 
 func TestChannelTreeImpl_IsChildPresent(t *testing.T) {
 	t.Parallel()
 	tree := makeTestChannelTree(t)
 
-	assert.False(t, tree.IsChildPresent("x", uuid.Nil))
-	assert.True(t, tree.IsChildPresent("a", uuid.Nil))
-	assert.True(t, tree.IsChildPresent("b", cA))
-	assert.False(t, tree.IsChildPresent("c", cA))
-	assert.True(t, tree.IsChildPresent("c", cAB))
-	assert.False(t, tree.IsChildPresent("a", cNotFound))
+	assert.False(t, tree.isChildPresent("x", uuid.Nil))
+	assert.True(t, tree.isChildPresent("a", uuid.Nil))
+	assert.True(t, tree.isChildPresent("b", cA))
+	assert.False(t, tree.isChildPresent("c", cA))
+	assert.True(t, tree.isChildPresent("c", cAB))
+	assert.False(t, tree.isChildPresent("a", cNotFound))
 }
 
 func TestChannelTreeImpl_GetChannelPath(t *testing.T) {
 	t.Parallel()
 	tree := makeTestChannelTree(t)
 
-	assert.EqualValues(t, "", tree.GetChannelPath(uuid.Nil))
-	assert.EqualValues(t, "a", tree.GetChannelPath(cA))
-	assert.EqualValues(t, "a/b", tree.GetChannelPath(cAB))
-	assert.EqualValues(t, "a/b/c/d", tree.GetChannelPath(cABCD))
-	assert.EqualValues(t, "a/b/f/a", tree.GetChannelPath(cABFA))
-	assert.EqualValues(t, "", tree.GetChannelPath(cNotFound))
+	assert.EqualValues(t, "", tree.channelPath(uuid.Nil))
+	assert.EqualValues(t, "a", tree.channelPath(cA))
+	assert.EqualValues(t, "a/b", tree.channelPath(cAB))
+	assert.EqualValues(t, "a/b/c/d", tree.channelPath(cABCD))
+	assert.EqualValues(t, "a/b/f/a", tree.channelPath(cABFA))
+	assert.EqualValues(t, "", tree.channelPath(cNotFound))
 }
 
 func TestChannelTreeImpl_GetChannelIDFromPath(t *testing.T) {
 	t.Parallel()
 	tree := makeTestChannelTree(t)
 
-	assert.EqualValues(t, uuid.Nil, tree.GetChannelIDFromPath(""))
-	assert.EqualValues(t, cA, tree.GetChannelIDFromPath("a"))
-	assert.EqualValues(t, cAB, tree.GetChannelIDFromPath("a/b"))
-	assert.EqualValues(t, cABCD, tree.GetChannelIDFromPath("a/b/c/d"))
-	assert.EqualValues(t, cABFA, tree.GetChannelIDFromPath("a/b/f/a"))
-	assert.EqualValues(t, uuid.Nil, tree.GetChannelIDFromPath("aaaa"))
+	assert.EqualValues(t, uuid.Nil, tree.getChannelIDFromPath(""))
+	assert.EqualValues(t, cA, tree.getChannelIDFromPath("a"))
+	assert.EqualValues(t, cAB, tree.getChannelIDFromPath("a/b"))
+	assert.EqualValues(t, cABCD, tree.getChannelIDFromPath("a/b/c/d"))
+	assert.EqualValues(t, cABFA, tree.getChannelIDFromPath("a/b/f/a"))
+	assert.EqualValues(t, uuid.Nil, tree.getChannelIDFromPath("aaaa"))
 }
 
 func TestChannelTreeImpl_IsForceChannel(t *testing.T) {
 	t.Parallel()
 	tree := makeTestChannelTree(t)
 
-	assert.True(t, tree.IsForceChannel(cE))
-	assert.False(t, tree.IsForceChannel(cA))
-	assert.False(t, tree.IsForceChannel(uuid.Nil))
+	forced, err := tree.lookupModel(cE)
+	require.NoError(t, err)
+	assert.True(t, forced.IsForced)
+	normal, err := tree.lookupModel(cA)
+	require.NoError(t, err)
+	assert.False(t, normal.IsForced)
+	_, err = tree.lookupModel(uuid.Nil)
+	assert.ErrorIs(t, err, ErrChannelNotFound)
 }
 
 func TestChannelTreeImpl_IsArchivedChannel(t *testing.T) {
 	t.Parallel()
 	tree := makeTestChannelTree(t)
 
-	assert.True(t, tree.IsArchivedChannel(cABB))
-	assert.True(t, tree.IsArchivedChannel(cABBC))
-	assert.False(t, tree.IsArchivedChannel(cA))
-	assert.False(t, tree.IsArchivedChannel(uuid.Nil))
+	assert.True(t, tree.isArchivedChannel(cABB))
+	assert.True(t, tree.isArchivedChannel(cABBC))
+	assert.False(t, tree.isArchivedChannel(cA))
+	assert.False(t, tree.isArchivedChannel(uuid.Nil))
 }

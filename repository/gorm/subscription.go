@@ -2,17 +2,18 @@ package gorm
 
 import (
 	"context"
+	"errors"
 
 	"github.com/gofrs/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	"github.com/traPtitech/traQ/event"
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/utils/gormutil"
 )
 
+// 未登録の購読設定も含め、同じチャンネルの購読変更を親行で直列化する。
 func lockSubscriptionChannel(tx *gorm.DB, channelID uuid.UUID) error {
 	return forUpdate(tx).Select("id").First(&model.Channel{ID: channelID}).Error
 }
@@ -31,9 +32,9 @@ func (repo *Repository) ChangeChannelSubscription(ctx context.Context, channelID
 		uids = append(uids, uid)
 	}
 
-	err = repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err = repo.withRequiredTx(ctx, func(tx *gorm.DB) error {
 		if err := lockSubscriptionChannel(tx, channelID); err != nil {
-			if err == gorm.ErrRecordNotFound {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return nil
 			}
 			return err
@@ -133,18 +134,12 @@ func (repo *Repository) ChangeChannelSubscription(ctx context.Context, channelID
 		return nil, nil, err
 	}
 
-	if len(on) > 0 || len(off) > 0 {
-		event.Publish(repo.hub, event.ChannelSubscribersChangedPayload{
-			ChannelID:     channelID,
-			SubscriberIDs: append(on, off...),
-		})
-	}
 	return on, off, nil
 }
 
 // GetChannelSubscriptions implements ChannelRepository interface.
 func (repo *Repository) GetChannelSubscriptions(ctx context.Context, query repository.ChannelSubscriptionQuery) ([]*model.UserSubscribeChannel, error) {
-	tx := repo.db.WithContext(ctx)
+	tx := repo.dbFor(ctx)
 
 	if query.UserID.Valid {
 		tx = tx.Where("user_id = ?", query.UserID.V)
@@ -172,17 +167,17 @@ func (repo *Repository) GetThreadSubscriptionDefaults(ctx context.Context, userI
 		return nil, repository.ErrNilID
 	}
 	result := make([]*model.UserThreadSubscriptionDefault, 0)
-	err := repo.db.WithContext(ctx).Where("user_id = ?", userID).Find(&result).Error
+	err := repo.dbFor(ctx).Where("user_id = ?", userID).Find(&result).Error
 	return result, err
 }
 
 // SetThreadSubscriptionDefault implements ChannelRepository interface.
-func (repo *Repository) SetThreadSubscriptionDefault(ctx context.Context, userID, channelID uuid.UUID, level model.ChannelSubscribeLevel) error {
+func (repo *Repository) SetThreadSubscriptionDefault(ctx context.Context, userID, channelID uuid.UUID, level model.ChannelSubscribeLevel) (bool, error) {
 	if userID == uuid.Nil || channelID == uuid.Nil {
-		return repository.ErrNilID
+		return false, repository.ErrNilID
 	}
 	if level < model.ChannelSubscribeLevelInherit || level > model.ChannelSubscribeLevelMarkAndNotify {
-		return repository.ArgError("level", "level must be between -1 and 2")
+		return false, repository.ArgError("level", "level must be between -1 and 2")
 	}
 	setting := model.UserThreadSubscriptionDefault{
 		UserID:    userID,
@@ -191,7 +186,7 @@ func (repo *Repository) SetThreadSubscriptionDefault(ctx context.Context, userID
 	}
 
 	var changed bool
-	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := repo.withRequiredTx(ctx, func(tx *gorm.DB) error {
 		if err := lockSubscriptionChannel(tx, channelID); err != nil {
 			return convertError(err)
 		}
@@ -217,17 +212,7 @@ func (repo *Repository) SetThreadSubscriptionDefault(ctx context.Context, userID
 			DoUpdates: clause.AssignmentColumns([]string{"level"}),
 		}).Create(&setting).Error
 	})
-	if err != nil {
-		return err
-	}
-
-	if changed {
-		event.Publish(repo.hub, event.ThreadDefaultSubscribersChangedPayload{
-			ChannelID:     channelID,
-			SubscriberIDs: []uuid.UUID{userID},
-		})
-	}
-	return nil
+	return changed, err
 }
 
 // GetThreadSubscriptions implements ChannelRepository interface.
@@ -236,7 +221,7 @@ func (repo *Repository) GetThreadSubscriptions(ctx context.Context, userID uuid.
 		return nil, repository.ErrNilID
 	}
 	result := make([]*model.UserThreadSubscription, 0)
-	err := repo.db.WithContext(ctx).Where("user_id = ?", userID).Find(&result).Error
+	err := repo.dbFor(ctx).Where("user_id = ?", userID).Find(&result).Error
 	return result, err
 }
 
@@ -246,19 +231,19 @@ func (repo *Repository) GetThreadSubscription(ctx context.Context, userID, chann
 		return nil, repository.ErrNilID
 	}
 	var result model.UserThreadSubscription
-	if err := repo.db.WithContext(ctx).Where("user_id = ? AND channel_id = ?", userID, channelID).First(&result).Error; err != nil {
+	if err := repo.dbFor(ctx).Where("user_id = ? AND channel_id = ?", userID, channelID).First(&result).Error; err != nil {
 		return nil, convertError(err)
 	}
 	return &result, nil
 }
 
 // SetThreadSubscription implements ChannelRepository interface.
-func (repo *Repository) SetThreadSubscription(ctx context.Context, userID, channelID uuid.UUID, level model.ChannelSubscribeLevel) error {
+func (repo *Repository) SetThreadSubscription(ctx context.Context, userID, channelID uuid.UUID, level model.ChannelSubscribeLevel) (bool, error) {
 	if userID == uuid.Nil || channelID == uuid.Nil {
-		return repository.ErrNilID
+		return false, repository.ErrNilID
 	}
 	if level < model.ChannelSubscribeLevelInherit || level > model.ChannelSubscribeLevelMarkAndNotify {
-		return repository.ArgError("level", "level must be between -1 and 2")
+		return false, repository.ArgError("level", "level must be between -1 and 2")
 	}
 	setting := model.UserThreadSubscription{
 		UserID:    userID,
@@ -267,7 +252,7 @@ func (repo *Repository) SetThreadSubscription(ctx context.Context, userID, chann
 	}
 
 	var changed bool
-	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := repo.withRequiredTx(ctx, func(tx *gorm.DB) error {
 		if err := lockSubscriptionChannel(tx, channelID); err != nil {
 			return convertError(err)
 		}
@@ -293,17 +278,7 @@ func (repo *Repository) SetThreadSubscription(ctx context.Context, userID, chann
 			DoUpdates: clause.AssignmentColumns([]string{"level"}),
 		}).Create(&setting).Error
 	})
-	if err != nil {
-		return err
-	}
-
-	if changed {
-		event.Publish(repo.hub, event.ThreadSubscribersChangedPayload{
-			ChannelID:     channelID,
-			SubscriberIDs: []uuid.UUID{userID},
-		})
-	}
-	return nil
+	return changed, err
 }
 
 func subscriptionClass(level model.ChannelSubscribeLevel) model.ChannelSubscribeLevel {
@@ -314,18 +289,12 @@ func subscriptionClass(level model.ChannelSubscribeLevel) model.ChannelSubscribe
 }
 
 // GetThreadSubscribers implements ChannelRepository interface.
-func (repo *Repository) GetThreadSubscribers(ctx context.Context, threadID uuid.UUID) (users []uuid.UUID, err error) {
-	users = make([]uuid.UUID, 0)
+func (repo *Repository) GetThreadSubscribers(ctx context.Context, threadID uuid.UUID) ([]uuid.UUID, error) {
 	if threadID == uuid.Nil {
 		return nil, repository.ErrNilID
 	}
 
-	err = repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var err error
-		users, err = getThreadSubscribers(ctx, tx, threadID)
-		return err
-	})
-	return users, err
+	return getThreadSubscribers(ctx, repo.dbFor(ctx), threadID)
 }
 
 func getThreadSubscribers(ctx context.Context, tx *gorm.DB, threadID uuid.UUID) ([]uuid.UUID, error) {
@@ -438,21 +407,21 @@ func initializeThreadSubscriptions(tx *gorm.DB, threadID, creatorID, authorID uu
 }
 
 // ChangeThreadSubscription implements ChannelRepository interface.
-func (repo *Repository) ChangeThreadSubscription(ctx context.Context, threadID uuid.UUID, args repository.ChangeChannelSubscriptionArgs) (on []uuid.UUID, off []uuid.UUID, err error) {
+func (repo *Repository) ChangeThreadSubscription(ctx context.Context, threadID uuid.UUID, args repository.ChangeChannelSubscriptionArgs) (on, off, changed []uuid.UUID, err error) {
 	if threadID == uuid.Nil {
-		return nil, nil, repository.ErrNilID
+		return nil, nil, nil, repository.ErrNilID
 	}
 	for _, level := range args.Subscription {
 		if level != model.ChannelSubscribeLevelNone && level != model.ChannelSubscribeLevelMarkAndNotify {
-			return nil, nil, repository.ArgError("level", "level must be 0 or 2")
+			return nil, nil, nil, repository.ArgError("level", "level must be 0 or 2")
 		}
 	}
 
 	on = make([]uuid.UUID, 0)
 	off = make([]uuid.UUID, 0)
 
-	changed := make([]uuid.UUID, 0)
-	err = repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	changed = make([]uuid.UUID, 0)
+	err = repo.withRequiredTx(ctx, func(tx *gorm.DB) error {
 		if err := lockSubscriptionChannel(tx, threadID); err != nil {
 			return convertError(err)
 		}
@@ -522,15 +491,8 @@ func (repo *Repository) ChangeThreadSubscription(ctx context.Context, threadID u
 		}).Create(&settings).Error
 	})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 
-	if len(changed) > 0 {
-		event.Publish(repo.hub, event.ThreadSubscribersChangedPayload{
-			ChannelID:     threadID,
-			SubscriberIDs: changed,
-		})
-	}
-
-	return on, off, nil
+	return on, off, changed, nil
 }

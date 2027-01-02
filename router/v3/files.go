@@ -11,7 +11,6 @@ import (
 	"github.com/labstack/echo/v5"
 
 	"github.com/traPtitech/traQ/model"
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/consts"
 	"github.com/traPtitech/traQ/router/extension/herror"
 	"github.com/traPtitech/traQ/router/utils"
@@ -49,7 +48,7 @@ func (h *Handlers) GetFiles(c *echo.Context) error {
 		return err
 	}
 
-	q := repository.FilesQuery{
+	q := file.ListQuery{
 		Since:     req.Since,
 		Until:     req.Until,
 		Inclusive: req.Inclusive,
@@ -64,7 +63,7 @@ func (h *Handlers) GetFiles(c *echo.Context) error {
 	}
 	if req.ChannelID != uuid.Nil {
 		// チャンネルアクセス権確認
-		if ok, err := h.ChannelManager.IsChannelAccessibleToUser(c.Request().Context(), getRequestUserID(c), req.ChannelID); err != nil {
+		if ok, err := h.ChannelUsecase.IsChannelAccessibleToUser(c.Request().Context(), getRequestUserID(c), req.ChannelID); err != nil {
 			return herror.InternalServerError(err)
 		} else if !ok {
 			return herror.BadRequest("invalid channelId")
@@ -72,7 +71,7 @@ func (h *Handlers) GetFiles(c *echo.Context) error {
 		q.ChannelID = optional.From(req.ChannelID)
 	}
 
-	files, more, err := h.FileManager.List(c.Request().Context(), q)
+	files, more, err := h.FileUsecase.List(c.Request().Context(), q)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -106,12 +105,12 @@ func (h *Handlers) PostFile(c *echo.Context) error {
 
 	// チャンネルアクセス権確認
 	channelID := uuid.FromStringOrNil(c.FormValue("channelId"))
-	if ok, err := h.ChannelManager.IsChannelAccessibleToUser(ctx, userID, channelID); err != nil {
+	if ok, err := h.ChannelUsecase.IsChannelAccessibleToUser(ctx, userID, channelID); err != nil {
 		return herror.InternalServerError(err)
 	} else if !ok {
 		return herror.BadRequest("invalid channelId")
 	}
-	ch, err := h.ChannelManager.GetChannel(ctx, channelID)
+	ch, err := h.ChannelUsecase.GetChannel(ctx, channelID)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -120,7 +119,7 @@ func (h *Handlers) PostFile(c *echo.Context) error {
 	}
 	if ch.IsDMChannel() {
 		// アクセスコントロール設定
-		members, err := h.ChannelManager.GetDMChannelMembers(ctx, ch.ID)
+		members, err := h.ChannelUsecase.GetDMChannelMembers(ctx, ch.ID)
 		if err != nil {
 			return herror.InternalServerError(err)
 		}
@@ -131,7 +130,7 @@ func (h *Handlers) PostFile(c *echo.Context) error {
 	args.ChannelID = optional.From(channelID)
 
 	// 保存
-	file, err := h.FileManager.Save(c.Request().Context(), args)
+	file, err := h.FileUsecase.Save(c.Request().Context(), args)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -146,7 +145,7 @@ func (h *Handlers) GetFileMeta(c *echo.Context) error {
 
 // GetThumbnailImage GET /files/:fileID/thumbnail
 func (h *Handlers) GetThumbnailImage(c *echo.Context) error {
-	return utils.ServeFileThumbnail(c, getParamFile(c), h.Repo, h.Logger)
+	return utils.ServeFileThumbnail(c, getParamFile(c), h.FileUsecase)
 }
 
 // GetFile GET /files/:fileID
@@ -166,7 +165,7 @@ func (h *Handlers) DeleteFile(c *echo.Context) error {
 		return herror.Forbidden()
 	}
 
-	if err := h.FileManager.Delete(c.Request().Context(), f.GetID()); err != nil {
+	if err := h.FileUsecase.Delete(c.Request().Context(), f.GetID()); err != nil {
 		return herror.InternalServerError(err)
 	}
 

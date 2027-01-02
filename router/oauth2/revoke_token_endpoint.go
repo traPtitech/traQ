@@ -17,14 +17,7 @@ func (h *Handler) RevokeTokenEndpointHandler(c *echo.Context) error {
 		return herror.BadRequest(err)
 	}
 
-	if len(req.Token) == 0 {
-		return c.NoContent(http.StatusOK)
-	}
-
-	if err := h.Repo.DeleteTokenByAccess(c.Request().Context(), req.Token); err != nil {
-		return herror.InternalServerError(err)
-	}
-	if err := h.Repo.DeleteTokenByRefresh(c.Request().Context(), req.Token); err != nil {
+	if err := h.OAuth2.RevokeToken(c.Request().Context(), req.Token); err != nil {
 		return herror.InternalServerError(err)
 	}
 

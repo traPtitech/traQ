@@ -2,6 +2,8 @@
 package handler
 
 import (
+	"context"
+
 	"github.com/gofrs/uuid"
 	"go.uber.org/zap"
 
@@ -12,7 +14,8 @@ import (
 )
 
 type Context interface {
-	CM() channel.Manager
+	ChangeState(ctx context.Context, id uuid.UUID, state model.BotState) error
+	CM() channel.Resolver
 	R() repository.Repository
 	L() *zap.Logger
 	D() botevent.Dispatcher

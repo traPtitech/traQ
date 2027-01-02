@@ -22,9 +22,9 @@ type Repo struct {
 	testutils.EmptyTestRepository
 }
 
-func setup(_ *testing.T, ctrl *gomock.Controller) (*mock_handler.MockContext, *mock_channel.MockManager, *Repo) {
+func setup(_ *testing.T, ctrl *gomock.Controller) (*mock_handler.MockContext, *mock_channel.MockResolver, *Repo) {
 	handlerCtx := mock_handler.NewMockContext(ctrl)
-	cm := mock_channel.NewMockManager(ctrl)
+	cm := mock_channel.NewMockResolver(ctrl)
 
 	repo := &Repo{
 		MockTagRepository:  mock_repository.NewMockTagRepository(ctrl),
@@ -71,7 +71,7 @@ func registerUser(repo *Repo, u *model.User) {
 		AnyTimes()
 }
 
-func registerChannel(cm *mock_channel.MockManager, ch *model.Channel) {
+func registerChannel(cm *mock_channel.MockResolver, ch *model.Channel) {
 	cm.EXPECT().
 		GetChannel(gomock.Any(), ch.ID).
 		Return(ch, nil).
@@ -97,7 +97,7 @@ func expectUnicast(handlerCtx *mock_handler.MockContext, ev model.BotEventType, 
 		Times(1)
 }
 
-func createDMChannel(handlerCtx *mock_handler.MockContext, cm *mock_channel.MockManager, repo *Repo, bot *model.Bot) (dmc *model.Channel, u *model.User) {
+func createDMChannel(handlerCtx *mock_handler.MockContext, cm *mock_channel.MockResolver, repo *Repo, bot *model.Bot) (dmc *model.Channel, u *model.User) {
 	dmc = &model.Channel{
 		ID:        uuid.NewV3(uuid.Nil, "dm"),
 		Name:      "dm_" + random.AlphaNumeric(17),

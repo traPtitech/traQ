@@ -87,7 +87,7 @@ func TestHandlers_PostStar(t *testing.T) {
 			Expect().
 			Status(http.StatusNoContent)
 
-		stars, err := env.Repository.GetStaredChannels(context.TODO(), user.GetID())
+		stars, err := env.StarUsecase.List(context.TODO(), user.GetID())
 		require.NoError(t, err)
 		assert.ElementsMatch(t, stars, []uuid.UUID{ch.ID})
 	})
@@ -101,7 +101,7 @@ func TestHandlers_PostStar(t *testing.T) {
 			Expect().
 			Status(http.StatusBadRequest)
 
-		stars, err := env.Repository.GetStaredChannels(context.TODO(), user.GetID())
+		stars, err := env.StarUsecase.List(context.TODO(), user.GetID())
 		require.NoError(t, err)
 		assert.NotContains(t, stars, thread.ChannelID)
 	})
@@ -145,7 +145,7 @@ func TestHandlers_RemoveMyStar(t *testing.T) {
 			Expect().
 			Status(http.StatusNoContent)
 
-		stars, err := env.Repository.GetStaredChannels(context.TODO(), user.GetID())
+		stars, err := env.StarUsecase.List(context.TODO(), user.GetID())
 		require.NoError(t, err)
 		assert.Len(t, stars, 0)
 	})

@@ -9,7 +9,6 @@ import (
 
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/utils/optional"
-	"github.com/traPtitech/traQ/utils/set"
 )
 
 // ChangeChannelSubscriptionArgs チャンネル購読変更引数
@@ -29,11 +28,18 @@ type UpdateChannelArgs struct {
 	Parent             optional.Of[uuid.UUID]
 }
 
-// UpdateChannelArgs スレッド情報更新引数
+// UpdateThreadArgs スレッド情報更新引数
 type UpdateThreadArgs struct {
 	UpdaterID  uuid.UUID
 	Name       optional.Of[string]
 	Visibility optional.Of[bool]
+}
+
+// ChannelEventInput は履歴の内容。ID と記録時刻は保存時に決定する。
+type ChannelEventInput struct {
+	ChannelID uuid.UUID
+	EventType model.ChannelEventType
+	Detail    model.ChannelEventDetail
 }
 
 // ChannelEventsQuery GetChannelEvents用クエリ
@@ -86,33 +92,23 @@ func (q ChannelSubscriptionQuery) SetLevel(level model.ChannelSubscribeLevel) Ch
 	return q
 }
 
-// ChannelStats チャンネル統計情報
-type ChannelStats struct {
-	TotalMessageCount int64 `json:"totalMessageCount"`
-	Stamps            []struct {
-		ID    uuid.UUID `json:"id"`
-		Count int64     `json:"count"`
-		Total int64     `json:"total"`
-	} `json:"stamps"`
-	Users []struct {
-		ID           uuid.UUID `json:"id"`
-		MessageCount int64     `json:"messageCount"`
-	} `json:"users"`
-	DateTime time.Time `json:"datetime"`
+type CreatedThread struct {
+	Thread        *model.Thread
+	OldParent     *model.Message
+	Parent        *model.Message
+	SubscriberIDs []uuid.UUID
 }
 
-// ChannelRepository チャンネルリポジトリ
+// ChannelRepository チャンネルリポジトリ。チャンネルと購読設定の変更にはトランザクションが必要です。
 type ChannelRepository interface {
 	// GetPublicChannels 全ての公開チャンネルを返します
 	GetPublicChannels(ctx context.Context) ([]*model.Channel, error)
-	// CreateChannel チャンネルを作成します
-	//
-	// channelType が model.ChannelTypeDM の場合、privateMembersに1人または2人のユーザーが入っている必要があります。
-	CreateChannel(ctx context.Context, ch model.Channel, privateMembers set.UUID, channelType model.ChannelType) (*model.Channel, error)
-	// CreateThread スレッドを作成します
+	// CreateChannel 公開チャンネルを作成します。
+	CreateChannel(ctx context.Context, ch model.Channel) (*model.Channel, error)
+	// CreateThread スレッドを作成し、更新後の親メッセージと購読変更を返します。
 	//
 	// チャンネル名または親メッセージが重複する場合、ErrAlreadyExistsを返します
-	CreateThread(ctx context.Context, ch model.Channel, th model.Thread) (*model.Thread, error)
+	CreateThread(ctx context.Context, ch model.Channel, th model.Thread) (*CreatedThread, error)
 	// UpdateChannel 指定したチャンネルの情報を変更します
 	//
 	// 存在しないチャンネルを指定した場合、ErrNotFoundを返します。
@@ -121,13 +117,17 @@ type ChannelRepository interface {
 	//
 	// 存在しないチャンネルを指定した場合、ErrNotFoundを返します。
 	// 同じ親を持つチャンネルまたはスレッドと名前が重複する場合、ErrAlreadyExistsを返します
-	UpdateThread(ctx context.Context, channelID uuid.UUID, args UpdateThreadArgs) (*model.Channel, error)
+	UpdateThread(ctx context.Context, channelID uuid.UUID, args UpdateThreadArgs) (*model.Thread, error)
 	// ArchiveChannels 指定したチャンネルと、それらを親に持つスレッドをアーカイブします
 	ArchiveChannels(ctx context.Context, ids []uuid.UUID) ([]*model.Channel, error)
 	// GetChannel 指定したチャンネルを取得します
 	//
 	// 存在しないチャンネルを指定した場合、ErrNotFoundを返します。
 	GetChannel(ctx context.Context, channelID uuid.UUID) (*model.Channel, error)
+	// GetChannelForShare は変更を防ぐためトランザクション内で共有ロックを取得します。
+	GetChannelForShare(ctx context.Context, channelID uuid.UUID) (*model.Channel, error)
+	// GetChannelForUpdate は更新・件数制限の判定前に排他ロックを取得します。
+	GetChannelForUpdate(ctx context.Context, channelID uuid.UUID) (*model.Channel, error)
 	// GetThread 指定したスレッドチャンネルの親メッセージ情報を取得します
 	//
 	// 親メッセージとの関連が存在しない場合、ErrNotFoundを返します。
@@ -138,6 +138,8 @@ type ChannelRepository interface {
 	GetThreadChannels(ctx context.Context, query ThreadChannelsQuery) ([]*model.Thread, error)
 	// GetThreadIDs 指定した親チャンネル直下の全スレッドのIDをアーカイブ済みも含めて取得します。
 	GetThreadIDs(ctx context.Context, parentID uuid.UUID) ([]uuid.UUID, error)
+	// GetOrCreateDMChannel はペア競合時に ErrDMPairConflict を返します。呼び出し元は新しいトランザクションで再試行します。
+	GetOrCreateDMChannel(ctx context.Context, user1, user2 uuid.UUID) (ch *model.Channel, created bool, err error)
 	// GetDirectMessageChannel 指定したユーザー間のDMチャンネル取得します
 	//
 	// 存在しなかった場合、ErrNotFoundを返します。
@@ -157,14 +159,15 @@ type ChannelRepository interface {
 	// threadIDがNilの場合はErrNilID、スレッドが存在しない場合はErrNotFoundを返します。
 	GetThreadSubscribers(ctx context.Context, threadID uuid.UUID) ([]uuid.UUID, error)
 	// ChangeThreadSubscription スレッドの通知購読設定を一括変更し、通知対象になった・外れたユーザーを返します。
+	// changed は継承から明示設定への変更も含むイベント通知先です。
 	// Subscriptionには0または2を指定します。0は変更前に通知対象だったユーザーだけに適用します。
 	// Replaceの場合は指定外の通知購読者も0にします。存在しないユーザーは無視します。
-	ChangeThreadSubscription(ctx context.Context, threadID uuid.UUID, args ChangeChannelSubscriptionArgs) (on []uuid.UUID, off []uuid.UUID, err error)
+	ChangeThreadSubscription(ctx context.Context, threadID uuid.UUID, args ChangeChannelSubscriptionArgs) (on, off, changed []uuid.UUID, err error)
 	// GetThreadSubscriptionDefaults ユーザーの明示的なスレッドのデフォルト購読設定を取得します。
 	GetThreadSubscriptionDefaults(ctx context.Context, userID uuid.UUID) ([]*model.UserThreadSubscriptionDefault, error)
 	// SetThreadSubscriptionDefault デフォルト購読レベルを設定します。-1 は設定を削除します。
 	// IDがNilの場合はErrNilID、levelが-1〜2以外の場合はArgumentErrorを返します。
-	SetThreadSubscriptionDefault(ctx context.Context, userID, channelID uuid.UUID, level model.ChannelSubscribeLevel) error
+	SetThreadSubscriptionDefault(ctx context.Context, userID, channelID uuid.UUID, level model.ChannelSubscribeLevel) (changed bool, err error)
 	// GetThreadSubscriptions ユーザーの明示的なスレッド購読設定を取得します。IDがNilの場合はErrNilIDを返します。
 	GetThreadSubscriptions(ctx context.Context, userID uuid.UUID) ([]*model.UserThreadSubscription, error)
 	// GetThreadSubscription 指定したスレッドの明示的な購読設定を取得します。
@@ -172,7 +175,7 @@ type ChannelRepository interface {
 	GetThreadSubscription(ctx context.Context, userID, channelID uuid.UUID) (*model.UserThreadSubscription, error)
 	// SetThreadSubscription 購読レベルを設定します。-1 は設定を削除します。
 	// IDがNilの場合はErrNilID、levelが-1〜2以外の場合はArgumentErrorを返します。
-	SetThreadSubscription(ctx context.Context, userID, channelID uuid.UUID, level model.ChannelSubscribeLevel) error
+	SetThreadSubscription(ctx context.Context, userID, channelID uuid.UUID, level model.ChannelSubscribeLevel) (changed bool, err error)
 	// GetChannelEvents 指定したクエリでチャンネルイベントを取得します
 	//
 	// 負のoffset, limitは無視されます。
@@ -181,9 +184,9 @@ type ChannelRepository interface {
 	// GetChannelStats 指定したチャンネルの統計情報を取得します
 	//
 	// 存在しないチャンネルを指定した場合、ErrNotFoundを返します。
-	GetChannelStats(ctx context.Context, channelID uuid.UUID, excludeDeletedMessages bool) (*ChannelStats, error)
-	// RecordChannelEvent チャンネルイベントを記録します
-	RecordChannelEvent(ctx context.Context, channelID uuid.UUID, eventType model.ChannelEventType, detail model.ChannelEventDetail, datetime time.Time) error
+	GetChannelStats(ctx context.Context, channelID uuid.UUID, excludeDeletedMessages bool) (*model.ChannelStats, error)
+	// RecordChannelEvents は本体の更新と同じトランザクションで履歴を記録する。
+	RecordChannelEvents(ctx context.Context, events []ChannelEventInput) error
 	// IsChildPresent 指定した名前,親チャンネルに該当する子チャンネル(含スレッド)が存在するかを返します。
 	IsChildPresent(ctx context.Context, name string, parent uuid.UUID) (bool, error)
 }

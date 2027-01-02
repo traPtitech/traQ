@@ -9,31 +9,28 @@ import (
 	"github.com/labstack/echo/v5/middleware"
 	"github.com/leandro-lugaresi/hub"
 	"go.uber.org/zap"
-	"gorm.io/gorm"
 
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/auth"
 	"github.com/traPtitech/traQ/router/consts"
 	"github.com/traPtitech/traQ/router/extension"
 	"github.com/traPtitech/traQ/router/middlewares"
 	"github.com/traPtitech/traQ/router/oauth2"
-	"github.com/traPtitech/traQ/router/session"
 	v1 "github.com/traPtitech/traQ/router/v1"
 	v3 "github.com/traPtitech/traQ/router/v3"
 	"github.com/traPtitech/traQ/service"
 	"github.com/traPtitech/traQ/service/channel"
+	userservice "github.com/traPtitech/traQ/service/user"
 )
 
 type Router struct {
-	e         *echo.Echo
-	sessStore session.Store
-	v1        *v1.Handlers
-	v3        *v3.Handlers
-	oauth2    *oauth2.Handler
+	e      *echo.Echo
+	v1     *v1.Handlers
+	v3     *v3.Handlers
+	oauth2 *oauth2.Handler
 }
 
-func Setup(hub *hub.Hub, db *gorm.DB, repo repository.Repository, ss *service.Services, logger *zap.Logger, config *Config) *echo.Echo {
-	r := newRouter(hub, db, repo, ss, logger.Named("router"), config)
+func Setup(hub *hub.Hub, ss *service.Services, logger *zap.Logger, config *Config) *echo.Echo {
+	r := newRouter(hub, ss, logger.Named("router"), config)
 
 	wellKnown := r.e.Group("/.well-known")
 	{
@@ -56,28 +53,29 @@ Preferred-Languages: ja,en`)
 	api.GET("/ping", func(c *echo.Context) error { return c.String(http.StatusOK, http.StatusText(http.StatusOK)) })
 	r.v1.Setup(api)
 	r.v3.Setup(api)
-	r.oauth2.Setup(api.Group("/oauth2"))
-	r.oauth2.Setup(api.Group("/v3/oauth2"))
+	authenticate := middlewares.UserAuthenticate(ss.Users, ss.OAuth2, ss.Sessions)
+	r.oauth2.Setup(api.Group("/oauth2"), authenticate)
+	r.oauth2.Setup(api.Group("/v3/oauth2"), authenticate)
 
 	// 外部authハンドラ
 	extAuth := api.Group("/auth")
 	if config.ExternalAuth.GitHub.Valid() {
-		p := auth.NewGithubProvider(repo, ss.FileManager, logger.Named("ext_auth"), r.sessStore, config.ExternalAuth.GitHub)
+		p := auth.NewGithubProvider(ss.Users, ss.FileUsecase, logger.Named("ext_auth"), ss.Sessions, config.ExternalAuth.GitHub)
 		extAuth.GET("/github", p.LoginHandler)
 		extAuth.GET("/github/callback", p.CallbackHandler)
 	}
 	if config.ExternalAuth.Google.Valid() {
-		p := auth.NewGoogleProvider(repo, ss.FileManager, logger.Named("ext_auth"), r.sessStore, config.ExternalAuth.Google)
+		p := auth.NewGoogleProvider(ss.Users, ss.FileUsecase, logger.Named("ext_auth"), ss.Sessions, config.ExternalAuth.Google)
 		extAuth.GET("/google", p.LoginHandler)
 		extAuth.GET("/google/callback", p.CallbackHandler)
 	}
 	if config.ExternalAuth.TraQ.Valid() {
-		p := auth.NewTraQProvider(repo, ss.FileManager, logger.Named("ext_auth"), r.sessStore, config.ExternalAuth.TraQ)
+		p := auth.NewTraQProvider(ss.Users, ss.FileUsecase, logger.Named("ext_auth"), ss.Sessions, config.ExternalAuth.TraQ)
 		extAuth.GET("/traq", p.LoginHandler)
 		extAuth.GET("/traq/callback", p.CallbackHandler)
 	}
 	if config.ExternalAuth.OIDC.Valid() {
-		p, err := auth.NewOIDCProvider(repo, ss.FileManager, logger.Named("ext_auth"), r.sessStore, config.ExternalAuth.OIDC)
+		p, err := auth.NewOIDCProvider(ss.Users, ss.FileUsecase, logger.Named("ext_auth"), ss.Sessions, config.ExternalAuth.OIDC)
 		if err != nil {
 			panic(err)
 		}
@@ -85,7 +83,7 @@ Preferred-Languages: ja,en`)
 		extAuth.GET("/oidc/callback", p.CallbackHandler)
 	}
 	if config.ExternalAuth.Slack.Valid() {
-		p := auth.NewSlackProvider(repo, ss.FileManager, logger.Named("ext_auth"), r.sessStore, config.ExternalAuth.Slack)
+		p := auth.NewSlackProvider(ss.Users, ss.FileUsecase, logger.Named("ext_auth"), ss.Sessions, config.ExternalAuth.Slack)
 		extAuth.GET("/slack", p.LoginHandler)
 		extAuth.GET("/slack/callback", p.CallbackHandler)
 	}
@@ -93,7 +91,7 @@ Preferred-Languages: ja,en`)
 	return r.e
 }
 
-func newEcho(logger *zap.Logger, config *Config, repo repository.Repository, cm channel.Manager) *echo.Echo {
+func newEcho(logger *zap.Logger, config *Config, users *userservice.Usecase, cm channel.Usecase) *echo.Echo {
 	e := echo.New()
 	e.JSONSerializer = extension.JSONSerializer{}
 	e.HTTPErrorHandler = extension.ErrorHandler(logger)
@@ -109,7 +107,7 @@ func newEcho(logger *zap.Logger, config *Config, repo repository.Repository, cm 
 	if config.Gzipped {
 		e.Use(middlewares.Gzip())
 	}
-	e.Use(extension.Wrap(repo, cm))
+	e.Use(extension.Wrap(users, cm))
 	e.Use(middlewares.RequestCounter())
 	e.Use(middleware.CORSWithConfig(middleware.CORSConfig{
 		AllowOrigins:  []string{"*"},

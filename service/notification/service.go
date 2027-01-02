@@ -9,6 +9,7 @@ import (
 	"github.com/traPtitech/traQ/service/fcm"
 	"github.com/traPtitech/traQ/service/file"
 	"github.com/traPtitech/traQ/service/message"
+	userservice "github.com/traPtitech/traQ/service/user"
 	"github.com/traPtitech/traQ/service/variable"
 	"github.com/traPtitech/traQ/service/viewer"
 	"github.com/traPtitech/traQ/service/ws"
@@ -23,9 +24,10 @@ type messageWriter interface {
 // Service 通知サービス
 type Service struct {
 	repo          repository.Repository
-	cm            channel.Manager
-	mm            message.Manager
-	fm            file.Manager
+	users         *userservice.Usecase
+	cm            channel.Resolver
+	mm            message.Usecase
+	fm            file.Usecase
 	hub           *hub.Hub
 	logger        *zap.Logger
 	fcm           fcm.Client
@@ -35,13 +37,13 @@ type Service struct {
 }
 
 // NewService 通知サービスを作成して起動します
-func NewService(repo repository.Repository, cm channel.Manager, mm message.Manager, fm file.Manager, hub *hub.Hub, logger *zap.Logger, fcm fcm.Client, ws *ws.Streamer, vm *viewer.Manager, origin variable.ServerOriginString) *Service {
-	return newService(repo, cm, mm, fm, hub, logger, fcm, ws, vm, origin)
+func NewService(repo repository.Repository, users *userservice.Usecase, cm channel.Resolver, mm message.Usecase, fm file.Usecase, hub *hub.Hub, logger *zap.Logger, fcm fcm.Client, ws *ws.Streamer, vm *viewer.Manager, origin variable.ServerOriginString) *Service {
+	return newService(repo, users, cm, mm, fm, hub, logger, fcm, ws, vm, origin)
 }
 
-func newService(repo repository.Repository, cm channel.Manager, mm message.Manager, fm file.Manager, hub *hub.Hub, logger *zap.Logger, fcm fcm.Client, writer messageWriter, vm *viewer.Manager, origin variable.ServerOriginString) *Service {
+func newService(repo repository.Repository, users *userservice.Usecase, cm channel.Resolver, mm message.Usecase, fm file.Usecase, hub *hub.Hub, logger *zap.Logger, fcm fcm.Client, writer messageWriter, vm *viewer.Manager, origin variable.ServerOriginString) *Service {
 	service := &Service{
-		repo:          repo,
+		repo: repo, users: users,
 		cm:            cm,
 		mm:            mm,
 		fm:            fm,

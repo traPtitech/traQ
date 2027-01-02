@@ -3,15 +3,14 @@ package v3
 import (
 	"net/http"
 
-	"github.com/traPtitech/traQ/router/extension"
-	"github.com/traPtitech/traQ/utils/optional"
-
 	vd "github.com/go-ozzo/ozzo-validation/v4"
 	"github.com/labstack/echo/v5"
 
 	"github.com/traPtitech/traQ/model"
-	"github.com/traPtitech/traQ/repository"
+	"github.com/traPtitech/traQ/router/extension"
 	"github.com/traPtitech/traQ/router/extension/herror"
+	"github.com/traPtitech/traQ/service/stamppalette"
+	"github.com/traPtitech/traQ/utils/optional"
 	"github.com/traPtitech/traQ/utils/validator"
 )
 
@@ -19,7 +18,7 @@ import (
 func (h *Handlers) GetStampPalettes(c *echo.Context) error {
 	userID := getRequestUserID(c)
 
-	palettes, err := h.Repo.GetStampPalettes(c.Request().Context(), userID)
+	palettes, err := h.StampPaletteUsecase.List(c.Request().Context(), userID)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -56,10 +55,10 @@ func (h *Handlers) CreateStampPalette(c *echo.Context) error {
 	}
 
 	// スタンプパレット作成
-	sp, err := h.Repo.CreateStampPalette(c.Request().Context(), req.Name, req.Description, req.Stamps, userID)
+	sp, err := h.StampPaletteUsecase.Create(c.Request().Context(), req.Name, req.Description, req.Stamps, userID)
 	if err != nil {
 		switch {
-		case repository.IsArgError(err):
+		case stamppalette.IsArgError(err):
 			return herror.BadRequest(err)
 		default:
 			return herror.InternalServerError(err)
@@ -101,16 +100,16 @@ func (h *Handlers) EditStampPalette(c *echo.Context) error {
 		return err
 	}
 
-	args := repository.UpdateStampPaletteArgs{
+	args := stamppalette.UpdateArgs{
 		Name:        req.Name,
 		Description: req.Description,
 		Stamps:      req.Stamps,
 	}
 
 	// スタンプパレット更新
-	if err := h.Repo.UpdateStampPalette(c.Request().Context(), stampPalette.ID, args); err != nil {
+	if err := h.StampPaletteUsecase.Update(c.Request().Context(), stampPalette.ID, args); err != nil {
 		switch {
-		case repository.IsArgError(err):
+		case stamppalette.IsArgError(err):
 			return herror.BadRequest(err)
 		default:
 			return herror.InternalServerError(err)
@@ -134,7 +133,7 @@ func (h *Handlers) DeleteStampPalette(c *echo.Context) error {
 		return herror.Forbidden("you are not permitted to delete stamp-palette created by others")
 	}
 
-	if err := h.Repo.DeleteStampPalette(c.Request().Context(), stampPalette.ID); err != nil {
+	if err := h.StampPaletteUsecase.Delete(c.Request().Context(), stampPalette.ID); err != nil {
 		return herror.InternalServerError(err)
 	}
 

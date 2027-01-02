@@ -15,7 +15,7 @@ import (
 // GenerateIconFile アイコンファイルを生成します
 //
 // 成功した場合、そのファイルのUUIDとnilを返します。
-func GenerateIconFile(ctx context.Context, m Manager, salt string) (uuid.UUID, error) {
+func GenerateIconFile(ctx context.Context, m Usecase, salt string) (uuid.UUID, error) {
 	var img bytes.Buffer
 	icon, err := imaging.GenerateIcon(salt)
 	if err != nil {

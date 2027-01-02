@@ -299,3 +299,14 @@ func (user *User) Authenticate(password string) error {
 func (user *User) IsProfileAvailable() bool {
 	return user.Profile != nil
 }
+
+// UserStats ユーザー統計情報
+type UserStats struct {
+	TotalMessageCount int64 `json:"totalMessageCount"`
+	Stamps            []struct {
+		ID    uuid.UUID `json:"id"`
+		Count int64     `json:"count"`
+		Total int64     `json:"total"`
+	} `json:"stamps"`
+	DateTime time.Time `json:"datetime"`
+}

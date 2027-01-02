@@ -22,7 +22,7 @@ func (h *Handlers) PutMyNotifyCitation(c *echo.Context) error {
 		return err
 	}
 
-	if err := h.Repo.UpdateNotifyCitation(c.Request().Context(), id, us.NotifyCitation); err != nil {
+	if err := h.Users.UpdateNotifyCitation(c.Request().Context(), id, us.NotifyCitation); err != nil {
 		return herror.InternalServerError(err)
 	}
 
@@ -33,7 +33,7 @@ func (h *Handlers) PutMyNotifyCitation(c *echo.Context) error {
 func (h *Handlers) GetMySettings(c *echo.Context) error {
 	id := getRequestUserID(c)
 
-	us, err := h.Repo.GetUserSettings(c.Request().Context(), id)
+	us, err := h.Users.GetSettings(c.Request().Context(), id)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -45,7 +45,7 @@ func (h *Handlers) GetMySettings(c *echo.Context) error {
 func (h *Handlers) GetMyNotifyCitation(c *echo.Context) error {
 	id := getRequestUserID(c)
 
-	nc, err := h.Repo.GetNotifyCitation(c.Request().Context(), id)
+	nc, err := h.Users.GetNotifyCitation(c.Request().Context(), id)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}

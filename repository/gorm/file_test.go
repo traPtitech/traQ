@@ -13,6 +13,72 @@ import (
 	"github.com/traPtitech/traQ/repository"
 )
 
+func saveFileMeta(t *testing.T, repo repository.Repository, meta *model.FileMeta, acl []*model.FileACLEntry) error {
+	t.Helper()
+	return NewTxManager(getDB(repo)).WithinTransaction(t.Context(), func(ctx context.Context) error {
+		return repo.SaveFileMeta(ctx, meta, acl)
+	})
+}
+
+func deleteFileMeta(t *testing.T, repo repository.Repository, id uuid.UUID) error {
+	t.Helper()
+	return NewTxManager(getDB(repo)).WithinTransaction(t.Context(), func(ctx context.Context) error {
+		return repo.DeleteFileMeta(ctx, id)
+	})
+}
+
+func deleteFileThumbnail(t *testing.T, repo repository.Repository, id uuid.UUID, thumbType model.ThumbnailType) error {
+	t.Helper()
+	return NewTxManager(getDB(repo)).WithinTransaction(t.Context(), func(ctx context.Context) error {
+		return repo.DeleteFileThumbnail(ctx, id, thumbType)
+	})
+}
+
+func TestFileMetaTransaction(t *testing.T) {
+	t.Parallel()
+	repo, _, require := setup(t, common)
+	tx := NewTxManager(getDB(repo))
+	meta := &model.FileMeta{
+		ID: mustGenerateUUID(false), Name: "dummy", Mime: "text/plain", Size: 1, Type: model.FileTypeUserFile,
+		Thumbnails: []model.FileThumbnail{{Type: model.ThumbnailTypeImage, Mime: "image/png", Width: 1, Height: 1}},
+	}
+	userID := mustGenerateUUID(false)
+	acl := []*model.FileACLEntry{{UserID: userID, Allow: true}}
+	require.ErrorIs(repo.SaveFileMeta(t.Context(), meta, acl), repository.ErrTxRequired)
+	_, err := repo.GetFileMeta(t.Context(), meta.ID)
+	require.ErrorIs(err, repository.ErrNotFound)
+
+	err = tx.WithinTransaction(t.Context(), func(ctx context.Context) error {
+		require.NoError(repo.SaveFileMeta(ctx, meta, acl))
+		saved, err := repo.GetFileMeta(ctx, meta.ID)
+		require.NoError(err)
+		require.Len(saved.Thumbnails, 1)
+		ok, err := repo.IsFileAccessible(ctx, meta.ID, userID)
+		require.NoError(err)
+		require.True(ok)
+		return context.Canceled
+	})
+	require.ErrorIs(err, context.Canceled)
+	_, err = repo.GetFileMeta(t.Context(), meta.ID)
+	require.ErrorIs(err, repository.ErrNotFound)
+	ok, err := repo.IsFileAccessible(t.Context(), meta.ID, userID)
+	require.NoError(err)
+	require.False(ok)
+
+	f := mustMakeDummyFile(t, repo, false)
+	require.ErrorIs(repo.DeleteFileMeta(t.Context(), f.ID), repository.ErrTxRequired)
+	err = tx.WithinTransaction(t.Context(), func(ctx context.Context) error {
+		require.NoError(repo.DeleteFileMeta(ctx, f.ID))
+		_, err := repo.GetFileMeta(ctx, f.ID)
+		require.ErrorIs(err, repository.ErrNotFound)
+		return context.Canceled
+	})
+	require.ErrorIs(err, context.Canceled)
+	saved, err := repo.GetFileMeta(t.Context(), f.ID)
+	require.NoError(err)
+	require.Len(saved.Thumbnails, 1)
+}
+
 func TestGormRepository_SaveFileMeta(t *testing.T) {
 	t.Parallel()
 	repo, _, _ := setup(t, common)
@@ -20,7 +86,7 @@ func TestGormRepository_SaveFileMeta(t *testing.T) {
 	t.Run("nil file", func(t *testing.T) {
 		t.Parallel()
 
-		assert.Error(t, repo.SaveFileMeta(context.TODO(), nil, nil))
+		assert.Error(t, saveFileMeta(t, repo, nil, nil))
 	})
 
 	t.Run("success with UUIDv4", func(t *testing.T) {
@@ -37,7 +103,7 @@ func TestGormRepository_SaveFileMeta(t *testing.T) {
 			{UserID: uuid.Nil, Allow: true},
 		}
 
-		err := repo.SaveFileMeta(context.TODO(), meta, acl)
+		err := saveFileMeta(t, repo, meta, acl)
 		if assert.NoError(t, err) {
 			assert.NotEmpty(t, meta.CreatedAt)
 			assert.False(t, meta.DeletedAt.Valid)
@@ -57,7 +123,7 @@ func TestGormRepository_SaveFileMeta(t *testing.T) {
 			{UserID: uuid.Nil, Allow: true},
 		}
 
-		err := repo.SaveFileMeta(context.TODO(), meta, acl)
+		err := saveFileMeta(t, repo, meta, acl)
 		if assert.NoError(t, err) {
 			assert.NotEmpty(t, meta.CreatedAt)
 			assert.False(t, meta.DeletedAt.Valid)
@@ -104,7 +170,7 @@ func TestGormRepository_DeleteFileMeta(t *testing.T) {
 	t.Run("nil id", func(t *testing.T) {
 		t.Parallel()
 
-		err := repo.DeleteFileMeta(context.TODO(), uuid.Nil)
+		err := deleteFileMeta(t, repo, uuid.Nil)
 		assert.EqualError(t, err, repository.ErrNilID.Error())
 	})
 
@@ -112,7 +178,7 @@ func TestGormRepository_DeleteFileMeta(t *testing.T) {
 		t.Parallel()
 		f := mustMakeDummyFile(t, repo, false)
 
-		err := repo.DeleteFileMeta(context.TODO(), f.ID)
+		err := deleteFileMeta(t, repo, f.ID)
 		if assert.NoError(t, err) {
 			assert.Equal(t, 0, count(t, getDB(repo).Model(&model.FileMeta{}).Where(&model.FileMeta{ID: f.ID})))
 		}
@@ -121,7 +187,7 @@ func TestGormRepository_DeleteFileMeta(t *testing.T) {
 	t.Run("success (noop)", func(t *testing.T) {
 		t.Parallel()
 
-		err := repo.DeleteFileMeta(context.TODO(), uuid.NewV3(uuid.Nil, "not exists"))
+		err := deleteFileMeta(t, repo, uuid.NewV3(uuid.Nil, "not exists"))
 		assert.NoError(t, err)
 	})
 }
@@ -182,7 +248,7 @@ func TestGormRepository_IsFileAccessible(t *testing.T) {
 			Hash: "d41d8cd98f00b204e9800998ecf8427e",
 			Type: model.FileTypeUserFile,
 		}
-		err := repo.SaveFileMeta(context.TODO(), meta, []*model.FileACLEntry{
+		err := saveFileMeta(t, repo, meta, []*model.FileACLEntry{
 			{UserID: user.GetID(), Allow: true},
 		})
 		require.NoError(t, err)
@@ -227,7 +293,7 @@ func TestGormRepository_IsFileAccessible(t *testing.T) {
 			Hash: "d41d8cd98f00b204e9800998ecf8427e",
 			Type: model.FileTypeUserFile,
 		}
-		err := repo.SaveFileMeta(context.TODO(), meta, []*model.FileACLEntry{
+		err := saveFileMeta(t, repo, meta, []*model.FileACLEntry{
 			{UserID: user.GetID(), Allow: true},
 		})
 		require.NoError(t, err)
@@ -273,7 +339,7 @@ func TestGormRepository_IsFileAccessible(t *testing.T) {
 			Hash: "d41d8cd98f00b204e9800998ecf8427e",
 			Type: model.FileTypeUserFile,
 		}
-		err := repo.SaveFileMeta(context.TODO(), meta, []*model.FileACLEntry{
+		err := saveFileMeta(t, repo, meta, []*model.FileACLEntry{
 			{UserID: user.GetID(), Allow: true},
 			{UserID: user2.GetID(), Allow: true},
 		})
@@ -328,7 +394,7 @@ func TestGormRepository_IsFileAccessible(t *testing.T) {
 			Hash: "d41d8cd98f00b204e9800998ecf8427e",
 			Type: model.FileTypeUserFile,
 		}
-		err := repo.SaveFileMeta(context.TODO(), meta, []*model.FileACLEntry{
+		err := saveFileMeta(t, repo, meta, []*model.FileACLEntry{
 			{UserID: user.GetID(), Allow: true},
 			{UserID: user2.GetID(), Allow: true},
 		})
@@ -384,7 +450,7 @@ func TestGormRepository_IsFileAccessible(t *testing.T) {
 			Hash: "d41d8cd98f00b204e9800998ecf8427e",
 			Type: model.FileTypeUserFile,
 		}
-		err := repo.SaveFileMeta(context.TODO(), meta, []*model.FileACLEntry{
+		err := saveFileMeta(t, repo, meta, []*model.FileACLEntry{
 			{UserID: uuid.Nil, Allow: true},
 			{UserID: deniedUser.GetID(), Allow: false},
 		})
@@ -430,7 +496,7 @@ func TestGormRepository_IsFileAccessible(t *testing.T) {
 			Hash: "d41d8cd98f00b204e9800998ecf8427e",
 			Type: model.FileTypeUserFile,
 		}
-		err := repo.SaveFileMeta(context.TODO(), meta, []*model.FileACLEntry{
+		err := saveFileMeta(t, repo, meta, []*model.FileACLEntry{
 			{UserID: uuid.Nil, Allow: true},
 			{UserID: deniedUser.GetID(), Allow: false},
 		})
@@ -529,7 +595,7 @@ func TestGormRepository_DeleteFileThumbnail(t *testing.T) {
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			if !tt.createsFile {
-				err := repo.DeleteFileThumbnail(context.TODO(), uuid.Nil, tt.thumbnailTypeToDelete)
+				err := deleteFileThumbnail(t, repo, uuid.Nil, tt.thumbnailTypeToDelete)
 				assert.EqualError(t, err, repository.ErrNilID.Error())
 				return
 			}
@@ -543,7 +609,7 @@ func TestGormRepository_DeleteFileThumbnail(t *testing.T) {
 				} else {
 					nonExistentID = uuid.Must(uuid.NewV7())
 				}
-				err := repo.DeleteFileThumbnail(context.TODO(), nonExistentID, tt.thumbnailTypeToDelete)
+				err := deleteFileThumbnail(t, repo, nonExistentID, tt.thumbnailTypeToDelete)
 				assert.NoError(t, err)
 				ff, err := repo.GetFileMeta(context.TODO(), f.ID)
 				assert.NoError(t, err)
@@ -551,7 +617,7 @@ func TestGormRepository_DeleteFileThumbnail(t *testing.T) {
 				return
 			}
 
-			err := repo.DeleteFileThumbnail(context.TODO(), f.ID, tt.thumbnailTypeToDelete)
+			err := deleteFileThumbnail(t, repo, f.ID, tt.thumbnailTypeToDelete)
 			assert.NoError(t, err)
 			if !slices.ContainsFunc(f.Thumbnails, getThumbnailEqualityComparerByType(tt.thumbnailTypeToDelete)) { // f.Thumbnails が tt.thumbnailTypeToDelete を含まない場合, 変更なしを検証
 				ff, err := repo.GetFileMeta(context.TODO(), f.ID)

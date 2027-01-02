@@ -3,15 +3,16 @@ package auth
 import (
 	"context"
 	"fmt"
-	"github.com/labstack/echo/v5"
-	"go.uber.org/zap"
-	"golang.org/x/oauth2"
 	"io"
 	"net/http"
 
-	"github.com/traPtitech/traQ/repository"
-	"github.com/traPtitech/traQ/router/session"
+	"github.com/labstack/echo/v5"
+	"go.uber.org/zap"
+	"golang.org/x/oauth2"
+
 	"github.com/traPtitech/traQ/service/file"
+	sessionservice "github.com/traPtitech/traQ/service/session"
+	userservice "github.com/traPtitech/traQ/service/user"
 	"github.com/traPtitech/traQ/utils/jsonutil"
 )
 
@@ -21,12 +22,12 @@ const (
 )
 
 type TraQProvider struct {
-	config    TraQProviderConfig
-	repo      repository.Repository
-	fm        file.Manager
-	logger    *zap.Logger
-	sessStore session.Store
-	oa2       oauth2.Config
+	config   TraQProviderConfig
+	users    *userservice.Usecase
+	fm       file.Usecase
+	logger   *zap.Logger
+	sessions *sessionservice.Usecase
+	oa2      oauth2.Config
 }
 
 type TraQProviderConfig struct {
@@ -69,8 +70,8 @@ func (u *traqUserInfo) GetDisplayName() string {
 	return u.displayName
 }
 
-func (u *traqUserInfo) GetProfileImage() ([]byte, error) {
-	resp, err := http.Get(u.p.config.Origin + "/api/v3/public/icon/" + u.name)
+func (u *traqUserInfo) GetProfileImage(ctx context.Context) ([]byte, error) {
+	resp, err := getWithContext(ctx, http.DefaultClient, u.p.config.Origin+"/api/v3/public/icon/"+u.name)
 	if err != nil {
 		return nil, fmt.Errorf(traQAPIRequestErrorFormat, err)
 	}
@@ -90,13 +91,13 @@ func (u *traqUserInfo) IsLoginAllowedUser() bool {
 	return true // TODO
 }
 
-func NewTraQProvider(repo repository.Repository, fm file.Manager, logger *zap.Logger, sessStore session.Store, config TraQProviderConfig) *TraQProvider {
+func NewTraQProvider(users *userservice.Usecase, fm file.Usecase, logger *zap.Logger, sessions *sessionservice.Usecase, config TraQProviderConfig) *TraQProvider {
 	return &TraQProvider{
-		repo:      repo,
-		fm:        fm,
-		config:    config,
-		logger:    logger,
-		sessStore: sessStore,
+		users:    users,
+		fm:       fm,
+		config:   config,
+		logger:   logger,
+		sessions: sessions,
 		oa2: oauth2.Config{
 			ClientID:     config.ClientID,
 			ClientSecret: config.ClientSecret,
@@ -111,21 +112,21 @@ func NewTraQProvider(repo repository.Repository, fm file.Manager, logger *zap.Lo
 }
 
 func (p *TraQProvider) LoginHandler(c *echo.Context) error {
-	return defaultLoginHandler(p.sessStore, &p.oa2)(c)
+	return defaultLoginHandler(p.sessions, &p.oa2)(c)
 }
 
 func (p *TraQProvider) CallbackHandler(c *echo.Context) error {
-	return defaultCallbackHandler(p, &p.oa2, p.repo, p.fm, p.sessStore, p.config.RegisterUserIfNotFound)(c)
+	return defaultCallbackHandler(p, &p.oa2, p.users, p.fm, p.sessions, p.config.RegisterUserIfNotFound)(c)
 }
 
-func (p *TraQProvider) FetchUserInfo(t *oauth2.Token) (UserInfo, error) {
+func (p *TraQProvider) FetchUserInfo(ctx context.Context, t *oauth2.Token) (UserInfo, error) {
 	var ui traqUserInfo
 	ui.p = p
 	ui.t = t
 
-	c := p.oa2.Client(context.Background(), t)
+	c := p.oa2.Client(ctx, t)
 
-	resp, err := c.Get(p.config.Origin + "/api/v3/users/me")
+	resp, err := getWithContext(ctx, c, p.config.Origin+"/api/v3/users/me")
 	if err != nil {
 		return nil, fmt.Errorf(traQAPIRequestErrorFormat, err)
 	}

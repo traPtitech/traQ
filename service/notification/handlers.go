@@ -99,9 +99,8 @@ func messageCreatedHandler(ns *Service, ev hub.Message) {
 	parsed := p.ParseResult
 	logger := ns.logger.With(zap.Stringer("messageId", m.ID))
 
-	chTree := ns.cm.PublicChannelTree(context.Background())
 	chID := m.ChannelID
-	channel, err := ns.repo.GetChannel(context.Background(), chID)
+	channel, err := ns.cm.GetChannel(context.Background(), chID)
 	if err != nil {
 		logger.Error("failed to GetChannel", zap.Error(err), zap.Stringer("channelId", chID))
 		return
@@ -110,7 +109,7 @@ func messageCreatedHandler(ns *Service, ev hub.Message) {
 	isDM := channel.IsDMChannel()
 	isThread := channel.IsThread()
 
-	forceNotify := chTree.IsForceChannel(chID)
+	forceNotify := channel.IsForced
 
 	// 投稿ユーザー情報を取得
 	mUser, err := ns.repo.GetUser(context.Background(), m.UserID, false)
@@ -150,14 +149,14 @@ func messageCreatedHandler(ns *Service, ev hub.Message) {
 
 	} else if isThread {
 		// スレッドチャンネル
-		parentPath := chTree.GetChannelPath(channel.ParentID)
+		parentPath := ns.cm.GetChannelPathFromID(context.Background(), channel.ParentID)
 		fcmPayload.Title = "#" + parentPath + "/" + channel.Name
 		fcmPayload.Path = "/channels/" + parentPath + "/" + chID.String()
 		fcmPayload.SetBodyWithEllipsis(mUser.GetResponseDisplayName() + ": " + parsed.NotificationText())
 
 	} else {
 		// 公開チャンネル
-		path := chTree.GetChannelPath(chID)
+		path := ns.cm.GetChannelPathFromID(context.Background(), chID)
 		fcmPayload.Title = "#" + path
 		fcmPayload.Path = "/channels/" + path
 		fcmPayload.SetBodyWithEllipsis(mUser.GetResponseDisplayName() + ": " + parsed.NotificationText())
@@ -300,7 +299,7 @@ func messageCreatedHandler(ns *Service, ev hub.Message) {
 	for uid := range markedUsers {
 		userNoticeableMap[uid] = noticeable.Contains(uid)
 	}
-	if err := ns.repo.SetMessageUnreads(context.Background(), userNoticeableMap, m.ID); err != nil {
+	if err := ns.mm.SetMessageUnreads(context.Background(), userNoticeableMap, m.ID); err != nil {
 		logger.Error("failed to SetMessageUnreads", zap.Error(err), zap.Stringer("message_id", m.ID)) // 失敗
 	}
 
@@ -773,21 +772,23 @@ func qallRoomStateChangedHandler(ns *Service, ev hub.Message) {
 }
 
 func qallSoundboardItemCreatedHandler(ns *Service, ev hub.Message) {
+	p := event.MustPayload[event.QallSoundboardItemCreatedPayload](ev.Fields)
 	broadcast(ns,
 		"QALL_SOUNDBOARD_ITEM_CREATED",
 		map[string]interface{}{
-			"sound_id":   ev.Fields["sound_id"].(uuid.UUID),
-			"name":       ev.Fields["name"].(string),
-			"creator_id": ev.Fields["creator_id"].(uuid.UUID),
+			"sound_id":   p.SoundID,
+			"name":       p.Name,
+			"creator_id": p.CreatorID,
 		},
 	)
 }
 
 func qallSoundboardItemDeletedHandler(ns *Service, ev hub.Message) {
+	p := event.MustPayload[event.QallSoundboardItemDeletedPayload](ev.Fields)
 	broadcast(ns,
 		"QALL_SOUNDBOARD_ITEM_DELETED",
 		map[string]interface{}{
-			"sound_id": ev.Fields["sound_id"].(uuid.UUID),
+			"sound_id": p.SoundID,
 		},
 	)
 }

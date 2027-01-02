@@ -2,7 +2,6 @@ package repository
 
 import (
 	"context"
-	"time"
 
 	"github.com/gofrs/uuid"
 
@@ -26,24 +25,6 @@ type UpdateStampArgs struct {
 	CreatorID optional.Of[uuid.UUID]
 }
 
-// UserStampHistory スタンプ履歴構造体
-type UserStampHistory struct {
-	StampID  uuid.UUID `json:"stampId"`
-	Datetime time.Time `json:"datetime"`
-}
-
-// UserStampRecommendation スタンプレコメンデーション構造体
-type UserStampRecommendation struct {
-	StampID uuid.UUID `json:"stampId"`
-	Score   float64   `json:"score"`
-}
-
-// StampStats スタンプ統計情報
-type StampStats struct {
-	Count      int64 `json:"count"`
-	TotalCount int64 `json:"totalCount"`
-}
-
 // StampType スタンプの種類
 type StampType string
 
@@ -58,6 +39,7 @@ const (
 
 // StampRepository スタンプリポジトリ
 type StampRepository interface {
+
 	// CreateStamp スタンプを作成します
 	//
 	// 成功した場合、スタンプとnilを返します。
@@ -67,13 +49,13 @@ type StampRepository interface {
 	CreateStamp(ctx context.Context, args CreateStampArgs) (s *model.Stamp, err error)
 	// UpdateStamp 指定したスタンプの情報を更新します
 	//
-	// 成功した場合、nilを返します。
+	// 更新したスタンプを返します。変更がない場合はnilを返します。
 	// 存在しないスタンプの場合、ErrNotFoundを返します。
 	// idにuuid.Nilを指定した場合、ErrNilIDを返します。
 	// 更新内容に問題がある場合、ArgumentErrorを返します。
 	// 変更後のNameが既に使われている場合、ErrAlreadyExistsを返します。
 	// DBによるエラーを返すことがあります。
-	UpdateStamp(ctx context.Context, id uuid.UUID, args UpdateStampArgs) error
+	UpdateStamp(ctx context.Context, id uuid.UUID, args UpdateStampArgs) (*model.Stamp, error)
 	// GetStamp 指定したIDのスタンプを取得します
 	//
 	// 成功した場合、スタンプとnilを返します。
@@ -109,14 +91,14 @@ type StampRepository interface {
 	// 成功した場合、降順のスタンプ履歴の配列とnilを返します。
 	// 存在しないユーザーを指定した場合は空配列とnilを返します。
 	// DBによるエラーを返すことがあります。
-	GetUserStampHistory(ctx context.Context, userID uuid.UUID, limit int) (h []*UserStampHistory, err error)
+	GetUserStampHistory(ctx context.Context, userID uuid.UUID, limit int) (h []*model.UserStampHistory, err error)
 	// GetUserStampRecommendations 指定したユーザーのスタンプレコメンドを最大limit件取得します
 	//
 	// limitに負の値を指定した場合、全て取得します。
 	// 成功した場合、レコメンドスコアの高い順で並んだスタンプIDの配列とnilを返します。
 	// 存在しないユーザーを指定した場合は空配列とnilを返します。
 	// DBによるエラーを返すことがあります。
-	GetUserStampRecommendations(ctx context.Context, userID uuid.UUID, limit int) (h []*UserStampRecommendation, err error)
+	GetUserStampRecommendations(ctx context.Context, userID uuid.UUID, limit int) (h []*model.UserStampRecommendation, err error)
 	// ExistStamps stampIDの配列から指定したスタンプが全て存在するか判定します
 	//
 	// 成功した場合、nilを返します。
@@ -128,5 +110,5 @@ type StampRepository interface {
 	// スタンプがない場合、(nil, ErrNotFound)を返します。
 	// stampIDにNILを渡した場合、(nil, ErrNilID)を返します。
 	// DBによるエラーを返すことがあります。
-	GetStampStats(ctx context.Context, stampID uuid.UUID) (*StampStats, error)
+	GetStampStats(ctx context.Context, stampID uuid.UUID) (*model.StampStats, error)
 }

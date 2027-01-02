@@ -6,11 +6,9 @@ import (
 	"time"
 
 	"github.com/gofrs/uuid"
-	"github.com/leandro-lugaresi/hub"
 	"github.com/motoki317/sc"
 	"gorm.io/gorm"
 
-	"github.com/traPtitech/traQ/event"
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/utils"
@@ -20,27 +18,19 @@ import (
 	"github.com/traPtitech/traQ/utils/validator"
 )
 
-var _ repository.UserRepository = (*userRepository)(nil)
+var _ repository.UserRepository = (*Repository)(nil)
 
 type getUserArg struct {
 	id          uuid.UUID
 	withProfile bool
 }
 
-type userRepository struct {
-	db    *gorm.DB
-	hub   *hub.Hub
-	users *sc.Cache[getUserArg, model.UserInfo]
+func (r *Repository) initUserCache() {
+	r.users = sc.NewMust(r.getUser, time.Hour, time.Hour)
 }
 
-func makeUserRepository(db *gorm.DB, hub *hub.Hub) *userRepository {
-	r := &userRepository{db: db, hub: hub}
-	r.users = sc.NewMust(r.getUser, 1*time.Hour, 1*time.Hour)
-	return r
-}
-
-func (r *userRepository) getUser(ctx context.Context, arg getUserArg) (model.UserInfo, error) {
-	tx := r.db.WithContext(ctx)
+func (r *Repository) getUser(ctx context.Context, arg getUserArg) (model.UserInfo, error) {
+	tx := r.dbFor(ctx)
 	if arg.withProfile {
 		tx = tx.Preload("Profile")
 	}
@@ -51,13 +41,17 @@ func (r *userRepository) getUser(ctx context.Context, arg getUserArg) (model.Use
 	return &user, nil
 }
 
-func (r *userRepository) forgetCache(id uuid.UUID) {
+func (r *Repository) forgetUser(id uuid.UUID) {
 	r.users.Forget(getUserArg{id, false})
 	r.users.Forget(getUserArg{id, true})
 }
 
 // CreateUser implements UserRepository interface.
-func (r *userRepository) CreateUser(ctx context.Context, args repository.CreateUserArgs) (model.UserInfo, error) {
+func (r *Repository) CreateUser(ctx context.Context, args repository.CreateUserArgs) (*model.User, error) {
+	tx, err := r.requireTx(ctx)
+	if err != nil {
+		return nil, err
+	}
 	uid := uuid.Must(uuid.NewV7())
 	user := &model.User{
 		ID:          uid,
@@ -80,49 +74,44 @@ func (r *userRepository) CreateUser(ctx context.Context, args repository.CreateU
 		args.ExternalLogin.UserID = uid
 	}
 
-	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if exist, err := gormutil.RecordExists(tx, &model.User{Name: user.Name}); err != nil {
-			return err
-		} else if exist {
-			return repository.ErrAlreadyExists
-		}
+	if exist, err := gormutil.RecordExists(tx, &model.User{Name: user.Name}); err != nil {
+		return nil, err
+	} else if exist {
+		return nil, repository.ErrAlreadyExists
+	}
 
-		// Create user, user_profile
-		if err := tx.Create(user).Error; err != nil {
-			return err
-		}
-		if args.ExternalLogin != nil {
-			if err := tx.Create(args.ExternalLogin).Error; err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if err != nil {
+	// Create user, user_profile
+	if err := tx.Create(user).Error; err != nil {
 		return nil, err
 	}
-	event.Publish(r.hub, event.UserCreatedPayload{
-		UserID: user.ID,
-		User:   user,
-	})
+	if args.ExternalLogin != nil {
+		if err := tx.Create(args.ExternalLogin).Error; err != nil {
+			return nil, err
+		}
+	}
 	return user, nil
 }
 
 // GetUser implements UserRepository interface.
-func (r *userRepository) GetUser(ctx context.Context, id uuid.UUID, withProfile bool) (model.UserInfo, error) {
+func (r *Repository) GetUser(ctx context.Context, id uuid.UUID, withProfile bool) (model.UserInfo, error) {
 	if id == uuid.Nil {
 		return nil, repository.ErrNotFound
 	}
-	return r.users.Get(ctx, getUserArg{id, withProfile})
+	arg := getUserArg{id, withProfile}
+	// TX 内では未確定の変更を読み取り、共有キャッシュには載せない。
+	if currentTx(ctx) != nil {
+		return r.getUser(ctx, arg)
+	}
+	return r.users.Get(ctx, arg)
 }
 
 // GetUserByName implements UserRepository interface.
-func (r *userRepository) GetUserByName(ctx context.Context, name string, withProfile bool) (model.UserInfo, error) {
+func (r *Repository) GetUserByName(ctx context.Context, name string, withProfile bool) (model.UserInfo, error) {
 	if len(name) == 0 {
 		return nil, repository.ErrNotFound
 	}
 
-	tx := r.db.WithContext(ctx)
+	tx := r.dbFor(ctx)
 	if withProfile {
 		tx = tx.Preload("Profile")
 	}
@@ -134,19 +123,19 @@ func (r *userRepository) GetUserByName(ctx context.Context, name string, withPro
 }
 
 // GetUserByExternalID implements UserRepository interface.
-func (r *userRepository) GetUserByExternalID(ctx context.Context, providerName, externalID string, withProfile bool) (model.UserInfo, error) {
+func (r *Repository) GetUserByExternalID(ctx context.Context, providerName, externalID string, withProfile bool) (model.UserInfo, error) {
 	if len(providerName) == 0 || len(externalID) == 0 {
 		return nil, repository.ErrNotFound
 	}
 	var extUser model.ExternalProviderUser
-	if err := r.db.WithContext(ctx).First(&extUser, &model.ExternalProviderUser{ProviderName: providerName, ExternalID: externalID}).Error; err != nil {
+	if err := r.dbFor(ctx).First(&extUser, &model.ExternalProviderUser{ProviderName: providerName, ExternalID: externalID}).Error; err != nil {
 		return nil, convertError(err)
 	}
-	return r.users.Get(ctx, getUserArg{extUser.UserID, withProfile})
+	return r.GetUser(ctx, extUser.UserID, withProfile)
 }
 
 // GetUsers implements UserRepository interface.
-func (r *userRepository) GetUsers(ctx context.Context, query repository.UsersQuery) (users []model.UserInfo, err error) {
+func (r *Repository) GetUsers(ctx context.Context, query repository.UsersQuery) (users []model.UserInfo, err error) {
 	arr := make([]*model.User, 0)
 	if err = r.makeGetUsersTx(ctx, query).Find(&arr).Error; err != nil {
 		return nil, err
@@ -160,14 +149,14 @@ func (r *userRepository) GetUsers(ctx context.Context, query repository.UsersQue
 }
 
 // GetUserIDs implements UserRepository interface.
-func (r *userRepository) GetUserIDs(ctx context.Context, query repository.UsersQuery) (ids []uuid.UUID, err error) {
+func (r *Repository) GetUserIDs(ctx context.Context, query repository.UsersQuery) (ids []uuid.UUID, err error) {
 	ids = make([]uuid.UUID, 0)
 	err = r.makeGetUsersTx(ctx, query).Pluck("users.id", &ids).Error
 	return ids, err
 }
 
-func (r *userRepository) makeGetUsersTx(ctx context.Context, query repository.UsersQuery) *gorm.DB {
-	tx := r.db.WithContext(ctx).Table("users")
+func (r *Repository) makeGetUsersTx(ctx context.Context, query repository.UsersQuery) *gorm.DB {
+	tx := r.dbFor(ctx).Table("users")
 
 	if query.Name.Valid {
 		tx = tx.Where("users.name = ?", query.Name.V)
@@ -189,10 +178,10 @@ func (r *userRepository) makeGetUsersTx(ctx context.Context, query repository.Us
 		tx = tx.Joins("INNER JOIN users_subscribe_channels ON users_subscribe_channels.user_id = users.id AND users_subscribe_channels.channel_id = ? AND users_subscribe_channels.notify = true", query.IsSubscriberAtNotifyLevelOf.V)
 	}
 	if query.IsThreadSubscriberAtMarkLevelOf.Valid {
-		tx = tx.Where("users.id IN (?)", threadSubscriberQuery(r.db.WithContext(ctx), query.IsThreadSubscriberAtMarkLevelOf.V, model.ChannelSubscribeLevelMark))
+		tx = tx.Where("users.id IN (?)", threadSubscriberQuery(r.dbFor(ctx), query.IsThreadSubscriberAtMarkLevelOf.V, model.ChannelSubscribeLevelMark))
 	}
 	if query.IsThreadSubscriberAtNotifyLevelOf.Valid {
-		tx = tx.Where("users.id IN (?)", threadSubscriberQuery(r.db.WithContext(ctx), query.IsThreadSubscriberAtNotifyLevelOf.V, model.ChannelSubscribeLevelMarkAndNotify))
+		tx = tx.Where("users.id IN (?)", threadSubscriberQuery(r.dbFor(ctx), query.IsThreadSubscriberAtNotifyLevelOf.V, model.ChannelSubscribeLevelMarkAndNotify))
 	}
 	if query.IsCMemberOf.Valid {
 		tx = tx.Joins("INNER JOIN users_private_channels ON users_private_channels.user_id = users.id AND users_private_channels.channel_id = ?", query.IsCMemberOf.V)
@@ -208,135 +197,88 @@ func (r *userRepository) makeGetUsersTx(ctx context.Context, query repository.Us
 }
 
 // UserExists implements UserRepository interface.
-func (r *userRepository) UserExists(ctx context.Context, id uuid.UUID) (bool, error) {
+func (r *Repository) UserExists(ctx context.Context, id uuid.UUID) (bool, error) {
 	if id == uuid.Nil {
 		return false, nil
 	}
-	return gormutil.RecordExists(r.db.WithContext(ctx), &model.User{ID: id})
+	return gormutil.RecordExists(r.dbFor(ctx), &model.User{ID: id})
 }
 
 // UpdateUser implements UserRepository interface.
-func (r *userRepository) UpdateUser(ctx context.Context, id uuid.UUID, args repository.UpdateUserArgs) error {
+func (r *Repository) UpdateUser(ctx context.Context, id uuid.UUID, args repository.UpdateUserArgs) (*model.User, error) {
 	if id == uuid.Nil {
-		return repository.ErrNilID
+		return nil, repository.ErrNilID
 	}
-
-	var (
-		u        model.User
-		activate bool
-		//deactivate bool
-		changed bool
-		count   int
-	)
-	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// ChangeChannelSubscription と同じく、外部キーの参照先を channels → users の順にロックする。
-		if args.HomeChannel.Valid && args.HomeChannel.V != uuid.Nil {
-			if err := forShare(tx).Select("id").Find(&model.Channel{ID: args.HomeChannel.V}).Error; err != nil {
-				return err
-			}
-		}
-		if err := forUpdate(tx).Preload("Profile").First(&u, model.User{ID: id}).Error; err != nil {
-			return convertError(err)
-		}
-
-		changes := map[string]interface{}{}
-		if args.DisplayName.Valid {
-			changes["display_name"] = args.DisplayName.V
-		}
-		if args.Role.Valid {
-			changes["role"] = args.Role.V
-		}
-		if args.UserState.Valid {
-			changes["status"] = args.UserState.V.Int()
-			switch args.UserState.V.Int() {
-			case model.UserAccountStatusActive.Int():
-				activate = true
-			case model.UserAccountStatusDeactivated.Int():
-				//deactivate = true
-			}
-		}
-		if args.IconFileID.Valid {
-			changes["icon"] = args.IconFileID.V
-		}
-		if args.Password.Valid {
-			salt := random.Salt()
-			changes["salt"] = hex.EncodeToString(salt)
-			changes["password"] = hex.EncodeToString(utils.HashPassword(args.Password.V, salt))
-		}
-		if len(changes) > 0 {
-			if err := tx.Model(&u).Updates(changes).Error; err != nil {
-				return err
-			}
-			changed = true
-			count += len(changes)
-		}
-
-		changes = map[string]interface{}{}
-		if args.TwitterID.Valid {
-			if len(args.TwitterID.V) > 0 && !validator.TwitterIDRegex.MatchString(args.TwitterID.V) {
-				return repository.ArgError("args.TwitterID", "invalid TwitterID")
-			}
-			changes["twitter_id"] = args.TwitterID.V
-		}
-		if args.Bio.Valid {
-			changes["bio"] = args.Bio.V
-		}
-		if args.LastOnline.Valid {
-			changes["last_online"] = args.LastOnline
-		}
-		if args.HomeChannel.Valid {
-			if args.HomeChannel.V == uuid.Nil {
-				changes["home_channel"] = optional.Of[uuid.UUID]{}
-			} else {
-				changes["home_channel"] = args.HomeChannel.V
-			}
-		}
-		if len(changes) > 0 {
-			if err := tx.Model(u.Profile).Updates(changes).Error; err != nil {
-				return err
-			}
-			changed = true
-			count += len(changes)
-		}
-		return nil
-	})
+	tx, err := r.requireTx(ctx)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	var u model.User
+	// ChangeChannelSubscription と同じく、外部キーの参照先を channels → users の順にロックする。
+	if args.HomeChannel.Valid && args.HomeChannel.V != uuid.Nil {
+		if err := forShare(tx).Select("id").Find(&model.Channel{ID: args.HomeChannel.V}).Error; err != nil {
+			return nil, err
+		}
+	}
+	if err := forUpdate(tx).Preload("Profile").First(&u, model.User{ID: id}).Error; err != nil {
+		return nil, convertError(err)
 	}
 
-	if args.Password.Valid && count == 2 {
-		return nil // パスワードのみの変更の時はUserUpdatedイベントを発生させない
+	changes := map[string]interface{}{}
+	if args.DisplayName.Valid {
+		changes["display_name"] = args.DisplayName.V
 	}
-	if args.LastOnline.Valid && count == 1 {
-		r.forgetCache(id)
-		return nil // 最終オンライン日時のみの更新の時はUserUpdatedイベントを発生させない
+	if args.Role.Valid {
+		changes["role"] = args.Role.V
 	}
-	if !changed {
-		return nil
+	if args.UserState.Valid {
+		changes["status"] = args.UserState.V.Int()
+	}
+	if args.IconFileID.Valid {
+		changes["icon"] = args.IconFileID.V
+	}
+	if args.Password.Valid {
+		salt := random.Salt()
+		changes["salt"] = hex.EncodeToString(salt)
+		changes["password"] = hex.EncodeToString(utils.HashPassword(args.Password.V, salt))
+	}
+	if len(changes) > 0 {
+		if err := tx.Model(&u).Updates(changes).Error; err != nil {
+			return nil, err
+		}
 	}
 
-	r.forgetCache(id)
-	switch {
-	case args.IconFileID.Valid && count == 1:
-		event.Publish(r.hub, event.UserIconUpdatedPayload{
-			UserID: id,
-			FileID: args.IconFileID.V,
-		})
-	case activate:
-		event.Publish(r.hub, event.UserActivatedPayload{
-			User: &u,
-		})
-		fallthrough
-	default:
-		event.Publish(r.hub, event.UserUpdatedPayload{
-			UserID: id,
-		})
+	changes = map[string]interface{}{}
+	if args.TwitterID.Valid {
+		if len(args.TwitterID.V) > 0 && !validator.TwitterIDRegex.MatchString(args.TwitterID.V) {
+			return nil, repository.ArgError("args.TwitterID", "invalid TwitterID")
+		}
+		changes["twitter_id"] = args.TwitterID.V
 	}
-	return nil
+	if args.Bio.Valid {
+		changes["bio"] = args.Bio.V
+	}
+	if args.LastOnline.Valid {
+		changes["last_online"] = args.LastOnline
+	}
+	if args.HomeChannel.Valid {
+		if args.HomeChannel.V == uuid.Nil {
+			changes["home_channel"] = optional.Of[uuid.UUID]{}
+		} else {
+			changes["home_channel"] = args.HomeChannel.V
+		}
+	}
+	if len(changes) > 0 {
+		if err := tx.Model(u.Profile).Updates(changes).Error; err != nil {
+			return nil, err
+		}
+	}
+	r.invalidateUser(ctx, id)
+	return &u, nil
 }
 
 // LinkExternalUserAccount implements UserRepository interface.
-func (r *userRepository) LinkExternalUserAccount(ctx context.Context, userID uuid.UUID, args repository.LinkExternalUserAccountArgs) error {
+func (r *Repository) LinkExternalUserAccount(ctx context.Context, userID uuid.UUID, args repository.LinkExternalUserAccountArgs) error {
 	if userID == uuid.Nil {
 		return repository.ErrNilID
 	}
@@ -347,50 +289,57 @@ func (r *userRepository) LinkExternalUserAccount(ctx context.Context, userID uui
 		return repository.ArgError("args.ExternalID", "ExternalID must not be empty")
 	}
 
-	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if exist, err := gormutil.RecordExists(forUpdate(tx), &model.User{ID: userID}); err != nil {
-			return err
-		} else if !exist {
-			return repository.ErrNotFound
-		}
+	tx, err := r.requireTx(ctx)
+	if err != nil {
+		return err
+	}
 
-		if exist, err := gormutil.RecordExists(tx, &model.ExternalProviderUser{UserID: userID, ProviderName: args.ProviderName}); err != nil {
-			return err
-		} else if exist {
-			return repository.ErrAlreadyExists
-		}
+	if exist, err := gormutil.RecordExists(forUpdate(tx), &model.User{ID: userID}); err != nil {
+		return err
+	} else if !exist {
+		return repository.ErrNotFound
+	}
 
-		if exist, err := gormutil.RecordExists(tx, &model.ExternalProviderUser{ProviderName: args.ProviderName, ExternalID: args.ExternalID}); err != nil {
-			return err
-		} else if exist {
-			return repository.ErrAlreadyExists
-		}
+	if exist, err := gormutil.RecordExists(tx, &model.ExternalProviderUser{UserID: userID, ProviderName: args.ProviderName}); err != nil {
+		return err
+	} else if exist {
+		return repository.ErrAlreadyExists
+	}
 
-		return tx.Create(&model.ExternalProviderUser{
-			UserID:       userID,
-			ProviderName: args.ProviderName,
-			ExternalID:   args.ExternalID,
-			Extra:        args.Extra,
-		}).Error
-	})
+	if exist, err := gormutil.RecordExists(tx, &model.ExternalProviderUser{ProviderName: args.ProviderName, ExternalID: args.ExternalID}); err != nil {
+		return err
+	} else if exist {
+		return repository.ErrAlreadyExists
+	}
+
+	return tx.Create(&model.ExternalProviderUser{
+		UserID:       userID,
+		ProviderName: args.ProviderName,
+		ExternalID:   args.ExternalID,
+		Extra:        args.Extra,
+	}).Error
 }
 
 // GetLinkedExternalUserAccounts implements UserRepository interface.
-func (r *userRepository) GetLinkedExternalUserAccounts(ctx context.Context, userID uuid.UUID) ([]*model.ExternalProviderUser, error) {
+func (r *Repository) GetLinkedExternalUserAccounts(ctx context.Context, userID uuid.UUID) ([]*model.ExternalProviderUser, error) {
 	result := make([]*model.ExternalProviderUser, 0)
 	if userID == uuid.Nil {
 		return result, nil
 	}
-	return result, r.db.WithContext(ctx).Find(&result, &model.ExternalProviderUser{UserID: userID}).Error
+	return result, r.dbFor(ctx).Find(&result, &model.ExternalProviderUser{UserID: userID}).Error
 }
 
 // UnlinkExternalUserAccount implements UserRepository interface.
-func (r *userRepository) UnlinkExternalUserAccount(ctx context.Context, userID uuid.UUID, providerName string) error {
+func (r *Repository) UnlinkExternalUserAccount(ctx context.Context, userID uuid.UUID, providerName string) error {
 	if userID == uuid.Nil || len(providerName) == 0 {
 		return repository.ErrNilID
 	}
 
-	result := r.db.WithContext(ctx).Delete(model.ExternalProviderUser{}, &model.ExternalProviderUser{UserID: userID, ProviderName: providerName})
+	tx, err := r.requireTx(ctx)
+	if err != nil {
+		return err
+	}
+	result := tx.Delete(model.ExternalProviderUser{}, &model.ExternalProviderUser{UserID: userID, ProviderName: providerName})
 	if result.Error != nil {
 		return result.Error
 	}
@@ -401,19 +350,18 @@ func (r *userRepository) UnlinkExternalUserAccount(ctx context.Context, userID u
 }
 
 // GetUserStats implements UserRepository interface
-func (r *userRepository) GetUserStats(ctx context.Context, userID uuid.UUID) (*repository.UserStats, error) {
+func (r *Repository) GetUserStats(ctx context.Context, userID uuid.UUID) (*model.UserStats, error) {
 	if userID == uuid.Nil {
 		return nil, repository.ErrNilID
 	}
 	if ok, err := gormutil.
-		RecordExists(r.db.WithContext(ctx), &model.User{ID: userID}); err != nil {
+		RecordExists(r.dbFor(ctx), &model.User{ID: userID}); err != nil {
 		return nil, err
 	} else if !ok {
 		return nil, repository.ErrNotFound
 	}
-	var stats repository.UserStats
-	if err := r.db.
-		WithContext(ctx).
+	var stats model.UserStats
+	if err := r.dbFor(ctx).
 		Unscoped().
 		Model(&model.Message{}).
 		Where(&model.Message{UserID: userID}).
@@ -422,8 +370,7 @@ func (r *userRepository) GetUserStats(ctx context.Context, userID uuid.UUID) (*r
 		return nil, err
 	}
 
-	if err := r.db.
-		WithContext(ctx).
+	if err := r.dbFor(ctx).
 		Unscoped().
 		Model(&model.MessageStamp{}).
 		Select("stamp_id AS id", "COUNT(stamp_id) AS count", "SUM(count) AS total").

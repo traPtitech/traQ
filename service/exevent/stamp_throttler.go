@@ -16,11 +16,11 @@ const eventPublishInterval = 1 * time.Second
 
 type StampThrottler struct {
 	bus       *hub.Hub
-	mm        message.Manager
+	mm        message.Usecase
 	throttles *throttle.Map[uuid.UUID]
 }
 
-func NewStampThrottler(bus *hub.Hub, mm message.Manager) *StampThrottler {
+func NewStampThrottler(bus *hub.Hub, mm message.Usecase) *StampThrottler {
 	st := &StampThrottler{
 		bus: bus,
 		mm:  mm,

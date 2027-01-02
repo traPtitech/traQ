@@ -28,7 +28,7 @@ func (h *Handlers) GetQallEndpoints(c *echo.Context) error {
 
 // GetSoundboardItems GET /qall/soundboard
 func (h *Handlers) GetSoundboardItems(c *echo.Context) error {
-	items, err := h.Repo.GetAllSoundboardItems(c.Request().Context())
+	items, err := h.Soundboard.ListItems(c.Request().Context())
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -318,7 +318,7 @@ func (h *Handlers) GetLiveKitToken(c *echo.Context) error {
 		return herror.BadRequest("invalid room Id")
 	}
 
-	if !h.ChannelManager.PublicChannelTree(ctx).IsChannelPresent(roomID) {
+	if !h.ChannelUsecase.IsPublicChannel(ctx, roomID) {
 		return herror.NotFound("channel not found")
 	}
 

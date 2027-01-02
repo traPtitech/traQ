@@ -17,6 +17,13 @@ type rbacImpl struct {
 	repo       repository.Repository
 }
 
+// InitializeRoles は初期ロールとその継承関係をまとめて保存する。
+func InitializeRoles(ctx context.Context, repo repository.UserRoleRepository, tx repository.TxManager) error {
+	return tx.WithinTransaction(ctx, func(ctx context.Context) error {
+		return repo.CreateUserRoles(ctx, role.SystemRoleModels()...)
+	})
+}
+
 // New RBACを初期化
 func New(repo repository.Repository) (RBAC, error) {
 	rbac := &rbacImpl{

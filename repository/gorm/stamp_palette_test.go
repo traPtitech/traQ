@@ -2,12 +2,18 @@ package gorm
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/gofrs/uuid"
+	"github.com/leandro-lugaresi/hub"
 	"github.com/stretchr/testify/assert"
 
+	"github.com/traPtitech/traQ/event"
+	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
+	"github.com/traPtitech/traQ/service/stamp"
+	"github.com/traPtitech/traQ/service/stamppalette"
 	"github.com/traPtitech/traQ/utils/optional"
 	random2 "github.com/traPtitech/traQ/utils/random"
 )
@@ -20,7 +26,7 @@ func TestRepositoryImpl_CreateStampPalette(t *testing.T) {
 		t.Parallel()
 		assert := assert.New(t)
 
-		_, err := repo.CreateStampPalette(context.TODO(), random2.AlphaNumeric(20), random2.AlphaNumeric(100), make([]uuid.UUID, 0), uuid.Nil)
+		_, err := createStampPaletteInTx(t, repo, random2.AlphaNumeric(20), random2.AlphaNumeric(100), make([]uuid.UUID, 0), uuid.Nil)
 		assert.Error(err)
 	})
 
@@ -36,7 +42,7 @@ func TestRepositoryImpl_CreateStampPalette(t *testing.T) {
 			s := mustMakeStamp(t, repo, rand, user.GetID())
 			stamps = append(stamps, s.ID)
 		}
-		sp, err := repo.CreateStampPalette(context.TODO(), name, description, stamps, user.GetID())
+		sp, err := createStampPaletteInTx(t, repo, name, description, stamps, user.GetID())
 		if assert.NoError(err) {
 			assert.NotEmpty(sp.ID)
 			assert.Equal(name, sp.Name)
@@ -59,28 +65,28 @@ func TestRepositoryImpl_UpdateStampPalette(t *testing.T) {
 		t.Parallel()
 		assert := assert.New(t)
 
-		assert.EqualError(repo.UpdateStampPalette(context.TODO(), uuid.Nil, repository.UpdateStampPaletteArgs{}), repository.ErrNilID.Error())
+		assert.EqualError(updateStampPaletteInTx(t, repo, uuid.Nil, repository.UpdateStampPaletteArgs{}), repository.ErrNilID.Error())
 	})
 
 	t.Run("not found(UUIDv4)", func(t *testing.T) {
 		t.Parallel()
 		assert := assert.New(t)
 
-		assert.EqualError(repo.UpdateStampPalette(context.TODO(), uuid.Must(uuid.NewV4()), repository.UpdateStampPaletteArgs{}), repository.ErrNotFound.Error())
+		assert.EqualError(updateStampPaletteInTx(t, repo, uuid.Must(uuid.NewV4()), repository.UpdateStampPaletteArgs{}), repository.ErrNotFound.Error())
 	})
 
 	t.Run("not found(UUIDv7)", func(t *testing.T) {
 		t.Parallel()
 		assert := assert.New(t)
 
-		assert.EqualError(repo.UpdateStampPalette(context.TODO(), uuid.Must(uuid.NewV7()), repository.UpdateStampPaletteArgs{}), repository.ErrNotFound.Error())
+		assert.EqualError(updateStampPaletteInTx(t, repo, uuid.Must(uuid.NewV7()), repository.UpdateStampPaletteArgs{}), repository.ErrNotFound.Error())
 	})
 
 	t.Run("no change", func(t *testing.T) {
 		t.Parallel()
 		assert := assert.New(t)
 
-		assert.NoError(repo.UpdateStampPalette(context.TODO(), stampPalette.ID, repository.UpdateStampPaletteArgs{}))
+		assert.NoError(updateStampPaletteInTx(t, repo, stampPalette.ID, repository.UpdateStampPaletteArgs{}))
 	})
 
 	t.Run("success", func(t *testing.T) {
@@ -91,7 +97,7 @@ func TestRepositoryImpl_UpdateStampPalette(t *testing.T) {
 		newName := random2.AlphaNumeric(20)
 		newDescription := random2.AlphaNumeric(100)
 
-		if assert.NoError(repo.UpdateStampPalette(context.TODO(), stampPalette.ID, repository.UpdateStampPaletteArgs{
+		if assert.NoError(updateStampPaletteInTx(t, repo, stampPalette.ID, repository.UpdateStampPaletteArgs{
 			Name:        optional.From(newName),
 			Description: optional.From(newDescription),
 			Stamps:      make([]uuid.UUID, 0),
@@ -155,21 +161,21 @@ func TestRepositoryImpl_DeleteStampPalette(t *testing.T) {
 		t.Parallel()
 		assert := assert.New(t)
 
-		assert.EqualError(repo.DeleteStampPalette(context.TODO(), uuid.Nil), repository.ErrNilID.Error())
+		assert.EqualError(deleteStampPaletteInTx(t, repo, uuid.Nil), repository.ErrNilID.Error())
 	})
 
 	t.Run("not found(UUIDv4)", func(t *testing.T) {
 		t.Parallel()
 		assert := assert.New(t)
 
-		assert.EqualError(repo.DeleteStampPalette(context.TODO(), uuid.Must(uuid.NewV4())), repository.ErrNotFound.Error())
+		assert.EqualError(deleteStampPaletteInTx(t, repo, uuid.Must(uuid.NewV4())), repository.ErrNotFound.Error())
 	})
 
 	t.Run("not found(UUIDv7)", func(t *testing.T) {
 		t.Parallel()
 		assert := assert.New(t)
 
-		assert.EqualError(repo.DeleteStampPalette(context.TODO(), uuid.Must(uuid.NewV7())), repository.ErrNotFound.Error())
+		assert.EqualError(deleteStampPaletteInTx(t, repo, uuid.Must(uuid.NewV7())), repository.ErrNotFound.Error())
 	})
 
 	t.Run("success", func(t *testing.T) {
@@ -177,7 +183,7 @@ func TestRepositoryImpl_DeleteStampPalette(t *testing.T) {
 		assert := assert.New(t)
 
 		stampPalette := mustMakeStampPalette(t, repo, rand, rand, make([]uuid.UUID, 0), user.GetID())
-		if assert.NoError(repo.DeleteStampPalette(context.TODO(), stampPalette.ID)) {
+		if assert.NoError(deleteStampPaletteInTx(t, repo, stampPalette.ID)) {
 			_, err := repo.GetStampPalette(context.TODO(), stampPalette.ID)
 			assert.EqualError(err, repository.ErrNotFound.Error())
 		}
@@ -200,6 +206,105 @@ func TestRepositoryImpl_GetStampPalettes(t *testing.T) {
 		assert.Len(arr, n)
 		for _, stampPalette := range arr {
 			assert.Equal(user.GetID(), stampPalette.CreatorID)
+		}
+	}
+}
+
+func createStampPaletteInTx(t *testing.T, repo repository.Repository, name, description string, stamps model.UUIDs, userID uuid.UUID) (*model.StampPalette, error) {
+	t.Helper()
+	var result *model.StampPalette
+	err := NewTxManager(getDB(repo)).WithinTransaction(t.Context(), func(ctx context.Context) error {
+		var err error
+		result, err = repo.CreateStampPalette(ctx, name, description, stamps, userID)
+		return err
+	})
+	return result, err
+}
+
+func updateStampPaletteInTx(t *testing.T, repo repository.Repository, id uuid.UUID, args repository.UpdateStampPaletteArgs) error {
+	t.Helper()
+	return NewTxManager(getDB(repo)).WithinTransaction(t.Context(), func(ctx context.Context) error {
+		_, err := repo.UpdateStampPalette(ctx, id, args)
+		return err
+	})
+}
+
+func deleteStampPaletteInTx(t *testing.T, repo repository.Repository, id uuid.UUID) error {
+	t.Helper()
+	return NewTxManager(getDB(repo)).WithinTransaction(t.Context(), func(ctx context.Context) error {
+		_, err := repo.DeleteStampPalette(ctx, id)
+		return err
+	})
+}
+
+func TestStampPaletteUsecaseTransactions(t *testing.T) {
+	r, _, require, user := setupWithUser(t, common2, false)
+	uid := user.GetID()
+	id := uuid.Must(uuid.NewV7())
+	ctx := t.Context()
+	_, err := r.CreateStampPalette(ctx, "test", "", model.UUIDs{}, uid)
+	require.ErrorIs(err, repository.ErrTxRequired)
+	_, err = r.UpdateStampPalette(ctx, id, repository.UpdateStampPaletteArgs{})
+	require.ErrorIs(err, repository.ErrTxRequired)
+	_, err = r.DeleteStampPalette(ctx, id)
+	require.ErrorIs(err, repository.ErrTxRequired)
+
+	tx := NewTxManager(getDB(r))
+	h := hub.New()
+	defer h.Close()
+	palettes := stamppalette.NewUsecase(r, tx, h)
+	stamps := stamp.NewUsecase(r, tx, h)
+	sub := h.Subscribe(8, event.StampCreated, event.StampPaletteCreated, event.StampPaletteUpdated, event.StampPaletteDeleted)
+	fid := mustMakeDummyFile(t, r, false).ID
+	args := stamp.CreateArgs{Name: "stamp_" + random2.AlphaNumeric(20), FileID: fid, CreatorID: uid}
+	rollback := errors.New("rollback")
+	err = tx.WithinTransaction(ctx, func(inner context.Context) error {
+		created, err := r.CreateStamp(inner, repository.CreateStampArgs(args))
+		require.NoError(err)
+		sp, err := r.CreateStampPalette(inner, "test", "", model.UUIDs{created.ID}, uid)
+		require.NoError(err)
+		id = sp.ID
+		list, err := palettes.List(inner, uid)
+		require.NoError(err)
+		require.Len(list, 1)
+		return rollback
+	})
+	require.ErrorIs(err, rollback)
+	require.Empty(sub.Receiver)
+	_, err = palettes.Get(ctx, id)
+	require.ErrorIs(err, stamppalette.ErrNotFound)
+
+	var sid uuid.UUID
+
+	created, err := stamps.Create(ctx, args)
+	require.NoError(err)
+	sid = created.ID
+	sp, err := palettes.Create(ctx, "test", "", model.UUIDs{sid}, uid)
+	require.NoError(err)
+	id = sp.ID
+	sp.Stamps[0] = uuid.Nil
+	require.NoError(palettes.Update(ctx, id, stamppalette.UpdateArgs{}))
+	require.True(stamppalette.IsArgError(palettes.Update(ctx, id, stamppalette.UpdateArgs{Stamps: model.UUIDs{uuid.Must(uuid.NewV7())}})))
+	require.NoError(palettes.Update(ctx, id, stamppalette.UpdateArgs{Stamps: model.UUIDs{sid, sid}}))
+	updated, err := palettes.Get(ctx, id)
+	require.NoError(err)
+	require.Equal(model.UUIDs{sid, sid}, updated.Stamps)
+	require.NoError(palettes.Delete(ctx, id))
+	require.ErrorIs(palettes.Delete(ctx, id), stamppalette.ErrNotFound)
+
+	require.Len(sub.Receiver, 4)
+	require.Equal(event.StampCreated, (<-sub.Receiver).Name)
+	for _, name := range []string{event.StampPaletteCreated, event.StampPaletteUpdated, event.StampPaletteDeleted} {
+		ev := <-sub.Receiver
+		require.Equal(name, ev.Name)
+		require.Equal(id, ev.Fields["stamp_palette_id"])
+		if name == event.StampPaletteUpdated {
+			require.Equal(uuid.Nil, ev.Fields["user_id"])
+		} else {
+			require.Equal(uid, ev.Fields["user_id"])
+		}
+		if name == event.StampPaletteCreated {
+			require.Equal(model.UUIDs{sid}, event.MustPayload[event.StampPaletteCreatedPayload](ev.Fields).StampPalette.Stamps)
 		}
 	}
 }

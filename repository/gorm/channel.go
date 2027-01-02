@@ -3,95 +3,86 @@ package gorm
 import (
 	"bytes"
 	"context"
+	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/gofrs/uuid"
 	"gorm.io/gorm"
 
-	"github.com/traPtitech/traQ/event"
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/utils/gormutil"
-	"github.com/traPtitech/traQ/utils/set"
+	"github.com/traPtitech/traQ/utils/random"
 )
 
 var dmChannelRootUUID = uuid.Must(uuid.FromString(model.DirectMessageChannelRootID))
 
 // CreateChannel implements ChannelRepository interface.
-func (repo *Repository) CreateChannel(ctx context.Context, ch model.Channel, privateMembers set.UUID, channelType model.ChannelType) (*model.Channel, error) {
-	arr := []interface{}{&ch}
-
+func (repo *Repository) CreateChannel(ctx context.Context, ch model.Channel) (*model.Channel, error) {
 	ch.ID = uuid.Must(uuid.NewV7())
 	ch.Type = model.ChannelTypePublic
 	ch.DeletedAt = gorm.DeletedAt{}
-
-	if len(privateMembers) > 0 {
-		ch.Type = model.ChannelTypeDM
-		ch.IsForced = false
-		for uid := range privateMembers {
-			arr = append(arr, &model.UsersPrivateChannel{
-				UserID:    uid,
-				ChannelID: ch.ID,
-			})
-		}
+	err := repo.withRequiredTx(ctx, func(tx *gorm.DB) error { return tx.Create(&ch).Error })
+	if gormutil.IsMySQLDuplicatedRecordErr(err) {
+		return nil, repository.ErrAlreadyExists
 	}
-
-	if channelType == model.ChannelTypeDM {
-		ch.ParentID = dmChannelRootUUID
-		ch.Type = model.ChannelTypeDM
-		ch.IsForced = false
-
-		m := &model.DMChannelMapping{
-			ChannelID: ch.ID,
-			User1:     uuid.UUID{},
-			User2:     uuid.UUID{},
-		}
-		if l := len(privateMembers); l == 1 {
-			users := privateMembers.Array()
-			m.User1 = users[0]
-			m.User2 = users[0]
-		} else if l == 2 {
-			users := privateMembers.Array()
-			// user1 <= user2 になるように入れかえ
-			if bytes.Compare(users[0].Bytes(), users[1].Bytes()) == 1 {
-				t := users[0]
-				users[0] = users[1]
-				users[1] = t
-			}
-
-			m.User1 = users[0]
-			m.User2 = users[1]
-		} else {
-			return nil, repository.ArgError("privateMembers", "length must be 1 or 2")
-		}
-		arr = append(arr, m)
-	}
-
-	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		for _, v := range arr {
-			if err := tx.Create(v).Error; err != nil {
-				return err
-			}
-		}
-		return nil
-	})
 	if err != nil {
-		if gormutil.IsMySQLDuplicatedRecordErr(err) {
-			return nil, repository.ErrAlreadyExists
-		}
 		return nil, err
 	}
-	event.Publish(repo.hub, event.ChannelCreatedPayload{
-		ChannelID: ch.ID,
-		Channel:   &ch,
-		Private:   ch.IsDMChannel(),
-	})
 	return &ch, nil
 }
 
+func orderedPair(a, b uuid.UUID) (uuid.UUID, uuid.UUID) {
+	if bytes.Compare(a[:], b[:]) > 0 {
+		return b, a
+	}
+	return a, b
+}
+
+func (repo *Repository) GetOrCreateDMChannel(ctx context.Context, user1, user2 uuid.UUID) (*model.Channel, bool, error) {
+	tx, err := repo.requireTx(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	if user1 == uuid.Nil || user2 == uuid.Nil {
+		return nil, false, repository.ErrNilID
+	}
+	ch, err := repo.GetDirectMessageChannel(ctx, user1, user2)
+	if !errors.Is(err, repository.ErrNotFound) {
+		return ch, false, err
+	}
+
+	user1, user2 = orderedPair(user1, user2)
+	ch = &model.Channel{
+		ID: uuid.Must(uuid.NewV7()), Name: "dm_" + random.AlphaNumeric(17), ParentID: dmChannelRootUUID,
+		Type: model.ChannelTypeDM, IsVisible: true, ChildrenID: []uuid.UUID{},
+	}
+	if err := tx.Create(ch).Error; err != nil {
+		return nil, false, err
+	}
+	mapping := model.DMChannelMapping{ChannelID: ch.ID, User1: user1, User2: user2}
+	if err := tx.Create(&mapping).Error; err != nil {
+		// A competing request committed the pair after our snapshot. Abandon
+		// this transaction (including the new channel) before looking it up again.
+		if gormutil.IsMySQLDuplicatedRecordErr(err) && strings.Contains(err.Error(), "user1_user2") {
+			return nil, false, repository.ErrDMPairConflict
+		}
+		return nil, false, err
+	}
+	members := []model.UsersPrivateChannel{{ChannelID: ch.ID, UserID: user1}}
+	if user2 != user1 {
+		members = append(members, model.UsersPrivateChannel{ChannelID: ch.ID, UserID: user2})
+	}
+	if err := tx.Create(&members).Error; err != nil {
+		return nil, false, err
+	}
+	return ch, true, nil
+}
+
 // CreateThread implements ChannelRepository interface.
-func (repo *Repository) CreateThread(ctx context.Context, ch model.Channel, th model.Thread) (*model.Thread, error) {
+func (repo *Repository) CreateThread(ctx context.Context, ch model.Channel, th model.Thread) (*repository.CreatedThread, error) {
 	arr := []interface{}{&ch, &th}
 	var changed []uuid.UUID
 	var oldMes, newMes model.Message
@@ -101,7 +92,7 @@ func (repo *Repository) CreateThread(ctx context.Context, ch model.Channel, th m
 	ch.Type = model.ChannelTypeThread
 	ch.DeletedAt = gorm.DeletedAt{}
 
-	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := repo.withRequiredTx(ctx, func(tx *gorm.DB) error {
 		if err := tx.Scopes(messagePreloads).First(&oldMes, "id = ?", th.MessageID).Error; err != nil {
 			return err
 		}
@@ -131,23 +122,9 @@ func (repo *Repository) CreateThread(ctx context.Context, ch model.Channel, th m
 		return nil, err
 	}
 
+	repo.invalidateMessage(ctx, th.MessageID)
 	th.Channel = &ch
-	// 呼び出し元が戻り値の Message を設定するため、イベントにはコピーを渡す。
-	created := th
-	event.Publish(repo.hub, event.ThreadCreatedPayload{ChannelID: ch.ID, Thread: &created})
-	event.Publish(repo.hub, event.MessageUpdatedPayload{
-		MessageID:  th.MessageID,
-		OldMessage: &oldMes,
-		Message:    &newMes,
-	})
-	if len(changed) > 0 {
-		event.Publish(repo.hub, event.ThreadSubscribersChangedPayload{
-			ChannelID:     ch.ID,
-			SubscriberIDs: changed,
-		})
-	}
-
-	return &th, nil
+	return &repository.CreatedThread{Thread: &th, OldParent: &oldMes, Parent: &newMes, SubscriberIDs: changed}, nil
 }
 
 // UpdateChannel implements ChannelRepository interface.
@@ -157,7 +134,7 @@ func (repo *Repository) UpdateChannel(ctx context.Context, channelID uuid.UUID, 
 	}
 
 	var ch model.Channel
-	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := repo.withRequiredTx(ctx, func(tx *gorm.DB) error {
 		if err := forUpdate(tx).First(&ch, &model.Channel{ID: channelID}).Error; err != nil {
 			return convertError(err)
 		}
@@ -191,17 +168,6 @@ func (repo *Repository) UpdateChannel(ctx context.Context, channelID uuid.UUID, 
 		return nil, err
 	}
 
-	event.Publish(repo.hub, event.ChannelUpdatedPayload{
-		ChannelID: channelID,
-		Private:   ch.IsDMChannel(),
-	})
-	if args.Topic.Valid {
-		event.Publish(repo.hub, event.ChannelTopicUpdatedPayload{
-			ChannelID: channelID,
-			Topic:     args.Topic.V,
-			UpdaterID: args.UpdaterID,
-		})
-	}
 	return &ch, nil
 }
 
@@ -214,13 +180,13 @@ func getThreadWithChannel(tx *gorm.DB, channelID uuid.UUID) (*model.Thread, erro
 }
 
 // UpdateThread implements ChannelRepository interface.
-func (repo *Repository) UpdateThread(ctx context.Context, channelID uuid.UUID, args repository.UpdateThreadArgs) (*model.Channel, error) {
+func (repo *Repository) UpdateThread(ctx context.Context, channelID uuid.UUID, args repository.UpdateThreadArgs) (*model.Thread, error) {
 	if channelID == uuid.Nil {
 		return nil, repository.ErrNilID
 	}
 
 	var thread *model.Thread
-	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := repo.withRequiredTx(ctx, func(tx *gorm.DB) error {
 		var ch model.Channel
 		if err := tx.First(&ch, &model.Channel{ID: channelID}).Error; err != nil {
 			return convertError(err)
@@ -248,31 +214,34 @@ func (repo *Repository) UpdateThread(ctx context.Context, channelID uuid.UUID, a
 		return nil, err
 	}
 
-	event.Publish(repo.hub, event.ThreadUpdatedPayload{ChannelID: channelID, Thread: thread})
-	return thread.Channel, nil
+	return thread, nil
 }
 
 // ArchiveChannels implements ChannelRepository interface.
 func (repo *Repository) ArchiveChannels(ctx context.Context, ids []uuid.UUID) ([]*model.Channel, error) {
 	var changed []*model.Channel
-	var updates []event.Payload
-	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var threadIDs []uuid.UUID
-		if err := forUpdate(tx).Model(&model.Channel{}).
-			Where("type = ? AND is_visible = ? AND parent_id IN ?", model.ChannelTypeThread, true, ids).
-			Pluck("id", &threadIDs).Error; err != nil {
-			return err
-		}
-		ids = append(slices.Clone(ids), threadIDs...)
 
-		// 対象が重なる一括更新でもロック順を揃え、結果は指定順で返す。
-		var channels []*model.Channel
+	err := repo.withRequiredTx(ctx, func(tx *gorm.DB) error {
+		// 親をID順にロックしてからスレッドを列挙する。先に子の範囲を
+		// ロックすると、親の共有ロックを取得済みのスレッド作成と競合する。
+		// 非表示のスレッドもロックして再公開と直列化する。
+		var channels, threads []*model.Channel
 		if err := forUpdate(tx).Where("id IN ?", ids).Order("id").Find(&channels).Error; err != nil {
 			return err
 		}
-		byID := make(map[uuid.UUID]*model.Channel, len(channels))
+		if err := forUpdate(tx).
+			Where("type = ? AND parent_id IN ?", model.ChannelTypeThread, ids).
+			Find(&threads).Error; err != nil {
+			return err
+		}
+		byID := make(map[uuid.UUID]*model.Channel, len(channels)+len(threads))
 		for _, ch := range channels {
 			byID[ch.ID] = ch
+		}
+		ids = slices.Clone(ids)
+		for _, ch := range threads {
+			byID[ch.ID] = ch
+			ids = append(ids, ch.ID)
 		}
 		for _, id := range ids {
 			if id == uuid.Nil {
@@ -288,18 +257,8 @@ func (repo *Repository) ArchiveChannels(ctx context.Context, ids []uuid.UUID) ([
 			if err := tx.Model(ch).Update("is_visible", false).Error; err != nil {
 				return err
 			}
-			if ch.IsThread() {
-				thread, err := getThreadWithChannel(tx, ch.ID)
-				if err != nil {
-					return err
-				}
-				ch = thread.Channel
-				updates = append(updates, event.ThreadUpdatedPayload{ChannelID: ch.ID, Thread: thread})
-			} else {
-				if err := tx.First(ch).Error; err != nil {
-					return err
-				}
-				updates = append(updates, event.ChannelUpdatedPayload{ChannelID: ch.ID, Private: ch.IsDMChannel()})
+			if err := tx.First(ch).Error; err != nil {
+				return err
 			}
 			changed = append(changed, ch)
 		}
@@ -308,19 +267,36 @@ func (repo *Repository) ArchiveChannels(ctx context.Context, ids []uuid.UUID) ([
 	if err != nil {
 		return nil, err
 	}
-	for _, update := range updates {
-		event.Publish(repo.hub, update)
-	}
 	return changed, nil
 }
 
 // GetChannel implements ChannelRepository interface.
 func (repo *Repository) GetChannel(ctx context.Context, channelID uuid.UUID) (*model.Channel, error) {
+	return getChannel(repo.dbFor(ctx), channelID)
+}
+
+func (repo *Repository) GetChannelForShare(ctx context.Context, channelID uuid.UUID) (*model.Channel, error) {
+	tx, err := repo.requireTx(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return getChannel(forShare(tx), channelID)
+}
+
+func (repo *Repository) GetChannelForUpdate(ctx context.Context, channelID uuid.UUID) (*model.Channel, error) {
+	tx, err := repo.requireTx(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return getChannel(forUpdate(tx), channelID)
+}
+
+func getChannel(db *gorm.DB, channelID uuid.UUID) (*model.Channel, error) {
 	if channelID == uuid.Nil {
 		return nil, repository.ErrNotFound
 	}
 	var ch model.Channel
-	if err := repo.db.WithContext(ctx).First(&ch, &model.Channel{ID: channelID}).Error; err != nil {
+	if err := db.First(&ch, &model.Channel{ID: channelID}).Error; err != nil {
 		return nil, convertError(err)
 	}
 	return &ch, nil
@@ -332,7 +308,7 @@ func (repo *Repository) GetThread(ctx context.Context, channelID uuid.UUID) (*mo
 		return nil, repository.ErrNotFound
 	}
 	var thread model.Thread
-	if err := repo.db.WithContext(ctx).First(&thread, &model.Thread{ChannelID: channelID}).Error; err != nil {
+	if err := repo.dbFor(ctx).First(&thread, &model.Thread{ChannelID: channelID}).Error; err != nil {
 		return nil, convertError(err)
 	}
 	return &thread, nil
@@ -344,7 +320,7 @@ func (repo *Repository) GetThreadNames(ctx context.Context, parentID uuid.UUID) 
 		ID   uuid.UUID
 		Name string
 	}
-	err := repo.db.WithContext(ctx).Model(&model.Channel{}).
+	err := repo.dbFor(ctx).Model(&model.Channel{}).
 		Select("id", "name").
 		Where("parent_id = ? AND type = ?", parentID, model.ChannelTypeThread).
 		Find(&rows).Error
@@ -360,7 +336,7 @@ func (repo *Repository) GetThreadNames(ctx context.Context, parentID uuid.UUID) 
 
 // GetThreadChannels implements ChannelRepository interface.
 func (repo *Repository) GetThreadChannels(ctx context.Context, query repository.ThreadChannelsQuery) ([]*model.Thread, error) {
-	tx := repo.db.WithContext(ctx).Model(&model.Thread{}).
+	tx := repo.dbFor(ctx).Model(&model.Thread{}).
 		InnerJoins("Channel").
 		Where("Channel.parent_id = ?", query.ParentID)
 
@@ -385,7 +361,7 @@ func (repo *Repository) GetThreadChannels(ctx context.Context, query repository.
 // GetThreadIDs implements ChannelRepository interface.
 func (repo *Repository) GetThreadIDs(ctx context.Context, parentID uuid.UUID) ([]uuid.UUID, error) {
 	var ids []uuid.UUID
-	err := repo.db.WithContext(ctx).Model(&model.Channel{}).
+	err := repo.dbFor(ctx).Model(&model.Channel{}).
 		Where("parent_id = ? AND type = ?", parentID, model.ChannelTypeThread).
 		Pluck("id", &ids).Error
 	return ids, err
@@ -393,7 +369,7 @@ func (repo *Repository) GetThreadIDs(ctx context.Context, parentID uuid.UUID) ([
 
 // GetPublicChannels implements ChannelRepository interface.
 func (repo *Repository) GetPublicChannels(ctx context.Context) ([]*model.Channel, error) {
-	db := repo.db.WithContext(ctx)
+	db := repo.dbFor(ctx)
 	counts := db.Table("channels AS tc").
 		Select(`tc.parent_id,
 			COUNT(CASE WHEN tc.is_visible = TRUE THEN 1 END) AS visible_count,
@@ -430,17 +406,10 @@ func (repo *Repository) GetPublicChannels(ctx context.Context) ([]*model.Channel
 
 // GetDirectMessageChannel implements ChannelRepository interface.
 func (repo *Repository) GetDirectMessageChannel(ctx context.Context, user1, user2 uuid.UUID) (*model.Channel, error) {
-	// user1 <= user2 になるように入れかえ
-	if bytes.Compare(user1.Bytes(), user2.Bytes()) == 1 {
-		t := user1
-		user1 = user2
-		user2 = t
-	}
-
+	user1, user2 = orderedPair(user1, user2)
 	// チャンネル存在確認
 	var ch model.Channel
-	err := repo.db.
-		WithContext(ctx).
+	err := repo.dbFor(ctx).
 		Where("id = (SELECT channel_id FROM dm_channel_mappings WHERE user1 = ? AND user2 = ?)", user1, user2).
 		First(&ch).
 		Error
@@ -456,8 +425,7 @@ func (repo *Repository) GetDirectMessageChannelMapping(ctx context.Context, user
 	if userID == uuid.Nil {
 		return
 	}
-	return mappings, repo.db.
-		WithContext(ctx).
+	return mappings, repo.dbFor(ctx).
 		Where("user1 = ? OR user2 = ?", userID, userID).
 		Find(&mappings).
 		Error
@@ -469,20 +437,18 @@ func (repo *Repository) GetPrivateChannelMemberIDs(ctx context.Context, channelI
 	if channelID == uuid.Nil {
 		return users, nil
 	}
-	return users, repo.db.
-		WithContext(ctx).
+	return users, repo.dbFor(ctx).
 		Model(&model.UsersPrivateChannel{}).
 		Where(&model.UsersPrivateChannel{ChannelID: channelID}).
 		Pluck("user_id", &users).
 		Error
 }
 
-// 未登録の購読設定も含め、同じチャンネルの購読変更を親行で直列化する。
 // GetChannelEvents implements ChannelRepository interface.
 func (repo *Repository) GetChannelEvents(ctx context.Context, query repository.ChannelEventsQuery) (events []*model.ChannelEvent, more bool, err error) {
 	events = make([]*model.ChannelEvent, 0)
 
-	tx := repo.db.WithContext(ctx)
+	tx := repo.dbFor(ctx)
 	if query.Asc {
 		tx = tx.Order("date_time")
 	} else {
@@ -524,31 +490,44 @@ func (repo *Repository) GetChannelEvents(ctx context.Context, query repository.C
 	return events, false, err
 }
 
-// RecordChannelEvent implements ChannelRepository interface.
-func (repo *Repository) RecordChannelEvent(ctx context.Context, channelID uuid.UUID, eventType model.ChannelEventType, detail model.ChannelEventDetail, datetime time.Time) error {
-	return repo.db.WithContext(ctx).Create(&model.ChannelEvent{
-		EventID:   uuid.Must(uuid.NewV7()),
-		ChannelID: channelID,
-		EventType: eventType,
-		Detail:    detail,
-		DateTime:  datetime,
-	}).Error
+// RecordChannelEvents implements ChannelRepository interface.
+func (repo *Repository) RecordChannelEvents(ctx context.Context, events []repository.ChannelEventInput) error {
+	tx, err := repo.requireTx(ctx)
+	if err != nil {
+		return err
+	}
+	if len(events) == 0 {
+		return nil
+	}
+	// 一括アーカイブを含む一度の変更には、更新ロックを保持している間に同じ時刻を付ける。
+	now := tx.NowFunc()
+	rows := make([]model.ChannelEvent, len(events))
+	for i, event := range events {
+		rows[i] = model.ChannelEvent{
+			EventID:   uuid.Must(uuid.NewV7()),
+			ChannelID: event.ChannelID,
+			EventType: event.EventType,
+			Detail:    event.Detail,
+			DateTime:  now,
+		}
+	}
+	return tx.CreateInBatches(rows, 500).Error
 }
 
 // GetChannelStats implements ChannelRepository interface.
-func (repo *Repository) GetChannelStats(ctx context.Context, channelID uuid.UUID, excludeDeletedMessages bool) (*repository.ChannelStats, error) {
+func (repo *Repository) GetChannelStats(ctx context.Context, channelID uuid.UUID, excludeDeletedMessages bool) (*model.ChannelStats, error) {
 	if channelID == uuid.Nil {
 		return nil, repository.ErrNilID
 	}
 
-	if ok, err := gormutil.RecordExists(repo.db.WithContext(ctx), &model.Channel{ID: channelID}); err != nil {
+	if ok, err := gormutil.RecordExists(repo.dbFor(ctx), &model.Channel{ID: channelID}); err != nil {
 		return nil, err
 	} else if !ok {
 		return nil, repository.ErrNotFound
 	}
 
-	var stats repository.ChannelStats
-	query := repo.db.WithContext(ctx).Unscoped().
+	var stats model.ChannelStats
+	query := repo.dbFor(ctx).Unscoped().
 		Model(&model.Message{}).
 		Select("COUNT(channel_id) AS total_message_count").
 		Where(&model.Message{ChannelID: channelID})
@@ -561,7 +540,7 @@ func (repo *Repository) GetChannelStats(ctx context.Context, channelID uuid.UUID
 		return nil, err
 	}
 
-	query = repo.db.WithContext(ctx).Unscoped().
+	query = repo.dbFor(ctx).Unscoped().
 		Model(&model.Message{}).
 		Select("stamp_id AS id", "COUNT(stamp_id) AS count", "SUM(count) As total").
 		Joins("JOIN messages_stamps ON id = messages_stamps.message_id").
@@ -579,7 +558,7 @@ func (repo *Repository) GetChannelStats(ctx context.Context, channelID uuid.UUID
 		return nil, err
 	}
 
-	query = repo.db.WithContext(ctx).Unscoped().
+	query = repo.dbFor(ctx).Unscoped().
 		Model(&model.Message{}).
 		Select("user_id AS id", "COUNT(user_id) AS message_count").
 		Where(&model.Message{ChannelID: channelID})
@@ -605,7 +584,7 @@ func (repo *Repository) IsChildPresent(ctx context.Context, name string, parent 
 		return false, repository.ArgError("parent", "cannot be nil")
 	}
 	var count int64
-	err := repo.db.WithContext(ctx).
+	err := repo.dbFor(ctx).
 		Model(&model.Channel{}).
 		Where("name_lower = LOWER(?) AND parent_id = ?", name, parent).
 		Count(&count).

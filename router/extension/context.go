@@ -5,11 +5,11 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/labstack/echo/v5"
 
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/consts"
 	"github.com/traPtitech/traQ/router/extension/herror"
 	"github.com/traPtitech/traQ/router/utils"
 	"github.com/traPtitech/traQ/service/channel"
+	userservice "github.com/traPtitech/traQ/service/user"
 	"github.com/traPtitech/traQ/utils/jsonutil"
 )
 
@@ -51,12 +51,12 @@ func json(c *echo.Context, code int, i interface{}) error {
 	return jsonutil.Encode(c.Response(), i)
 }
 
-// Wrap repositoryとchannel.Managerをコンテキストにセットするミドルウェア
-func Wrap(repo repository.Repository, cm channel.Manager) echo.MiddlewareFunc {
+// Wrap はリクエストのバリデーションに必要な Service をセットする。
+func Wrap(users *userservice.Usecase, cm channel.Usecase) echo.MiddlewareFunc {
 	return func(n echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
-			c.Set(consts.KeyRepo, repo)
-			c.Set(consts.KeyChannelManager, cm)
+			c.Set(consts.KeyUserUsecase, users)
+			c.Set(consts.KeyChannelUsecase, cm)
 			return n(c)
 		}
 	}

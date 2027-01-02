@@ -12,8 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/traPtitech/traQ/model"
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/session"
+	"github.com/traPtitech/traQ/service/stamppalette"
 	"github.com/traPtitech/traQ/utils/optional"
 )
 
@@ -293,7 +293,7 @@ func TestHandlers_EditStampPalette(t *testing.T) {
 			Expect().
 			Status(http.StatusNoContent)
 
-		updated, err := env.Repository.GetStampPalette(context.TODO(), sp.ID)
+		updated, err := env.StampPaletteUsecase.Get(context.TODO(), sp.ID)
 		require.NoError(t, err)
 		assert.EqualValues(t, sp.ID.String(), updated.ID.String())
 		assert.EqualValues(t, "test", updated.Name)
@@ -387,7 +387,7 @@ func TestHandlers_DeleteStampPalette(t *testing.T) {
 			Expect().
 			Status(http.StatusNoContent)
 
-		_, err := env.Repository.GetStampPalette(context.TODO(), sp.ID)
-		assert.ErrorIs(t, err, repository.ErrNotFound)
+		_, err := env.StampPaletteUsecase.Get(context.TODO(), sp.ID)
+		assert.ErrorIs(t, err, stamppalette.ErrNotFound)
 	})
 }

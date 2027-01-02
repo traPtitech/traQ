@@ -8,7 +8,6 @@ import (
 	"github.com/gofrs/uuid"
 	"gorm.io/gorm"
 
-	"github.com/traPtitech/traQ/event"
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/service/rbac/role"
@@ -17,7 +16,12 @@ import (
 )
 
 // CreateBot implements BotRepository interface.
-func (repo *Repository) CreateBot(ctx context.Context, name, displayName, description string, iconFileID, creatorID uuid.UUID, mode model.BotMode, state model.BotState, webhookURL string) (*model.Bot, error) {
+func (repo *Repository) CreateBot(ctx context.Context, name, displayName, description string, iconFileID, creatorID uuid.UUID, mode model.BotMode, state model.BotState, webhookURL string) (*repository.CreatedBot, error) {
+	tx, err := repo.requireTx(ctx)
+	if err != nil {
+		return nil, err
+	}
+
 	uid := uuid.Must(uuid.NewV7())
 	bid := uuid.Must(uuid.NewV7())
 	tid := uuid.Must(uuid.NewV7())
@@ -58,114 +62,89 @@ func (repo *Repository) CreateBot(ctx context.Context, name, displayName, descri
 		Scopes:         scopes,
 	}
 
-	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Create(u).Error; err != nil {
-			return err
-		}
-		if err := tx.Create(t).Error; err != nil {
-			return err
-		}
-		return tx.Create(b).Error
-	})
-	if err != nil {
+	if err := tx.Create(u).Error; err != nil {
 		return nil, err
 	}
-	event.Publish(repo.hub, event.UserCreatedPayload{
-		UserID: u.ID,
-		User:   u,
-	})
-	event.Publish(repo.hub, event.BotCreatedPayload{
-		BotID: b.ID,
-		Bot:   b,
-	})
-	return b, nil
+	if err := tx.Create(t).Error; err != nil {
+		return nil, err
+	}
+	if err := tx.Create(b).Error; err != nil {
+		return nil, err
+	}
+	return &repository.CreatedBot{Bot: b, User: u, Token: t}, nil
 }
 
 // UpdateBot implements BotRepository interface.
-func (repo *Repository) UpdateBot(ctx context.Context, id uuid.UUID, args repository.UpdateBotArgs) error {
+func (repo *Repository) UpdateBot(ctx context.Context, id uuid.UUID, args repository.UpdateBotArgs) (repository.BotUpdateResult, error) {
 	if id == uuid.Nil {
-		return repository.ErrNilID
+		return repository.BotUpdateResult{}, repository.ErrNilID
 	}
-	var (
-		u           model.User
-		b           model.Bot
-		updated     bool
-		userUpdated bool
-	)
-	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := forUpdate(tx).First(&b, &model.Bot{ID: id}).Error; err != nil {
-			return convertError(err)
-		}
-
-		changes := map[string]interface{}{}
-		if args.Description.Valid {
-			changes["description"] = args.Description.V
-		}
-		if args.Privileged.Valid {
-			changes["privileged"] = args.Privileged.V
-		}
-		if args.Mode.Valid {
-			changes["mode"] = args.Mode.V
-		}
-		if args.WebhookURL.Valid {
-			w := args.WebhookURL.V
-			changes["post_url"] = w
-			changes["state"] = model.BotPaused
-		}
-		if args.CreatorID.Valid {
-			changes["creator_id"] = args.CreatorID.V
-		}
-		if args.SubscribeEvents != nil {
-			changes["subscribe_events"] = args.SubscribeEvents
-		}
-
-		if len(changes) > 0 {
-			if err := tx.Model(&b).Updates(changes).Error; err != nil {
-				return err
-			}
-			updated = true
-		}
-
-		if args.DisplayName.Valid {
-			if err := tx.Model(&model.User{ID: b.BotUserID}).Update("display_name", args.DisplayName.V).Error; err != nil {
-				return err
-			}
-			userUpdated = true
-		}
-
-		if args.Bio.Valid {
-			if err := forUpdate(tx).Preload("Profile").First(&u, model.User{ID: b.BotUserID}).Error; err != nil {
-				return convertError(err)
-			}
-
-			if err := tx.Model(u.Profile).Update("bio", args.Bio.V).Error; err != nil {
-				return err
-			}
-			userUpdated = true
-		}
-		return nil
-	})
+	tx, err := repo.requireTx(ctx)
 	if err != nil {
-		return err
+		return repository.BotUpdateResult{}, err
+	}
+	var b model.Bot
+	if err := forUpdate(tx).First(&b, &model.Bot{ID: id}).Error; err != nil {
+		return repository.BotUpdateResult{}, convertError(err)
 	}
 
-	if userUpdated {
-		event.Publish(repo.hub, event.UserUpdatedPayload{
-			UserID: b.BotUserID,
-		})
+	changes := map[string]interface{}{}
+	if args.Description.Valid {
+		changes["description"] = args.Description.V
 	}
-	if updated || userUpdated {
-		event.Publish(repo.hub, event.BotUpdatedPayload{
-			BotID: b.ID,
-		})
+	if args.Privileged.Valid {
+		changes["privileged"] = args.Privileged.V
 	}
-	return nil
+	if args.Mode.Valid {
+		changes["mode"] = args.Mode.V
+	}
+	if args.WebhookURL.Valid {
+		changes["post_url"] = args.WebhookURL.V
+		changes["state"] = model.BotPaused
+	}
+	if args.CreatorID.Valid {
+		changes["creator_id"] = args.CreatorID.V
+	}
+	if args.SubscribeEvents != nil {
+		changes["subscribe_events"] = args.SubscribeEvents
+	}
+
+	if len(changes) > 0 {
+		if err := tx.Model(&b).Updates(changes).Error; err != nil {
+			return repository.BotUpdateResult{}, err
+		}
+	}
+
+	if args.DisplayName.Valid {
+		if err := tx.Model(&model.User{ID: b.BotUserID}).Update("display_name", args.DisplayName.V).Error; err != nil {
+			return repository.BotUpdateResult{}, err
+		}
+	}
+
+	if args.Bio.Valid {
+		var u model.User
+		if err := forUpdate(tx).Preload("Profile").First(&u, model.User{ID: b.BotUserID}).Error; err != nil {
+			return repository.BotUpdateResult{}, convertError(err)
+		}
+
+		if err := tx.Model(u.Profile).Update("bio", args.Bio.V).Error; err != nil {
+			return repository.BotUpdateResult{}, err
+		}
+	}
+	if args.DisplayName.Valid || args.Bio.Valid {
+		repo.invalidateUser(ctx, b.BotUserID)
+	}
+	return repository.BotUpdateResult{
+		BotUserID:   b.BotUserID,
+		BotUpdated:  len(changes) > 0,
+		UserUpdated: args.DisplayName.Valid || args.Bio.Valid,
+	}, nil
 }
 
 // GetBots implements BotRepository interface.
 func (repo *Repository) GetBots(ctx context.Context, query repository.BotsQuery) ([]*model.Bot, error) {
 	bots := make([]*model.Bot, 0)
-	tx := repo.db.WithContext(ctx).Table("bots")
+	tx := repo.dbFor(ctx).Table("bots")
 
 	if query.IsPrivileged.Valid {
 		tx = tx.Where("bots.privileged = ?", query.IsPrivileged.V)
@@ -215,7 +194,7 @@ func (repo *Repository) GetBotByID(ctx context.Context, id uuid.UUID) (*model.Bo
 	if id == uuid.Nil {
 		return nil, repository.ErrNotFound
 	}
-	return getBot(repo.db.WithContext(ctx), &model.Bot{ID: id})
+	return getBot(repo.dbFor(ctx), &model.Bot{ID: id})
 }
 
 // GetBotByBotUserID implements BotRepository interface.
@@ -223,7 +202,7 @@ func (repo *Repository) GetBotByBotUserID(ctx context.Context, id uuid.UUID) (*m
 	if id == uuid.Nil {
 		return nil, repository.ErrNotFound
 	}
-	return getBot(repo.db.WithContext(ctx), &model.Bot{BotUserID: id})
+	return getBot(repo.dbFor(ctx), &model.Bot{BotUserID: id})
 }
 
 // GetBotByCode implements BotRepository interface.
@@ -231,7 +210,7 @@ func (repo *Repository) GetBotByCode(ctx context.Context, code string) (*model.B
 	if len(code) == 0 {
 		return nil, repository.ErrNotFound
 	}
-	return getBot(repo.db.WithContext(ctx), &model.Bot{BotCode: code})
+	return getBot(repo.dbFor(ctx), &model.Bot{BotCode: code})
 }
 
 func getBot(tx *gorm.DB, where interface{}) (*model.Bot, error) {
@@ -243,84 +222,72 @@ func getBot(tx *gorm.DB, where interface{}) (*model.Bot, error) {
 }
 
 // ChangeBotState implements BotRepository interface.
-func (repo *Repository) ChangeBotState(ctx context.Context, id uuid.UUID, state model.BotState) error {
+func (repo *Repository) ChangeBotState(ctx context.Context, id uuid.UUID, state model.BotState) (bool, error) {
 	if id == uuid.Nil {
-		return repository.ErrNilID
+		return false, repository.ErrNilID
 	}
-	var changed bool
-
-	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var b model.Bot
-		if err := forUpdate(tx).Take(&b, &model.Bot{ID: id}).Error; err != nil {
-			return convertError(err)
-		}
-		if b.State == state {
-			return nil
-		}
-		changed = true
-		return tx.Model(&b).Update("state", state).Error
-	})
+	tx, err := repo.requireTx(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
-	if changed {
-		event.Publish(repo.hub, event.BotStateChangedPayload{
-			BotID: id,
-			State: state,
-		})
+	var b model.Bot
+	if err := forUpdate(tx).Take(&b, &model.Bot{ID: id}).Error; err != nil {
+		return false, convertError(err)
 	}
-	return nil
+	if b.State == state {
+		return false, nil
+	}
+	err = tx.Model(&b).Update("state", state).Error
+	return err == nil, err
 }
 
 // ReissueBotTokens implements BotRepository interface.
-func (repo *Repository) ReissueBotTokens(ctx context.Context, id uuid.UUID) (*model.Bot, error) {
+func (repo *Repository) ReissueBotTokens(ctx context.Context, id uuid.UUID) (*model.Bot, *model.OAuth2Token, error) {
 	if id == uuid.Nil {
-		return nil, repository.ErrNilID
+		return nil, nil, repository.ErrNilID
 	}
 	var bot model.Bot
-	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := forUpdate(tx).First(&bot, &model.Bot{ID: id}).Error; err != nil {
-			return convertError(err)
-		}
-
-		if bot.Mode == model.BotModeHTTP {
-			bot.State = model.BotPaused
-		}
-		bot.BotCode = random.AlphaNumeric(30)
-		bot.VerificationToken = random.SecureAlphaNumeric(30)
-
-		if err := tx.Delete(&model.OAuth2Token{ID: bot.AccessTokenID}).Error; err != nil {
-			return err
-		}
-
-		tid := uuid.Must(uuid.NewV7())
-		scopes := model.AccessScopes{}
-		scopes.Add("bot")
-		t := &model.OAuth2Token{
-			ID:             tid,
-			UserID:         bot.BotUserID,
-			AccessToken:    random.SecureAlphaNumeric(36),
-			RefreshToken:   random.SecureAlphaNumeric(36),
-			RefreshEnabled: false,
-			CreatedAt:      time.Now(),
-			ExpiresIn:      math.MaxInt32,
-			Scopes:         scopes,
-		}
-		bot.AccessTokenID = tid
-
-		if err := tx.Create(t).Error; err != nil {
-			return err
-		}
-		return tx.Save(&bot).Error
-	})
+	tx, err := repo.requireTx(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	event.Publish(repo.hub, event.BotStateChangedPayload{
-		BotID: id,
-		State: bot.State,
-	})
-	return &bot, nil
+
+	if err := forUpdate(tx).First(&bot, &model.Bot{ID: id}).Error; err != nil {
+		return nil, nil, convertError(err)
+	}
+
+	if bot.Mode == model.BotModeHTTP {
+		bot.State = model.BotPaused
+	}
+	bot.BotCode = random.AlphaNumeric(30)
+	bot.VerificationToken = random.SecureAlphaNumeric(30)
+
+	if err := tx.Delete(&model.OAuth2Token{ID: bot.AccessTokenID}).Error; err != nil {
+		return nil, nil, err
+	}
+
+	tid := uuid.Must(uuid.NewV7())
+	scopes := model.AccessScopes{}
+	scopes.Add("bot")
+	t := &model.OAuth2Token{
+		ID:             tid,
+		UserID:         bot.BotUserID,
+		AccessToken:    random.SecureAlphaNumeric(36),
+		RefreshToken:   random.SecureAlphaNumeric(36),
+		RefreshEnabled: false,
+		CreatedAt:      time.Now(),
+		ExpiresIn:      math.MaxInt32,
+		Scopes:         scopes,
+	}
+	bot.AccessTokenID = tid
+
+	if err := tx.Create(t).Error; err != nil {
+		return nil, nil, err
+	}
+	if err := tx.Save(&bot).Error; err != nil {
+		return nil, nil, err
+	}
+	return &bot, t, nil
 }
 
 // DeleteBot implements BotRepository interface.
@@ -328,65 +295,57 @@ func (repo *Repository) DeleteBot(ctx context.Context, id uuid.UUID) error {
 	if id == uuid.Nil {
 		return repository.ErrNilID
 	}
-	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var b model.Bot
-		if err := forUpdate(tx).First(&b, &model.Bot{ID: id}).Error; err != nil {
-			return convertError(err)
-		}
-
-		if err := tx.
-			Model(&model.User{ID: b.BotUserID}).
-			Update("status", model.UserAccountStatusDeactivated).
-			Error; err != nil {
-			return err
-		}
-
-		if err := tx.Delete(&model.BotJoinChannel{}, &model.BotJoinChannel{BotID: id}).Error; err != nil {
-			return err
-		}
-		if err := tx.Delete(&model.OAuth2Token{}, &model.OAuth2Token{ID: b.AccessTokenID}).Error; err != nil {
-			return err
-		}
-		return tx.Delete(&model.Bot{}, &model.Bot{ID: id}).Error
-	})
+	tx, err := repo.requireTx(ctx)
 	if err != nil {
 		return err
 	}
-	event.Publish(repo.hub, event.BotDeletedPayload{
-		BotID: id,
-	})
-	return nil
+	var b model.Bot
+	if err := forUpdate(tx).First(&b, &model.Bot{ID: id}).Error; err != nil {
+		return convertError(err)
+	}
+
+	if err := tx.
+		Model(&model.User{ID: b.BotUserID}).
+		Update("status", model.UserAccountStatusDeactivated).
+		Error; err != nil {
+		return err
+	}
+
+	if err := tx.Delete(&model.BotJoinChannel{}, &model.BotJoinChannel{BotID: id}).Error; err != nil {
+		return err
+	}
+	if err := tx.Delete(&model.OAuth2Token{}, &model.OAuth2Token{ID: b.AccessTokenID}).Error; err != nil {
+		return err
+	}
+	repo.invalidateUser(ctx, b.BotUserID)
+	return tx.Delete(&model.Bot{}, &model.Bot{ID: id}).Error
 }
 
 // AddBotToChannel implements BotRepository interface.
-func (repo *Repository) AddBotToChannel(ctx context.Context, botID, channelID uuid.UUID) error {
+func (repo *Repository) AddBotToChannel(ctx context.Context, botID, channelID uuid.UUID) (bool, error) {
 	if botID == uuid.Nil || channelID == uuid.Nil {
-		return repository.ErrNilID
+		return false, repository.ErrNilID
+	}
+	tx, err := repo.requireTx(ctx)
+	if err != nil {
+		return false, err
 	}
 	var b model.BotJoinChannel
-	result := repo.db.WithContext(ctx).FirstOrCreate(&b, &model.BotJoinChannel{BotID: botID, ChannelID: channelID})
-	if result.RowsAffected > 0 {
-		event.Publish(repo.hub, event.BotJoinedPayload{
-			BotID:     botID,
-			ChannelID: channelID,
-		})
-	}
-	return result.Error
+	result := tx.FirstOrCreate(&b, &model.BotJoinChannel{BotID: botID, ChannelID: channelID})
+	return result.RowsAffected > 0, result.Error
 }
 
 // RemoveBotFromChannel implements BotRepository interface.
-func (repo *Repository) RemoveBotFromChannel(ctx context.Context, botID, channelID uuid.UUID) error {
+func (repo *Repository) RemoveBotFromChannel(ctx context.Context, botID, channelID uuid.UUID) (bool, error) {
 	if botID == uuid.Nil || channelID == uuid.Nil {
-		return repository.ErrNilID
+		return false, repository.ErrNilID
 	}
-	result := repo.db.WithContext(ctx).Delete(&model.BotJoinChannel{}, &model.BotJoinChannel{BotID: botID, ChannelID: channelID})
-	if result.RowsAffected > 0 {
-		event.Publish(repo.hub, event.BotLeftPayload{
-			BotID:     botID,
-			ChannelID: channelID,
-		})
+	tx, err := repo.requireTx(ctx)
+	if err != nil {
+		return false, err
 	}
-	return result.Error
+	result := tx.Delete(&model.BotJoinChannel{}, &model.BotJoinChannel{BotID: botID, ChannelID: channelID})
+	return result.RowsAffected > 0, result.Error
 }
 
 // GetParticipatingChannelIDsByBot implements BotRepository interface.
@@ -395,7 +354,7 @@ func (repo *Repository) GetParticipatingChannelIDsByBot(ctx context.Context, bot
 	if botID == uuid.Nil {
 		return channels, nil
 	}
-	return channels, repo.db.WithContext(ctx).
+	return channels, repo.dbFor(ctx).
 		Model(&model.BotJoinChannel{}).
 		Where(&model.BotJoinChannel{BotID: botID}).
 		Pluck("channel_id", &channels).
@@ -407,7 +366,11 @@ func (repo *Repository) WriteBotEventLog(ctx context.Context, log *model.BotEven
 	if log == nil || log.RequestID == uuid.Nil {
 		return nil
 	}
-	return repo.db.WithContext(ctx).Create(log).Error
+	tx, err := repo.requireTx(ctx)
+	if err != nil {
+		return err
+	}
+	return tx.Create(log).Error
 }
 
 // GetBotEventLogs implements BotRepository interface.
@@ -416,7 +379,7 @@ func (repo *Repository) GetBotEventLogs(ctx context.Context, botID uuid.UUID, li
 	if botID == uuid.Nil {
 		return logs, nil
 	}
-	return logs, repo.db.WithContext(ctx).Where(&model.BotEventLog{BotID: botID}).
+	return logs, repo.dbFor(ctx).Where(&model.BotEventLog{BotID: botID}).
 		Order("date_time DESC").
 		Scopes(gormutil.LimitAndOffset(limit, offset)).
 		Find(&logs).
@@ -425,5 +388,9 @@ func (repo *Repository) GetBotEventLogs(ctx context.Context, botID uuid.UUID, li
 
 // PurgeBotEventLogs implements BotRepository interface.
 func (repo *Repository) PurgeBotEventLogs(ctx context.Context, before time.Time) error {
-	return repo.db.WithContext(ctx).Delete(&model.BotEventLog{}, "date_time < ?", before).Error
+	tx, err := repo.requireTx(ctx)
+	if err != nil {
+		return err
+	}
+	return tx.Delete(&model.BotEventLog{}, "date_time < ?", before).Error
 }

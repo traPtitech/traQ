@@ -15,7 +15,6 @@ import (
 	"github.com/labstack/echo/v5"
 
 	"github.com/traPtitech/traQ/model"
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/consts"
 	"github.com/traPtitech/traQ/router/extension/herror"
 	"github.com/traPtitech/traQ/router/utils"
@@ -23,6 +22,7 @@ import (
 	"github.com/traPtitech/traQ/service/file"
 	"github.com/traPtitech/traQ/service/message"
 	"github.com/traPtitech/traQ/service/rbac/permission"
+	"github.com/traPtitech/traQ/service/webhook"
 	hmacutil "github.com/traPtitech/traQ/utils/hmac"
 	"github.com/traPtitech/traQ/utils/optional"
 	"github.com/traPtitech/traQ/utils/validator"
@@ -37,9 +37,9 @@ func (h *Handlers) GetWebhooks(c *echo.Context) error {
 		err  error
 	)
 	if isTrue(c.QueryParam("all")) && h.RBAC.IsGranted(user.GetRole(), permission.AccessOthersWebhook) {
-		list, err = h.Repo.GetAllWebhooks(c.Request().Context())
+		list, err = h.WebhookUsecase.List(c.Request().Context())
 	} else {
-		list, err = h.Repo.GetWebhooksByCreator(c.Request().Context(), user.GetID())
+		list, err = h.WebhookUsecase.ListByCreator(c.Request().Context(), user.GetID())
 	}
 	if err != nil {
 		return herror.InternalServerError(err)
@@ -53,17 +53,17 @@ func (h *Handlers) GetWebhookIcon(c *echo.Context) error {
 	w := getParamWebhook(c)
 
 	// ユーザー取得
-	user, err := h.Repo.GetUser(c.Request().Context(), w.GetBotUserID(), false)
+	user, err := h.Users.Get(c.Request().Context(), w.GetBotUserID())
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
 
-	return utils.ServeUserIcon(c, h.FileManager, user)
+	return utils.ServeUserIcon(c, h.FileUsecase, user)
 }
 
 // ChangeWebhookIcon PUT /webhooks/:webhookID/icon
 func (h *Handlers) ChangeWebhookIcon(c *echo.Context) error {
-	return utils.ChangeUserIcon(h.Imaging, c, h.Repo, h.FileManager, getParamWebhook(c).GetBotUserID())
+	return utils.ChangeUserIcon(h.Imaging, c, h.Users, h.FileUsecase, getParamWebhook(c).GetBotUserID())
 }
 
 // PostWebhooksRequest POST /webhooks リクエストボディ
@@ -92,15 +92,22 @@ func (h *Handlers) CreateWebhook(c *echo.Context) error {
 		return err
 	}
 
-	iconFileID, err := file.GenerateIconFile(c.Request().Context(), h.FileManager, req.Name)
+	iconFileID, err := file.GenerateIconFile(c.Request().Context(), h.FileUsecase, req.Name)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
 
-	w, err := h.Repo.CreateWebhook(c.Request().Context(), req.Name, req.Description, req.ChannelID, iconFileID, userID, req.Secret)
+	w, err := h.WebhookUsecase.Create(c.Request().Context(), webhook.CreateArgs{
+		Name:        req.Name,
+		Description: req.Description,
+		ChannelID:   req.ChannelID,
+		IconFileID:  iconFileID,
+		CreatorID:   userID,
+		Secret:      req.Secret,
+	})
 	if err != nil {
-		switch {
-		case repository.IsArgError(err):
+		switch err.(type) {
+		case *webhook.InvalidArgumentError:
 			return herror.BadRequest(err)
 		default:
 			return herror.InternalServerError(err)
@@ -144,16 +151,16 @@ func (h *Handlers) EditWebhook(c *echo.Context) error {
 		return err
 	}
 
-	args := repository.UpdateWebhookArgs{
+	args := webhook.UpdateArgs{
 		Name:        req.Name,
 		Description: req.Description,
 		ChannelID:   req.ChannelID,
 		Secret:      req.Secret,
 		CreatorID:   req.OwnerID,
 	}
-	if err := h.Repo.UpdateWebhook(c.Request().Context(), w.GetID(), args); err != nil {
-		switch {
-		case repository.IsArgError(err):
+	if err := h.WebhookUsecase.Update(c.Request().Context(), w.GetID(), args); err != nil {
+		switch err.(type) {
+		case *webhook.InvalidArgumentError:
 			return herror.BadRequest(err)
 		default:
 			return herror.InternalServerError(err)
@@ -205,10 +212,10 @@ func (h *Handlers) PostWebhook(c *echo.Context) error {
 	}
 
 	// 投稿先チャンネルの存在確認
-	ch, err := h.ChannelManager.GetChannel(ctx, channelID)
+	ch, err := h.ChannelUsecase.GetChannel(ctx, channelID)
 	if err != nil {
-		switch err {
-		case channel.ErrChannelNotFound:
+		switch {
+		case errors.Is(err, channel.ErrChannelNotFound):
 			return herror.NotFound("channel not found")
 		default:
 			return herror.InternalServerError(err)
@@ -224,7 +231,7 @@ func (h *Handlers) PostWebhook(c *echo.Context) error {
 	}
 
 	// メッセージ投稿
-	if _, err := h.MessageManager.Create(ctx, channelID, w.GetBotUserID(), string(body)); err != nil {
+	if _, err := h.MessageUsecase.Create(ctx, channelID, w.GetBotUserID(), string(body)); err != nil {
 		switch {
 		case errors.Is(err, message.ErrChannelArchived):
 			return herror.BadRequest("the channel has been archived")
@@ -240,7 +247,7 @@ func (h *Handlers) PostWebhook(c *echo.Context) error {
 func (h *Handlers) DeleteWebhook(c *echo.Context) error {
 	w := getParamWebhook(c)
 
-	if err := h.Repo.DeleteWebhook(c.Request().Context(), w.GetID()); err != nil {
+	if err := h.WebhookUsecase.Delete(c.Request().Context(), w.GetID()); err != nil {
 		return herror.InternalServerError(err)
 	}
 
@@ -256,7 +263,7 @@ func (h *Handlers) GetWebhookMessages(c *echo.Context) error {
 		return err
 	}
 
-	result, err := h.MessageManager.ListByWebhook(c.Request().Context(), w, req.options())
+	result, err := h.MessageUsecase.ListByWebhook(c.Request().Context(), w, req.options())
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -274,7 +281,7 @@ func (h *Handlers) DeleteWebhookMessage(c *echo.Context) error {
 		return herror.Forbidden("you are not allowed to delete this message")
 	}
 
-	if err := h.MessageManager.Delete(c.Request().Context(), m.ID); err != nil {
+	if err := h.MessageUsecase.Delete(c.Request().Context(), m.ID); err != nil {
 		switch {
 		case errors.Is(err, message.ErrChannelArchived):
 			return herror.BadRequest("the channel of this message has been archived")

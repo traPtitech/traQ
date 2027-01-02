@@ -53,7 +53,7 @@ func BotLeft(ctx Context, datetime time.Time, _ string, fields hub.Fields) error
 
 	err = ctx.Unicast(
 		botevent.Left,
-		payload.MakeLeft(datetime, ch, ctx.CM().PublicChannelTree(context.Background()).GetChannelPath(channelID), user),
+		payload.MakeLeft(datetime, ch, ctx.CM().GetChannelPathFromID(context.Background(), channelID), user),
 		bot,
 	)
 	if err != nil {

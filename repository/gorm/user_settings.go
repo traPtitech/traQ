@@ -17,19 +17,23 @@ func (repo *Repository) UpdateNotifyCitation(ctx context.Context, userID uuid.UU
 		return repository.ErrNilID
 	}
 
+	tx, err := repo.requireTx(ctx)
+	if err != nil {
+		return err
+	}
 	settings := model.UserSettings{}
 
-	if err := repo.db.WithContext(ctx).First(&settings, "user_id=?", userID).Error; err != nil {
+	if err := tx.First(&settings, "user_id=?", userID).Error; err != nil {
 		err = convertError(err)
 		if err == repository.ErrNotFound {
-			return repo.db.WithContext(ctx).Create(&model.UserSettings{
+			return tx.Create(&model.UserSettings{
 				UserID:         userID,
 				NotifyCitation: isEnable,
 			}).Error
 		}
 		return err
 	}
-	if err := repo.db.WithContext(ctx).Model(&settings).Updates(map[string]interface{}{
+	if err := tx.Model(&settings).Updates(map[string]interface{}{
 		"user_id":         userID,
 		"notify_citation": isEnable,
 	}).Error; err != nil {
@@ -47,7 +51,7 @@ func (repo *Repository) GetNotifyCitation(ctx context.Context, userID uuid.UUID)
 
 	settings := model.UserSettings{}
 
-	if err := repo.db.WithContext(ctx).First(&settings, "user_id=?", userID).Error; err != nil {
+	if err := repo.dbFor(ctx).First(&settings, "user_id=?", userID).Error; err != nil {
 		err = convertError(err)
 		if err == repository.ErrNotFound {
 			return defaultNotifyCitation, nil
@@ -65,7 +69,7 @@ func (repo *Repository) GetUserSettings(ctx context.Context, userID uuid.UUID) (
 	}
 	settings := model.UserSettings{}
 
-	if err := repo.db.WithContext(ctx).First(&settings, "user_id=?", userID).Error; err != nil {
+	if err := repo.dbFor(ctx).First(&settings, "user_id=?", userID).Error; err != nil {
 		err = convertError(err)
 		dus := &model.UserSettings{
 			UserID:         userID,

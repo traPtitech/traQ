@@ -5,7 +5,6 @@ import (
 
 	"github.com/gofrs/uuid"
 
-	"github.com/traPtitech/traQ/event"
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/utils/gormutil"
@@ -16,36 +15,31 @@ func (repo *Repository) AddStar(ctx context.Context, userID, channelID uuid.UUID
 	if userID == uuid.Nil || channelID == uuid.Nil {
 		return repository.ErrNilID
 	}
+	tx, err := repo.requireTx(ctx)
+	if err != nil {
+		return err
+	}
 	var s model.Star
-	result := repo.db.WithContext(ctx).FirstOrCreate(&s, &model.Star{UserID: userID, ChannelID: channelID})
+	result := tx.FirstOrCreate(&s, &model.Star{UserID: userID, ChannelID: channelID})
 	if result.Error != nil {
 		if !gormutil.IsMySQLDuplicatedRecordErr(result.Error) {
 			return result.Error
 		}
 	}
-	event.Publish(repo.hub, event.ChannelStaredPayload{
-		UserID:    userID,
-		ChannelID: channelID,
-	})
 	return nil
 }
 
 // RemoveStar implements StarRepository interface.
-func (repo *Repository) RemoveStar(ctx context.Context, userID, channelID uuid.UUID) error {
+func (repo *Repository) RemoveStar(ctx context.Context, userID, channelID uuid.UUID) (bool, error) {
 	if userID == uuid.Nil || channelID == uuid.Nil {
-		return repository.ErrNilID
+		return false, repository.ErrNilID
 	}
-	result := repo.db.WithContext(ctx).Delete(&model.Star{}, &model.Star{UserID: userID, ChannelID: channelID})
-	if result.Error != nil {
-		return result.Error
+	tx, err := repo.requireTx(ctx)
+	if err != nil {
+		return false, err
 	}
-	if result.RowsAffected > 0 {
-		event.Publish(repo.hub, event.ChannelUnstaredPayload{
-			UserID:    userID,
-			ChannelID: channelID,
-		})
-	}
-	return nil
+	result := tx.Delete(&model.Star{}, &model.Star{UserID: userID, ChannelID: channelID})
+	return result.RowsAffected > 0, result.Error
 }
 
 // GetStaredChannels implements StarRepository interface.
@@ -54,5 +48,5 @@ func (repo *Repository) GetStaredChannels(ctx context.Context, userID uuid.UUID)
 	if userID == uuid.Nil {
 		return ids, nil
 	}
-	return ids, repo.db.WithContext(ctx).Model(&model.Star{}).Where(&model.Star{UserID: userID}).Pluck("channel_id", &ids).Error
+	return ids, repo.dbFor(ctx).Model(&model.Star{}).Where(&model.Star{UserID: userID}).Pluck("channel_id", &ids).Error
 }

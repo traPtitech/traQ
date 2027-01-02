@@ -33,9 +33,6 @@ func ArgError(field, message string) *ArgumentError {
 
 // IsArgError 引数エラーかどうか
 func IsArgError(err error) bool {
-	if err == nil {
-		return false
-	}
-	_, ok := err.(*ArgumentError)
-	return ok
+	var arg *ArgumentError
+	return errors.As(err, &arg)
 }

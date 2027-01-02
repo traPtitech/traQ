@@ -38,13 +38,13 @@ type FileRepository interface {
 	// 存在しないファイルを指定した場合、ErrNotFoundを返します。
 	// DBによるエラーを返すことがあります。
 	GetFileMeta(ctx context.Context, fileID uuid.UUID) (*model.FileMeta, error)
-	// SaveFileMeta ファイル情報と、metaに含まれるサムネイル情報を格納します
+	// SaveFileMeta トランザクション内でファイル情報と、metaに含まれるサムネイル情報を格納します
 	//
 	// 成功した場合、nilを返します。
 	// metaに指定されたIDがnilの場合、ErrNilIDを返します。
 	// DBによるエラーを返すことがあります。
 	SaveFileMeta(ctx context.Context, meta *model.FileMeta, acl []*model.FileACLEntry) error
-	// DeleteFileMeta ファイル情報を削除します
+	// DeleteFileMeta トランザクション内でファイル情報とサムネイル情報を削除します
 	//
 	// 成功した場合、nilを返します。
 	// 引数にuuid.Nilを指定するとErrNilIDを返します。

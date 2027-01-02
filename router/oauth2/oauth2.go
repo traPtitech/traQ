@@ -1,18 +1,15 @@
 package oauth2
 
 import (
-	"errors"
-
 	"github.com/labstack/echo/v5"
 	"go.uber.org/zap"
 
 	"github.com/traPtitech/traQ/model"
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/extension"
 	"github.com/traPtitech/traQ/router/middlewares"
-	"github.com/traPtitech/traQ/router/session"
-	oidc2 "github.com/traPtitech/traQ/service/oidc"
-	"github.com/traPtitech/traQ/service/rbac"
+	"github.com/traPtitech/traQ/service/oauth2"
+	sessionservice "github.com/traPtitech/traQ/service/session"
+	userservice "github.com/traPtitech/traQ/service/user"
 )
 
 const (
@@ -35,8 +32,6 @@ const (
 
 	oauth2ContextSession = "oauth2_context"
 	authScheme           = "Bearer"
-
-	authorizationCodeExp = 60 * 5
 )
 
 var (
@@ -53,40 +48,25 @@ var (
 )
 
 type Handler struct {
-	RBAC      rbac.RBAC
-	Repo      repository.Repository
-	Logger    *zap.Logger
-	SessStore session.Store
-	OIDC      *oidc2.Service
+	Users    *userservice.Usecase
+	OAuth2   *oauth2.Usecase
+	Logger   *zap.Logger
+	Sessions *sessionservice.Usecase
 	Config
 }
 
 type Config struct {
 	// Origin サーバーオリジン (e.g. https://q.trap.jp)
 	Origin string
-	// AccessTokenExp アクセストークンの有効時間(秒)
-	AccessTokenExp int
-	// IsRefreshEnabled リフレッシュトークンを発行するかどうか
-	IsRefreshEnabled bool
 }
 
-func (h *Handler) Setup(e *echo.Group) {
+func (h *Handler) Setup(e *echo.Group, authenticate echo.MiddlewareFunc) {
 	e.GET("/authorize", h.AuthorizationEndpointHandler)
-	e.POST("/authorize/decide", h.AuthorizationDecideHandler, middlewares.UserAuthenticate(h.Repo, h.SessStore), middlewares.BlockBot())
+	e.POST("/authorize/decide", h.AuthorizationDecideHandler, authenticate, middlewares.BlockBot())
 	e.POST("/authorize", h.AuthorizationEndpointHandler)
 	e.POST("/token", h.TokenEndpointHandler)
 	e.POST("/revoke", h.RevokeTokenEndpointHandler)
 	e.GET("/oidc/discovery", h.OIDCDiscovery)
-}
-
-// splitAndValidateScope スペース区切りのスコープ文字列を分解し、検証します
-func (h *Handler) splitAndValidateScope(str string) (model.AccessScopes, error) {
-	scopes := model.AccessScopes{}
-	scopes.FromString(str)
-	if err := scopes.Validate(); err != nil {
-		return nil, errors.New(errInvalidScope)
-	}
-	return scopes, nil
 }
 
 // L ロガーを返します

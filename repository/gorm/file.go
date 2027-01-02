@@ -13,7 +13,7 @@ import (
 // GetFileMetas implements FileRepository interface.
 func (repo *Repository) GetFileMetas(ctx context.Context, q repository.FilesQuery) (result []*model.FileMeta, more bool, err error) {
 	files := make([]*model.FileMeta, 0)
-	tx := repo.db.WithContext(ctx).
+	tx := repo.dbFor(ctx).
 		Where("files.type = ?", q.Type.String()).
 		Scopes(filePreloads)
 
@@ -73,16 +73,18 @@ func (repo *Repository) SaveFileMeta(ctx context.Context, meta *model.FileMeta, 
 	if meta == nil || meta.ID == uuid.Nil {
 		return repository.ErrNilID
 	}
-	return repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// Create files, files_thumbnails
-		if err := tx.Create(meta).Error; err != nil {
-			return err
-		}
-		for _, entry := range acl {
-			entry.FileID = meta.ID
-		}
-		return tx.Create(acl).Error
-	})
+	tx, err := repo.requireTx(ctx)
+	if err != nil {
+		return err
+	}
+	// Create files, files_thumbnails
+	if err := tx.Create(meta).Error; err != nil {
+		return err
+	}
+	for _, entry := range acl {
+		entry.FileID = meta.ID
+	}
+	return tx.Create(acl).Error
 }
 
 // GetFileMeta implements FileRepository interface.
@@ -91,7 +93,7 @@ func (repo *Repository) GetFileMeta(ctx context.Context, fileID uuid.UUID) (*mod
 		return nil, repository.ErrNotFound
 	}
 	f := &model.FileMeta{}
-	if err := repo.db.WithContext(ctx).
+	if err := repo.dbFor(ctx).
 		Scopes(filePreloads).
 		First(f, &model.FileMeta{ID: fileID}).
 		Error; err != nil {
@@ -106,10 +108,14 @@ func (repo *Repository) DeleteFileMeta(ctx context.Context, fileID uuid.UUID) er
 		return repository.ErrNilID
 	}
 
-	if err := repo.db.WithContext(ctx).Delete(&model.FileMeta{ID: fileID}).Error; err != nil {
+	tx, err := repo.requireTx(ctx)
+	if err != nil {
 		return err
 	}
-	return repo.db.WithContext(ctx).Delete(&model.FileThumbnail{}, &model.FileThumbnail{FileID: fileID}).Error
+	if err := tx.Delete(&model.FileMeta{ID: fileID}).Error; err != nil {
+		return err
+	}
+	return repo.deleteThumbnails(ctx, tx, model.FileThumbnail{FileID: fileID})
 }
 
 // IsFileAccessible implements FileRepository interface.
@@ -118,7 +124,7 @@ func (repo *Repository) IsFileAccessible(ctx context.Context, fileID, userID uui
 		Allow int
 		Deny  int
 	}
-	err := repo.db.WithContext(ctx).
+	err := repo.dbFor(ctx).
 		Model(&model.FileACLEntry{}).
 		Select("COUNT(allow = TRUE OR NULL) AS allow, COUNT(allow = FALSE OR NULL) AS `deny`").
 		Where("file_id = ? AND user_id IN (?)", fileID, []uuid.UUID{userID, uuid.Nil}).
@@ -136,11 +142,21 @@ func filePreloads(db *gorm.DB) *gorm.DB {
 
 // DeleteFileThumbnail implements FileRepository interface.
 func (repo *Repository) DeleteFileThumbnail(ctx context.Context, fileID uuid.UUID, thumbnailType model.ThumbnailType) error {
+	tx, err := repo.requireTx(ctx)
+	if err != nil {
+		return err
+	}
 	if fileID == uuid.Nil {
 		return repository.ErrNilID
 	}
-	if err := repo.db.WithContext(ctx).Delete(&model.FileThumbnail{}, &model.FileThumbnail{FileID: fileID, Type: thumbnailType}).Error; err != nil {
-		return err
+	return repo.deleteThumbnails(ctx, tx, model.FileThumbnail{FileID: fileID, Type: thumbnailType})
+}
+
+func (repo *Repository) deleteThumbnails(ctx context.Context, tx *gorm.DB, filter model.FileThumbnail) error {
+	result := tx.Delete(&model.FileThumbnail{}, &filter)
+	if result.Error == nil && result.RowsAffected > 0 {
+		// スタンプ一覧と ETag はサムネイルの有無にも依存する。
+		repo.invalidateStamps(ctx)
 	}
-	return nil
+	return result.Error
 }

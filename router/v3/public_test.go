@@ -7,9 +7,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/traPtitech/traQ/repository"
 	file2 "github.com/traPtitech/traQ/service/file"
 	"github.com/traPtitech/traQ/service/rbac/role"
+	userservice "github.com/traPtitech/traQ/service/user"
 	"github.com/traPtitech/traQ/utils/random"
 )
 
@@ -45,7 +45,7 @@ func TestHandlers_GetPublicUserIcon(t *testing.T) {
 	env := Setup(t, common1)
 	iconFileID, err := file2.GenerateIconFile(context.TODO(), env.FM, "test")
 	require.NoError(t, err)
-	user, err := env.Repository.CreateUser(context.TODO(), repository.CreateUserArgs{
+	user, err := env.Users.Create(context.TODO(), userservice.CreateArgs{
 		Name:       random.AlphaNumeric(20),
 		Password:   "totallyASecurePassword",
 		Role:       role.User,

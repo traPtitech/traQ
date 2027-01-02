@@ -9,7 +9,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/traPtitech/traQ/event"
-	"github.com/traPtitech/traQ/repository"
+	userservice "github.com/traPtitech/traQ/service/user"
 	"github.com/traPtitech/traQ/service/ws"
 	"github.com/traPtitech/traQ/utils/optional"
 )
@@ -46,7 +46,7 @@ func userOfflineHandler(ns *Service, ev hub.Message) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), lastOnlinePersistTimeout)
 	defer cancel()
-	if err := ns.repo.UpdateUser(ctx, userID, repository.UpdateUserArgs{
+	if err := ns.users.Update(ctx, userID, userservice.UpdateArgs{
 		LastOnline: optional.From(lastOnline),
 	}); err != nil {
 		ns.logger.Error("failed to persist last online time", zap.Error(err), zap.Stringer("userId", userID))

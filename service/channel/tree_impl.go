@@ -15,13 +15,18 @@ import (
 	"github.com/traPtitech/traQ/utils/optional"
 )
 
-type treeImpl struct {
+type channelTree struct {
+	// writer serializes changes from validation through publication.
+	// Subscription changes share its read lock to keep IsForced stable.
+	writer sync.RWMutex
+	// mu protects readers from partial tree updates. Never hold it during DB I/O or publication.
+	mu sync.RWMutex
+
 	nodes              map[uuid.UUID]*channelNode
 	roots              map[uuid.UUID]*channelNode
 	paths              map[uuid.UUID]string
 	visibleThreadsJSON json.RawMessage
 	allThreadsJSON     json.RawMessage
-	sync.RWMutex
 }
 
 type channelNode struct {
@@ -33,12 +38,11 @@ type channelNode struct {
 	name               string                     // Treeでロック
 	visibleThreadCount int64                      // Treeでロック
 	totalThreadCount   int64                      // Treeでロック
-	topic              string                     // Nodeでロック
-	archived           bool                       // Nodeでロック
-	force              bool                       // Nodeでロック
-	updaterID          uuid.UUID                  // Nodeでロック
-	updatedAt          time.Time                  // Nodeでロック
-	sync.RWMutex
+	topic              string                     // Treeでロック
+	archived           bool                       // Treeでロック
+	force              bool                       // Treeでロック
+	updaterID          uuid.UUID                  // Treeでロック
+	updatedAt          time.Time                  // Treeでロック
 }
 
 type channelJSON struct {
@@ -53,8 +57,6 @@ type channelJSON struct {
 }
 
 func (n *channelNode) jsonEntry() channelJSON {
-	n.RLock()
-	defer n.RUnlock()
 	entry := channelJSON{
 		ID:          n.id,
 		Name:        n.name,
@@ -110,8 +112,6 @@ func (n *channelNode) getAscendantIDs() []uuid.UUID {
 }
 
 func (n *channelNode) convertToModel() *model.Channel {
-	n.RLock()
-	defer n.RUnlock()
 	ch := &model.Channel{
 		ID:                 n.id,
 		Name:               n.name,
@@ -135,7 +135,7 @@ func (n *channelNode) convertToModel() *model.Channel {
 	return ch
 }
 
-func constructChannelNode(chMap map[uuid.UUID]*model.Channel, tree *treeImpl, id uuid.UUID) (*channelNode, error) {
+func constructChannelNode(chMap map[uuid.UUID]*model.Channel, tree *channelTree, id uuid.UUID) (*channelNode, error) {
 	n, ok := tree.nodes[id]
 	if ok {
 		return n, nil
@@ -176,10 +176,10 @@ func constructChannelNode(chMap map[uuid.UUID]*model.Channel, tree *treeImpl, id
 	return n, nil
 }
 
-func makeChannelTree(channels []*model.Channel) (*treeImpl, error) {
+func makeChannelTree(channels []*model.Channel) (*channelTree, error) {
 	var (
 		chMap = map[uuid.UUID]*model.Channel{}
-		ct    = &treeImpl{
+		ct    = &channelTree{
 			nodes: map[uuid.UUID]*channelNode{},
 			roots: map[uuid.UUID]*channelNode{},
 			paths: map[uuid.UUID]string{},
@@ -200,7 +200,7 @@ func makeChannelTree(channels []*model.Channel) (*treeImpl, error) {
 	return ct, nil
 }
 
-func (ct *treeImpl) add(ch *model.Channel) {
+func (ct *channelTree) add(ch *model.Channel) {
 	n := &channelNode{
 		id:        ch.ID,
 		name:      ch.Name,
@@ -230,7 +230,7 @@ func (ct *treeImpl) add(ch *model.Channel) {
 	ct.invalidateJSON()
 }
 
-func (ct *treeImpl) move(id uuid.UUID, newParent optional.Of[uuid.UUID], newName optional.Of[string]) {
+func (ct *channelTree) move(id uuid.UUID, newParent optional.Of[uuid.UUID], newName optional.Of[string]) {
 	n, ok := ct.nodes[id]
 	if !ok {
 		panic("assert !ok = false")
@@ -261,12 +261,12 @@ func (ct *treeImpl) move(id uuid.UUID, newParent optional.Of[uuid.UUID], newName
 	ct.invalidateJSON()
 }
 
-func (ct *treeImpl) updateSingle(id uuid.UUID, ch *model.Channel) {
+func (ct *channelTree) updateSingle(id uuid.UUID, ch *model.Channel) {
 	ct.update(id, ch)
 	ct.invalidateJSON()
 }
 
-func (ct *treeImpl) addThread(parentID uuid.UUID) {
+func (ct *channelTree) addThread(parentID uuid.UUID) {
 	parent := ct.nodes[parentID]
 	if parent == nil {
 		return
@@ -276,7 +276,7 @@ func (ct *treeImpl) addThread(parentID uuid.UUID) {
 	ct.invalidateJSON()
 }
 
-func (ct *treeImpl) updateThreadVisibility(parentID uuid.UUID, visible bool) {
+func (ct *channelTree) updateThreadVisibility(parentID uuid.UUID, visible bool) {
 	parent := ct.nodes[parentID]
 	if parent == nil {
 		return
@@ -289,7 +289,7 @@ func (ct *treeImpl) updateThreadVisibility(parentID uuid.UUID, visible bool) {
 	ct.visibleThreadsJSON = nil
 }
 
-func (ct *treeImpl) archiveChannels(chs []*model.Channel) {
+func (ct *channelTree) archiveChannels(chs []*model.Channel) {
 	for _, ch := range chs {
 		if ch.IsPublic() {
 			ct.update(ch.ID, ch)
@@ -302,22 +302,20 @@ func (ct *treeImpl) archiveChannels(chs []*model.Channel) {
 	ct.invalidateJSON()
 }
 
-func (ct *treeImpl) update(id uuid.UUID, ch *model.Channel) {
+func (ct *channelTree) update(id uuid.UUID, ch *model.Channel) {
 	n, ok := ct.nodes[id]
 	if !ok {
 		panic("assert !ok = false")
 	}
 
-	n.Lock()
 	n.topic = ch.Topic
 	n.archived = !ch.IsVisible
 	n.force = ch.IsForced
 	n.updaterID = ch.UpdaterID
 	n.updatedAt = ch.UpdatedAt
-	n.Unlock()
 }
 
-func (ct *treeImpl) recalculatePath(n *channelNode) {
+func (ct *channelTree) recalculatePath(n *channelNode) {
 	if n.parent == nil {
 		ct.paths[n.id] = n.name
 	} else {
@@ -328,12 +326,12 @@ func (ct *treeImpl) recalculatePath(n *channelNode) {
 	}
 }
 
-func (ct *treeImpl) invalidateJSON() {
+func (ct *channelTree) invalidateJSON() {
 	ct.visibleThreadsJSON = nil
 	ct.allThreadsJSON = nil
 }
 
-func (ct *treeImpl) generateJSON(includeArchivedThreads bool) json.RawMessage {
+func (ct *channelTree) generateJSON(includeArchivedThreads bool) json.RawMessage {
 	ids := make([]uuid.UUID, 0, len(ct.nodes))
 	for id := range ct.nodes {
 		ids = append(ids, id)
@@ -362,9 +360,13 @@ func marshalChannelEntries(entries []channelJSON) json.RawMessage {
 	return data
 }
 
-func (ct *treeImpl) GetModel(id uuid.UUID) (*model.Channel, error) {
-	ct.RLock()
-	defer ct.RUnlock()
+func (ct *channelTree) lookupModel(id uuid.UUID) (*model.Channel, error) {
+	ct.mu.RLock()
+	defer ct.mu.RUnlock()
+	return ct.getModel(id)
+}
+
+func (ct *channelTree) getModel(id uuid.UUID) (*model.Channel, error) {
 	n, ok := ct.nodes[id]
 	if !ok {
 		return nil, ErrChannelNotFound
@@ -372,35 +374,7 @@ func (ct *treeImpl) GetModel(id uuid.UUID) (*model.Channel, error) {
 	return n.convertToModel(), nil
 }
 
-// GetChildrenIDs 子チャンネルのIDの配列を取得する
-func (ct *treeImpl) GetChildrenIDs(id uuid.UUID) []uuid.UUID {
-	ct.RLock()
-	defer ct.RUnlock()
-	return ct.getChildrenIDs(id)
-}
-
-func (ct *treeImpl) getChildrenIDs(id uuid.UUID) []uuid.UUID {
-	if id == uuid.Nil {
-		var res []uuid.UUID
-		for cid := range ct.roots {
-			res = append(res, cid)
-		}
-		return res
-	}
-	if n, ok := ct.nodes[id]; ok {
-		return n.getChildrenIDs()
-	}
-	return []uuid.UUID{}
-}
-
-// GetDescendantIDs 子孫チャンネルのIDの配列を取得する
-func (ct *treeImpl) GetDescendantIDs(id uuid.UUID) []uuid.UUID {
-	ct.RLock()
-	defer ct.RUnlock()
-	return ct.getDescendantIDs(id)
-}
-
-func (ct *treeImpl) getDescendantIDs(id uuid.UUID) []uuid.UUID {
+func (ct *channelTree) getDescendantIDs(id uuid.UUID) []uuid.UUID {
 	if id == uuid.Nil {
 		var res []uuid.UUID
 		for cid, c := range ct.roots {
@@ -415,42 +389,21 @@ func (ct *treeImpl) getDescendantIDs(id uuid.UUID) []uuid.UUID {
 	return []uuid.UUID{}
 }
 
-// GetAscendantIDs 祖先チャンネルのIDの配列を取得する
-func (ct *treeImpl) GetAscendantIDs(id uuid.UUID) []uuid.UUID {
-	ct.RLock()
-	defer ct.RUnlock()
-	return ct.getAscendantIDs(id)
-}
-
-func (ct *treeImpl) getAscendantIDs(id uuid.UUID) []uuid.UUID {
+func (ct *channelTree) getAscendantIDs(id uuid.UUID) []uuid.UUID {
 	if n, ok := ct.nodes[id]; ok {
 		return n.getAscendantIDs()
 	}
 	return []uuid.UUID{}
 }
 
-// GetChannelDepth 指定したチャンネル木の深さを取得する
-func (ct *treeImpl) GetChannelDepth(id uuid.UUID) int {
-	ct.RLock()
-	defer ct.RUnlock()
-	return ct.getChannelDepth(id)
-}
-
-func (ct *treeImpl) getChannelDepth(id uuid.UUID) int {
+func (ct *channelTree) getChannelDepth(id uuid.UUID) int {
 	if n, ok := ct.nodes[id]; ok {
 		return n.getChannelDepth()
 	}
 	return 0
 }
 
-// IsChildPresent 指定したnameのチャンネルが指定したチャンネルの子に存在するか
-func (ct *treeImpl) IsChildPresent(name string, parent uuid.UUID) bool {
-	ct.RLock()
-	defer ct.RUnlock()
-	return ct.isChildPresent(name, parent)
-}
-
-func (ct *treeImpl) isChildPresent(name string, parent uuid.UUID) bool {
+func (ct *channelTree) isChildPresent(name string, parent uuid.UUID) bool {
 	name = strings.ToLower(name)
 	if parent == uuid.Nil {
 		for _, n := range ct.roots {
@@ -470,36 +423,25 @@ func (ct *treeImpl) isChildPresent(name string, parent uuid.UUID) bool {
 	return false
 }
 
-// GetChannelPath 指定したチャンネルのパスを取得する
-func (ct *treeImpl) GetChannelPath(id uuid.UUID) string {
-	ct.RLock()
-	defer ct.RUnlock()
-	return ct.getChannelPath(id)
-}
-
-func (ct *treeImpl) getChannelPath(id uuid.UUID) string {
+// channelPath 指定したチャンネルのパスを取得する
+func (ct *channelTree) channelPath(id uuid.UUID) string {
+	ct.mu.RLock()
+	defer ct.mu.RUnlock()
 	return ct.paths[id]
 }
 
-// IsChannelPresent 指定したIDのチャンネルが存在するかどうかを取得する
-func (ct *treeImpl) IsChannelPresent(id uuid.UUID) bool {
-	ct.RLock()
-	defer ct.RUnlock()
+// contains 指定したIDのチャンネルが存在するかどうかを取得する
+func (ct *channelTree) contains(id uuid.UUID) bool {
+	ct.mu.RLock()
+	defer ct.mu.RUnlock()
 	return ct.isChannelPresent(id)
 }
 
-func (ct *treeImpl) isChannelPresent(id uuid.UUID) bool {
+func (ct *channelTree) isChannelPresent(id uuid.UUID) bool {
 	return ct.nodes[id] != nil
 }
 
-// GetChannelIDFromPath チャンネルパスからチャンネルIDを取得する
-func (ct *treeImpl) GetChannelIDFromPath(path string) uuid.UUID {
-	ct.RLock()
-	defer ct.RUnlock()
-	return ct.getChannelIDFromPath(path)
-}
-
-func (ct *treeImpl) getChannelIDFromPath(path string) uuid.UUID {
+func (ct *channelTree) getChannelIDFromPath(path string) uuid.UUID {
 	var (
 		id       = uuid.Nil
 		children = ct.roots
@@ -518,54 +460,28 @@ LevelFor:
 	return id
 }
 
-// IsForceChannel 指定したチャンネルが強制通知チャンネルかどうか
-func (ct *treeImpl) IsForceChannel(id uuid.UUID) bool {
-	ct.RLock()
-	defer ct.RUnlock()
-	return ct.isForceChannel(id)
-}
-
-func (ct *treeImpl) isForceChannel(id uuid.UUID) bool {
+func (ct *channelTree) isArchivedChannel(id uuid.UUID) bool {
 	n, ok := ct.nodes[id]
 	if !ok {
 		return false
 	}
-	n.RLock()
-	defer n.RUnlock()
-	return n.force
-}
-
-// IsArchivedChannel 指定したチャンネルがアーカイブされているかどうか
-func (ct *treeImpl) IsArchivedChannel(id uuid.UUID) bool {
-	ct.RLock()
-	defer ct.RUnlock()
-	return ct.isArchivedChannel(id)
-}
-
-func (ct *treeImpl) isArchivedChannel(id uuid.UUID) bool {
-	n, ok := ct.nodes[id]
-	if !ok {
-		return false
-	}
-	n.RLock()
-	defer n.RUnlock()
 	return n.archived
 }
 
-func (ct *treeImpl) CachedJSON(includeArchivedThreads bool) json.RawMessage {
+func (ct *channelTree) cachedJSON(includeArchivedThreads bool) json.RawMessage {
 	cached := &ct.visibleThreadsJSON
 	if includeArchivedThreads {
 		cached = &ct.allThreadsJSON
 	}
-	ct.RLock()
+	ct.mu.RLock()
 	data := *cached
-	ct.RUnlock()
+	ct.mu.RUnlock()
 	if data != nil {
 		return data
 	}
 
-	ct.Lock()
-	defer ct.Unlock()
+	ct.mu.Lock()
+	defer ct.mu.Unlock()
 	if *cached == nil {
 		*cached = ct.generateJSON(includeArchivedThreads)
 	}

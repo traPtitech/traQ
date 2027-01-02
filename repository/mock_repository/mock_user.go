@@ -38,10 +38,10 @@ func (m *MockUserRepository) EXPECT() *MockUserRepositoryMockRecorder {
 }
 
 // CreateUser mocks base method.
-func (m *MockUserRepository) CreateUser(ctx context.Context, args repository.CreateUserArgs) (model.UserInfo, error) {
+func (m *MockUserRepository) CreateUser(ctx context.Context, args repository.CreateUserArgs) (*model.User, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "CreateUser", ctx, args)
-	ret0, _ := ret[0].(model.UserInfo)
+	ret0, _ := ret[0].(*model.User)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
@@ -128,10 +128,10 @@ func (mr *MockUserRepositoryMockRecorder) GetUserIDs(ctx, query interface{}) *go
 }
 
 // GetUserStats mocks base method.
-func (m *MockUserRepository) GetUserStats(ctx context.Context, userID uuid.UUID) (*repository.UserStats, error) {
+func (m *MockUserRepository) GetUserStats(ctx context.Context, userID uuid.UUID) (*model.UserStats, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "GetUserStats", ctx, userID)
-	ret0, _ := ret[0].(*repository.UserStats)
+	ret0, _ := ret[0].(*model.UserStats)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
@@ -186,11 +186,12 @@ func (mr *MockUserRepositoryMockRecorder) UnlinkExternalUserAccount(ctx, userID,
 }
 
 // UpdateUser mocks base method.
-func (m *MockUserRepository) UpdateUser(ctx context.Context, id uuid.UUID, args repository.UpdateUserArgs) error {
+func (m *MockUserRepository) UpdateUser(ctx context.Context, id uuid.UUID, args repository.UpdateUserArgs) (*model.User, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "UpdateUser", ctx, id, args)
-	ret0, _ := ret[0].(error)
-	return ret0
+	ret0, _ := ret[0].(*model.User)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
 }
 
 // UpdateUser indicates an expected call of UpdateUser.

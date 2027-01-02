@@ -2,6 +2,7 @@ package testutils
 
 import (
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"math"
@@ -10,22 +11,20 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"gorm.io/gorm"
-
-	random2 "github.com/traPtitech/traQ/utils/random"
-
 	"github.com/gofrs/uuid"
+	"gorm.io/gorm"
 
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/service/rbac/role"
 	"github.com/traPtitech/traQ/utils"
-	"github.com/traPtitech/traQ/utils/set"
+	random2 "github.com/traPtitech/traQ/utils/random"
 	"github.com/traPtitech/traQ/utils/validator"
 )
 
 type TestRepository struct {
 	EmptyTestRepository
+	sessions                  sync.Map
 	Users                     map[uuid.UUID]model.User
 	UsersLock                 sync.RWMutex
 	UserGroups                map[uuid.UUID]model.UserGroup
@@ -98,7 +97,7 @@ func NewTestRepository() *TestRepository {
 	return r
 }
 
-func (repo *TestRepository) CreateUser(_ context.Context, args repository.CreateUserArgs) (model.UserInfo, error) {
+func (repo *TestRepository) CreateUser(_ context.Context, args repository.CreateUserArgs) (*model.User, error) {
 	repo.UsersLock.Lock()
 	defer repo.UsersLock.Unlock()
 
@@ -263,21 +262,21 @@ func (repo *TestRepository) UserExists(_ context.Context, id uuid.UUID) (bool, e
 	return ok, nil
 }
 
-func (repo *TestRepository) UpdateUser(_ context.Context, id uuid.UUID, args repository.UpdateUserArgs) error {
+func (repo *TestRepository) UpdateUser(_ context.Context, id uuid.UUID, args repository.UpdateUserArgs) (*model.User, error) {
 	if id == uuid.Nil {
-		return repository.ErrNilID
+		return nil, repository.ErrNilID
 	}
 	repo.UsersLock.Lock()
 	defer repo.UsersLock.Unlock()
 
 	u, ok := repo.Users[id]
 	if !ok {
-		return repository.ErrNotFound
+		return nil, repository.ErrNotFound
 	}
 
 	if args.DisplayName.Valid {
 		if utf8.RuneCountInString(args.DisplayName.V) > 64 {
-			return repository.ArgError("args.DisplayName", "DisplayName must be shorter than 64 characters")
+			return nil, repository.ArgError("args.DisplayName", "DisplayName must be shorter than 64 characters")
 		}
 		u.DisplayName = args.DisplayName.V
 		u.UpdatedAt = time.Now()
@@ -291,7 +290,7 @@ func (repo *TestRepository) UpdateUser(_ context.Context, id uuid.UUID, args rep
 	}
 	if args.TwitterID.Valid {
 		if len(args.TwitterID.V) > 0 && !validator.TwitterIDRegex.MatchString(args.TwitterID.V) {
-			return repository.ArgError("args.TwitterID", "invalid TwitterID")
+			return nil, repository.ArgError("args.TwitterID", "invalid TwitterID")
 		}
 		u.Profile.TwitterID = args.TwitterID.V
 		u.Profile.UpdatedAt = time.Now()
@@ -310,7 +309,7 @@ func (repo *TestRepository) UpdateUser(_ context.Context, id uuid.UUID, args rep
 	}
 
 	repo.Users[id] = u
-	return nil
+	return &u, nil
 }
 
 func (repo *TestRepository) CreateUserGroup(_ context.Context, name, description, gType string, adminID, iconFileID uuid.UUID) (*model.UserGroup, error) {
@@ -351,9 +350,9 @@ func (repo *TestRepository) CreateUserGroup(_ context.Context, name, description
 	return &g, nil
 }
 
-func (repo *TestRepository) UpdateUserGroup(_ context.Context, id uuid.UUID, args repository.UpdateUserGroupArgs) error {
+func (repo *TestRepository) UpdateUserGroup(_ context.Context, id uuid.UUID, args repository.UpdateUserGroupArgs) (bool, error) {
 	if id == uuid.Nil {
-		return repository.ErrNilID
+		return false, repository.ErrNilID
 	}
 
 	repo.UserGroupsLock.Lock()
@@ -362,20 +361,21 @@ func (repo *TestRepository) UpdateUserGroup(_ context.Context, id uuid.UUID, arg
 	defer repo.UsersLock.RUnlock()
 	g, ok := repo.UserGroups[id]
 	if !ok {
-		return repository.ErrNotFound
+		return false, repository.ErrNotFound
 	}
 	changed := false
 	if args.Name.Valid {
 		if len(args.Name.V) == 0 || utf8.RuneCountInString(args.Name.V) > 30 {
-			return repository.ArgError("args.Name", "Name must be non-empty and shorter than 31 characters")
+			return false, repository.ArgError("args.Name", "Name must be non-empty and shorter than 31 characters")
 		}
 
 		for _, v := range repo.UserGroups {
-			if v.Name == args.Name.V {
-				return repository.ErrAlreadyExists
+			if v.ID != id && v.Name == args.Name.V {
+				return false, repository.ErrAlreadyExists
 			}
 		}
 		g.Name = args.Name.V
+		changed = true
 	}
 	if args.Description.Valid {
 		g.Description = args.Description.V
@@ -383,17 +383,21 @@ func (repo *TestRepository) UpdateUserGroup(_ context.Context, id uuid.UUID, arg
 	}
 	if args.Type.Valid {
 		if utf8.RuneCountInString(args.Type.V) > 30 {
-			return repository.ArgError("args.Type", "Type must be shorter than 31 characters")
+			return false, repository.ArgError("args.Type", "Type must be shorter than 31 characters")
 		}
 		g.Type = args.Type.V
 		changed = true
 	}
 
+	if args.Icon.Valid {
+		g.Icon = args.Icon.V
+		changed = true
+	}
 	if changed {
 		g.UpdatedAt = time.Now()
 		repo.UserGroups[id] = g
 	}
-	return nil
+	return changed, nil
 }
 
 func (repo *TestRepository) DeleteUserGroup(_ context.Context, id uuid.UUID) error {
@@ -531,9 +535,21 @@ func (repo *TestRepository) GetAllUserGroups(_ context.Context) ([]*model.UserGr
 	return groups, nil
 }
 
-func (repo *TestRepository) AddUserToGroup(_ context.Context, userID, groupID uuid.UUID, _ string) error {
+func (repo *TestRepository) GetUserGroupsWithoutIcon(_ context.Context) ([]*model.UserGroup, error) {
+	repo.UserGroupsLock.RLock()
+	defer repo.UserGroupsLock.RUnlock()
+	var groups []*model.UserGroup
+	for _, group := range repo.UserGroups {
+		if group.Icon == uuid.Nil {
+			groups = append(groups, &group)
+		}
+	}
+	return groups, nil
+}
+
+func (repo *TestRepository) AddUserToGroup(_ context.Context, userID, groupID uuid.UUID, _ string) (bool, error) {
 	if userID == uuid.Nil || groupID == uuid.Nil {
-		return repository.ErrNilID
+		return false, repository.ErrNilID
 	}
 	repo.UserGroupsLock.Lock()
 	defer repo.UserGroupsLock.Unlock()
@@ -541,7 +557,7 @@ func (repo *TestRepository) AddUserToGroup(_ context.Context, userID, groupID uu
 	defer repo.UserGroupMembersLock.Unlock()
 	g, ok := repo.UserGroups[groupID]
 	if !ok {
-		return nil
+		return false, repository.ErrNotFound
 	}
 	users, ok := repo.UserGroupMembers[groupID]
 	if !ok {
@@ -552,13 +568,41 @@ func (repo *TestRepository) AddUserToGroup(_ context.Context, userID, groupID uu
 		users[userID] = true
 		g.UpdatedAt = time.Now()
 		repo.UserGroups[groupID] = g
+		return true, nil
 	}
-	return nil
+	return false, nil
 }
 
-func (repo *TestRepository) RemoveUserFromGroup(_ context.Context, userID, groupID uuid.UUID) error {
+func (repo *TestRepository) AddUsersToGroup(ctx context.Context, users []model.UserGroupMember, groupID uuid.UUID) (*model.UserGroup, error) {
+	before, err := repo.GetUserGroup(ctx, groupID)
+	if err != nil {
+		return nil, err
+	}
+	for _, user := range users {
+		if _, err := repo.AddUserToGroup(ctx, user.UserID, groupID, user.Role); err != nil {
+			return nil, err
+		}
+	}
+	return before, nil
+}
+
+func (repo *TestRepository) RemoveUsersFromGroup(_ context.Context, groupID uuid.UUID) ([]model.UserGroupMember, error) {
+	if groupID == uuid.Nil {
+		return nil, repository.ErrNilID
+	}
+	repo.UserGroupMembersLock.Lock()
+	defer repo.UserGroupMembersLock.Unlock()
+	var removed []model.UserGroupMember
+	for id := range repo.UserGroupMembers[groupID] {
+		removed = append(removed, model.UserGroupMember{GroupID: groupID, UserID: id})
+	}
+	delete(repo.UserGroupMembers, groupID)
+	return removed, nil
+}
+
+func (repo *TestRepository) RemoveUserFromGroup(_ context.Context, userID, groupID uuid.UUID) (bool, error) {
 	if userID == uuid.Nil || groupID == uuid.Nil {
-		return repository.ErrNilID
+		return false, repository.ErrNilID
 	}
 	repo.UserGroupsLock.Lock()
 	defer repo.UserGroupsLock.Unlock()
@@ -566,7 +610,7 @@ func (repo *TestRepository) RemoveUserFromGroup(_ context.Context, userID, group
 	defer repo.UserGroupMembersLock.Unlock()
 	g, ok := repo.UserGroups[groupID]
 	if !ok {
-		return nil
+		return false, repository.ErrNotFound
 	}
 
 	users, ok := repo.UserGroupMembers[groupID]
@@ -574,13 +618,14 @@ func (repo *TestRepository) RemoveUserFromGroup(_ context.Context, userID, group
 		delete(users, userID)
 		g.UpdatedAt = time.Now()
 		repo.UserGroups[groupID] = g
+		return true, nil
 	}
-	return nil
+	return false, nil
 }
 
-func (repo *TestRepository) AddUserToGroupAdmin(_ context.Context, userID, groupID uuid.UUID) error {
+func (repo *TestRepository) AddUserToGroupAdmin(_ context.Context, userID, groupID uuid.UUID) (bool, error) {
 	if userID == uuid.Nil || groupID == uuid.Nil {
-		return repository.ErrNilID
+		return false, repository.ErrNilID
 	}
 	repo.UserGroupsLock.Lock()
 	defer repo.UserGroupsLock.Unlock()
@@ -588,20 +633,21 @@ func (repo *TestRepository) AddUserToGroupAdmin(_ context.Context, userID, group
 	defer repo.UserGroupAdminsLock.Unlock()
 	g, ok := repo.UserGroups[groupID]
 	if !ok {
-		return nil
+		return false, repository.ErrNotFound
 	}
 	users := repo.UserGroupAdmins[groupID]
 	if !users[userID] {
 		users[userID] = true
 		g.UpdatedAt = time.Now()
 		repo.UserGroups[groupID] = g
+		return true, nil
 	}
-	return nil
+	return false, nil
 }
 
-func (repo *TestRepository) RemoveUserFromGroupAdmin(_ context.Context, userID, groupID uuid.UUID) error {
+func (repo *TestRepository) RemoveUserFromGroupAdmin(_ context.Context, userID, groupID uuid.UUID) (bool, error) {
 	if userID == uuid.Nil || groupID == uuid.Nil {
-		return repository.ErrNilID
+		return false, repository.ErrNilID
 	}
 	repo.UserGroupsLock.Lock()
 	defer repo.UserGroupsLock.Unlock()
@@ -609,16 +655,20 @@ func (repo *TestRepository) RemoveUserFromGroupAdmin(_ context.Context, userID, 
 	defer repo.UserGroupAdminsLock.Unlock()
 	g, ok := repo.UserGroups[groupID]
 	if !ok {
-		return nil
+		return false, repository.ErrNotFound
 	}
 
 	users, ok := repo.UserGroupAdmins[groupID]
 	if ok && users[userID] {
+		if len(users) <= 1 {
+			return false, repository.ErrForbidden
+		}
 		delete(users, userID)
 		g.UpdatedAt = time.Now()
 		repo.UserGroups[groupID] = g
+		return true, nil
 	}
-	return nil
+	return false, nil
 }
 
 func (repo *TestRepository) GetTagByID(_ context.Context, id uuid.UUID) (*model.Tag, error) {
@@ -666,6 +716,7 @@ func (repo *TestRepository) AddUserTag(_ context.Context, userID, tagID uuid.UUI
 		UpdatedAt: time.Now(),
 	}
 	repo.UserTagsLock.Lock()
+	defer repo.UserTagsLock.Unlock()
 	tags, ok := repo.UserTags[userID]
 	if !ok {
 		tags = make(map[uuid.UUID]model.UsersTag)
@@ -675,7 +726,6 @@ func (repo *TestRepository) AddUserTag(_ context.Context, userID, tagID uuid.UUI
 		return repository.ErrAlreadyExists
 	}
 	tags[tagID] = ut
-	repo.UserTagsLock.Unlock()
 	return nil
 }
 
@@ -696,17 +746,20 @@ func (repo *TestRepository) ChangeUserTagLock(_ context.Context, userID, tagID u
 	return repository.ErrNotFound
 }
 
-func (repo *TestRepository) DeleteUserTag(_ context.Context, userID, tagID uuid.UUID) error {
+func (repo *TestRepository) DeleteUserTag(_ context.Context, userID, tagID uuid.UUID) (bool, error) {
 	if userID == uuid.Nil || tagID == uuid.Nil {
-		return repository.ErrNilID
+		return false, repository.ErrNilID
 	}
 	repo.UserTagsLock.Lock()
-	tags, ok := repo.UserTags[userID]
-	if ok {
-		delete(tags, tagID)
-	}
-	repo.UserTagsLock.Unlock()
-	return nil
+	defer repo.UserTagsLock.Unlock()
+	tags := repo.UserTags[userID]
+	_, ok := tags[tagID]
+	delete(tags, tagID)
+	return ok, nil
+}
+
+func (repo *TestRepository) GetUserTagForUpdate(ctx context.Context, userID, tagID uuid.UUID) (model.UserTag, error) {
+	return repo.GetUserTag(ctx, userID, tagID)
 }
 
 func (repo *TestRepository) GetUserTag(_ context.Context, userID, tagID uuid.UUID) (model.UserTag, error) {
@@ -752,9 +805,9 @@ func (repo *TestRepository) GetUserIDsByTagID(_ context.Context, tagID uuid.UUID
 	return users, nil
 }
 
-func (repo *TestRepository) CreateChannel(_ context.Context, ch model.Channel, _ set.UUID, channelType model.ChannelType) (*model.Channel, error) {
+func (repo *TestRepository) CreateChannel(_ context.Context, ch model.Channel) (*model.Channel, error) {
 	ch.ID = uuid.Must(uuid.NewV7())
-	ch.Type = channelType
+	ch.Type = model.ChannelTypePublic
 	ch.CreatedAt = time.Now()
 	ch.UpdatedAt = time.Now()
 	ch.DeletedAt = gorm.DeletedAt{}
@@ -796,6 +849,14 @@ func (repo *TestRepository) UpdateChannel(_ context.Context, channelID uuid.UUID
 	ch.UpdaterID = args.UpdaterID
 	repo.Channels[channelID] = ch
 	return &ch, nil
+}
+
+func (repo *TestRepository) GetChannelForShare(ctx context.Context, id uuid.UUID) (*model.Channel, error) {
+	return repo.GetChannel(ctx, id)
+}
+
+func (repo *TestRepository) GetChannelForUpdate(ctx context.Context, id uuid.UUID) (*model.Channel, error) {
+	return repo.GetChannel(ctx, id)
 }
 
 func (repo *TestRepository) GetChannel(_ context.Context, channelID uuid.UUID) (*model.Channel, error) {
@@ -922,7 +983,7 @@ func (repo *TestRepository) GetChannelSubscriptions(_ context.Context, query rep
 	return result, nil
 }
 
-func (repo *TestRepository) CreateMessage(_ context.Context, userID, channelID uuid.UUID, text string) (*model.Message, error) {
+func (repo *TestRepository) CreateMessage(_ context.Context, userID, channelID uuid.UUID, text string) (*repository.CreatedMessage, error) {
 	if userID == uuid.Nil || channelID == uuid.Nil {
 		return nil, repository.ErrNilID
 	}
@@ -940,40 +1001,46 @@ func (repo *TestRepository) CreateMessage(_ context.Context, userID, channelID u
 	repo.MessagesLock.Lock()
 	repo.Messages[m.ID] = *m
 	repo.MessagesLock.Unlock()
-	return m, nil
+	return &repository.CreatedMessage{Message: m}, nil
 }
 
-func (repo *TestRepository) UpdateMessage(_ context.Context, messageID uuid.UUID, text string) error {
+func (repo *TestRepository) UpdateMessage(_ context.Context, messageID uuid.UUID, text string) (*model.Message, error) {
 	if messageID == uuid.Nil {
-		return repository.ErrNilID
+		return nil, repository.ErrNilID
 	}
 
 	repo.MessagesLock.Lock()
 	defer repo.MessagesLock.Unlock()
 	m, ok := repo.Messages[messageID]
 	if !ok {
-		return repository.ErrNotFound
+		return nil, repository.ErrNotFound
 	}
 	m.Text = text
 	m.UpdatedAt = time.Now()
 	repo.Messages[messageID] = m
-	return nil
+	return &m, nil
 }
 
-func (repo *TestRepository) DeleteMessage(_ context.Context, messageID uuid.UUID) error {
+func (repo *TestRepository) DeleteMessage(_ context.Context, messageID uuid.UUID) (*repository.DeletedMessage, error) {
 	if messageID == uuid.Nil {
-		return repository.ErrNilID
+		return nil, repository.ErrNilID
 	}
 
 	repo.MessagesLock.Lock()
 	defer repo.MessagesLock.Unlock()
 	if _, ok := repo.Messages[messageID]; !ok {
-		return repository.ErrNotFound
+		return nil, repository.ErrNotFound
 	}
 
-	repo.deletedMessages[messageID] = repo.Messages[messageID]
+	msg := repo.Messages[messageID]
+	msg.DeletedAt = gorm.DeletedAt{Time: time.Now(), Valid: true}
+	repo.deletedMessages[messageID] = msg
 	delete(repo.Messages, messageID)
-	return nil
+	return &repository.DeletedMessage{Message: &msg}, nil
+}
+
+func (repo *TestRepository) GetMessageForUpdate(ctx context.Context, messageID uuid.UUID) (*model.Message, error) {
+	return repo.GetMessageByID(ctx, messageID)
 }
 
 func (repo *TestRepository) GetMessageByID(_ context.Context, messageID uuid.UUID) (*model.Message, error) {
@@ -1141,30 +1208,34 @@ func (repo *TestRepository) GetDeletedMessagesAfter(_ context.Context, after tim
 	return
 }
 
-func (repo *TestRepository) SetMessageUnreads(_ context.Context, userNoticeableMap map[uuid.UUID]bool, messageID uuid.UUID) error {
+func (repo *TestRepository) SetMessageUnreads(_ context.Context, userNoticeableMap map[uuid.UUID]bool, messageID uuid.UUID) ([]*model.Unread, error) {
 	if len(userNoticeableMap) == 0 {
-		return nil
+		return nil, nil
 	}
 	if messageID == uuid.Nil {
-		return repository.ErrNilID
+		return nil, repository.ErrNilID
 	}
 	for userID := range userNoticeableMap {
 		if userID == uuid.Nil {
-			return repository.ErrNilID
+			return nil, repository.ErrNilID
 		}
 	}
 
+	var inserted []*model.Unread
 	repo.MessageUnreadsLock.Lock()
 	for userID := range userNoticeableMap {
 		mMap, ok := repo.MessageUnreads[userID]
 		if !ok {
 			mMap = make(map[uuid.UUID]bool)
 		}
+		if !mMap[messageID] {
+			inserted = append(inserted, &model.Unread{UserID: userID, MessageID: messageID, Noticeable: userNoticeableMap[userID]})
+		}
 		mMap[messageID] = true
 		repo.MessageUnreads[userID] = mMap
 	}
 	repo.MessageUnreadsLock.Unlock()
-	return nil
+	return inserted, nil
 }
 
 func (repo *TestRepository) GetUnreadMessagesByUserID(_ context.Context, userID uuid.UUID) ([]*model.Message, error) {
@@ -1190,9 +1261,9 @@ func (repo *TestRepository) GetUnreadMessagesByUserID(_ context.Context, userID 
 	return result, nil
 }
 
-func (repo *TestRepository) ReadChannel(_ context.Context, query repository.ReadChannelQuery) error {
+func (repo *TestRepository) ReadChannel(_ context.Context, query repository.ReadChannelQuery) (*repository.ReadChannelResult, error) {
 	if query.ChannelID == uuid.Nil || query.UserID == uuid.Nil || (query.Until.Valid && query.Until.V == uuid.Nil) {
-		return repository.ErrNilID
+		return nil, repository.ErrNilID
 	}
 
 	repo.MessageUnreadsLock.Lock()
@@ -1210,10 +1281,11 @@ func (repo *TestRepository) ReadChannel(_ context.Context, query repository.Read
 		}
 
 		if !ok || until.ChannelID != query.ChannelID {
-			return repository.ErrNotFound
+			return nil, repository.ErrNotFound
 		}
 	}
 
+	result := &repository.ReadChannelResult{UntilCreatedAt: until.CreatedAt}
 	unreads := repo.MessageUnreads[query.UserID]
 	for id := range unreads {
 		m, ok := repo.Messages[id]
@@ -1224,10 +1296,11 @@ func (repo *TestRepository) ReadChannel(_ context.Context, query repository.Read
 		if !query.Until.Valid || m.CreatedAt.Before(until.CreatedAt) ||
 			(m.CreatedAt.Equal(until.CreatedAt) && id.String() <= until.ID.String()) {
 			delete(unreads, id)
+			result.Count++
 		}
 	}
 
-	return nil
+	return result, nil
 }
 
 func (repo *TestRepository) AddStar(_ context.Context, userID, channelID uuid.UUID) error {
@@ -1245,18 +1318,16 @@ func (repo *TestRepository) AddStar(_ context.Context, userID, channelID uuid.UU
 	return nil
 }
 
-func (repo *TestRepository) RemoveStar(_ context.Context, userID, channelID uuid.UUID) error {
+func (repo *TestRepository) RemoveStar(_ context.Context, userID, channelID uuid.UUID) (bool, error) {
 	if userID == uuid.Nil || channelID == uuid.Nil {
-		return repository.ErrNilID
+		return false, repository.ErrNilID
 	}
 	repo.StarsLock.Lock()
-	chMap, ok := repo.Stars[userID]
-	if ok {
-		delete(chMap, channelID)
-		repo.Stars[userID] = chMap
-	}
-	repo.StarsLock.Unlock()
-	return nil
+	defer repo.StarsLock.Unlock()
+	chMap := repo.Stars[userID]
+	_, removed := chMap[channelID]
+	delete(chMap, channelID)
+	return removed, nil
 }
 
 func (repo *TestRepository) GetStaredChannels(_ context.Context, userID uuid.UUID) ([]uuid.UUID, error) {
@@ -1329,7 +1400,7 @@ func (repo *TestRepository) IsFileAccessible(_ context.Context, fileID, userID u
 	return allow, nil
 }
 
-func (repo *TestRepository) CreateWebhook(_ context.Context, name, description string, channelID, iconFileID, creatorID uuid.UUID, secret string) (model.Webhook, error) {
+func (repo *TestRepository) CreateWebhook(_ context.Context, name, description string, channelID, iconFileID, creatorID uuid.UUID, secret string) (*model.WebhookBot, error) {
 	if len(name) == 0 || utf8.RuneCountInString(name) > 32 {
 		return nil, repository.ArgError("name", "Name must be non-empty and shorter than 33 characters")
 	}
@@ -1383,9 +1454,9 @@ func (repo *TestRepository) CreateWebhook(_ context.Context, name, description s
 	return &wb, nil
 }
 
-func (repo *TestRepository) UpdateWebhook(_ context.Context, id uuid.UUID, args repository.UpdateWebhookArgs) error {
+func (repo *TestRepository) UpdateWebhook(_ context.Context, id uuid.UUID, args repository.UpdateWebhookArgs) (repository.WebhookUpdateResult, error) {
 	if id == uuid.Nil {
-		return repository.ErrNilID
+		return repository.WebhookUpdateResult{}, repository.ErrNilID
 	}
 
 	repo.WebhooksLock.Lock()
@@ -1397,7 +1468,7 @@ func (repo *TestRepository) UpdateWebhook(_ context.Context, id uuid.UUID, args 
 
 	wb, ok := repo.Webhooks[id]
 	if !ok {
-		return repository.ErrNotFound
+		return repository.WebhookUpdateResult{}, repository.ErrNotFound
 	}
 	u := repo.Users[wb.GetBotUserID()]
 
@@ -1408,10 +1479,10 @@ func (repo *TestRepository) UpdateWebhook(_ context.Context, id uuid.UUID, args 
 	if args.ChannelID.Valid {
 		ch, ok := repo.Channels[args.ChannelID.V]
 		if !ok {
-			return repository.ArgError("args.ChannelID", "the Channel is not found")
+			return repository.WebhookUpdateResult{}, repository.ArgError("args.ChannelID", "the Channel is not found")
 		}
 		if !ch.CanReceiveWebhookMessage() {
-			return repository.ArgError("args.ChannelID", "private channels are not allowed")
+			return repository.WebhookUpdateResult{}, repository.ArgError("args.ChannelID", "private channels are not allowed")
 		}
 		wb.ChannelID = args.ChannelID.V
 		wb.UpdatedAt = time.Now()
@@ -1420,9 +1491,20 @@ func (repo *TestRepository) UpdateWebhook(_ context.Context, id uuid.UUID, args 
 		wb.Secret = args.Secret.V
 		wb.UpdatedAt = time.Now()
 	}
+	if args.CreatorID.Valid {
+		creator, ok := repo.Users[args.CreatorID.V]
+		if !ok {
+			return repository.WebhookUpdateResult{}, repository.ArgError("args.CreatorID", "the Creator is not found")
+		}
+		if !creator.IsActive() || creator.IsBot() {
+			return repository.WebhookUpdateResult{}, repository.ArgError("args.CreatorID", "invalid User")
+		}
+		wb.CreatorID = args.CreatorID.V
+		wb.UpdatedAt = time.Now()
+	}
 	if args.Name.Valid {
 		if len(args.Name.V) == 0 || utf8.RuneCountInString(args.Name.V) > 32 {
-			return repository.ArgError("args.Name", "Name must be non-empty and shorter than 33 characters")
+			return repository.WebhookUpdateResult{}, repository.ArgError("args.Name", "Name must be non-empty and shorter than 33 characters")
 		}
 		u.DisplayName = args.Name.V
 		u.UpdatedAt = time.Now()
@@ -1430,7 +1512,11 @@ func (repo *TestRepository) UpdateWebhook(_ context.Context, id uuid.UUID, args 
 
 	repo.Webhooks[id] = wb
 	repo.Users[u.ID] = u
-	return nil
+	return repository.WebhookUpdateResult{
+		BotUserID:      wb.BotUserID,
+		WebhookUpdated: args.Description.Valid || args.ChannelID.Valid || args.Secret.Valid || args.CreatorID.Valid,
+		UserUpdated:    args.Name.Valid,
+	}, nil
 }
 
 func (repo *TestRepository) DeleteWebhook(_ context.Context, id uuid.UUID) error {
@@ -1528,6 +1614,15 @@ func (repo *TestRepository) GetWebhooksByCreator(_ context.Context, creatorID uu
 	return arr, nil
 }
 
-func (repo *TestRepository) RecordChannelEvent(_ context.Context, _ uuid.UUID, _ model.ChannelEventType, _ model.ChannelEventDetail, _ time.Time) error {
+func (repo *TestRepository) RecordChannelEvents(context.Context, []repository.ChannelEventInput) error {
 	return nil
 }
+
+// TestTxManager runs callbacks inline for in-memory repositories and mocks.
+type TestTxManager struct{}
+
+func (TestTxManager) WithinTransaction(ctx context.Context, fn func(context.Context) error, _ ...*sql.TxOptions) error {
+	return fn(ctx)
+}
+
+func (TestTxManager) InTransaction(context.Context) bool { return false }
