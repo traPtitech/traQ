@@ -1,8 +1,11 @@
 package gorm
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/gofrs/uuid"
@@ -11,7 +14,10 @@ import (
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/utils/gormutil"
+	"github.com/traPtitech/traQ/utils/random"
 )
+
+var dmChannelRootUUID = uuid.Must(uuid.FromString(model.DirectMessageChannelRootID))
 
 // CreateChannel implements ChannelRepository interface.
 func (repo *Repository) CreateChannel(ctx context.Context, ch model.Channel) (*model.Channel, error) {
@@ -26,6 +32,53 @@ func (repo *Repository) CreateChannel(ctx context.Context, ch model.Channel) (*m
 		return nil, err
 	}
 	return &ch, nil
+}
+
+func orderedPair(a, b uuid.UUID) (uuid.UUID, uuid.UUID) {
+	if bytes.Compare(a[:], b[:]) > 0 {
+		return b, a
+	}
+	return a, b
+}
+
+func (repo *Repository) GetOrCreateDMChannel(ctx context.Context, user1, user2 uuid.UUID) (*model.Channel, bool, error) {
+	tx, err := repo.requireTx(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	if user1 == uuid.Nil || user2 == uuid.Nil {
+		return nil, false, repository.ErrNilID
+	}
+	ch, err := repo.GetDirectMessageChannel(ctx, user1, user2)
+	if !errors.Is(err, repository.ErrNotFound) {
+		return ch, false, err
+	}
+
+	user1, user2 = orderedPair(user1, user2)
+	ch = &model.Channel{
+		ID: uuid.Must(uuid.NewV7()), Name: "dm_" + random.AlphaNumeric(17), ParentID: dmChannelRootUUID,
+		Type: model.ChannelTypeDM, IsVisible: true, ChildrenID: []uuid.UUID{},
+	}
+	if err := tx.Create(ch).Error; err != nil {
+		return nil, false, err
+	}
+	mapping := model.DMChannelMapping{ChannelID: ch.ID, User1: user1, User2: user2}
+	if err := tx.Create(&mapping).Error; err != nil {
+		// A competing request committed the pair after our snapshot. Abandon
+		// this transaction (including the new channel) before looking it up again.
+		if gormutil.IsMySQLDuplicatedRecordErr(err) && strings.Contains(err.Error(), "user1_user2") {
+			return nil, false, repository.ErrDMPairConflict
+		}
+		return nil, false, err
+	}
+	members := []model.UsersPrivateChannel{{ChannelID: ch.ID, UserID: user1}}
+	if user2 != user1 {
+		members = append(members, model.UsersPrivateChannel{ChannelID: ch.ID, UserID: user2})
+	}
+	if err := tx.Create(&members).Error; err != nil {
+		return nil, false, err
+	}
+	return ch, true, nil
 }
 
 // CreateThread implements ChannelRepository interface.
@@ -353,17 +406,10 @@ func (repo *Repository) GetPublicChannels(ctx context.Context) ([]*model.Channel
 
 // GetDirectMessageChannel implements ChannelRepository interface.
 func (repo *Repository) GetDirectMessageChannel(ctx context.Context, user1, user2 uuid.UUID) (*model.Channel, error) {
-	// user1 <= user2 になるように入れかえ
-	if bytes.Compare(user1.Bytes(), user2.Bytes()) == 1 {
-		t := user1
-		user1 = user2
-		user2 = t
-	}
-
+	user1, user2 = orderedPair(user1, user2)
 	// チャンネル存在確認
 	var ch model.Channel
-	err := repo.db.
-		WithContext(ctx).
+	err := repo.dbFor(ctx).
 		Where("id = (SELECT channel_id FROM dm_channel_mappings WHERE user1 = ? AND user2 = ?)", user1, user2).
 		First(&ch).
 		Error
@@ -379,8 +425,7 @@ func (repo *Repository) GetDirectMessageChannelMapping(ctx context.Context, user
 	if userID == uuid.Nil {
 		return
 	}
-	return mappings, repo.db.
-		WithContext(ctx).
+	return mappings, repo.dbFor(ctx).
 		Where("user1 = ? OR user2 = ?", userID, userID).
 		Find(&mappings).
 		Error

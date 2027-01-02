@@ -3,6 +3,7 @@ package gorm
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"testing"
 	"time"
@@ -230,6 +231,92 @@ func TestDeleteMessageSeesConcurrentCommit(t *testing.T) {
 	})
 }
 
+type failingDMPost struct {
+	repository.Repository
+	channelID uuid.UUID
+}
+
+func (r *failingDMPost) CreateMessage(ctx context.Context, uid, cid uuid.UUID, text string) (*repository.CreatedMessage, error) {
+	r.channelID = cid
+	if _, err := r.Repository.CreateMessage(ctx, uid, cid, text); err != nil {
+		return nil, err
+	}
+	return nil, assert.AnError
+}
+
+func TestFirstDMPostRollback(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r := isolatedEvents(t)
+	from, to := mustMakeUser(t, r, rand, false).GetID(), mustMakeUser(t, r, rand, false).GetID()
+	failed := &failingDMPost{Repository: r}
+	mm := message.NewUsecase(failed, NewTxManager(r.db), zap.NewNop(), r.hub)
+	sub := r.hub.Subscribe(4, event.ChannelCreated, event.MessageCreated)
+	_, err := mm.CreateDM(ctx, from, to, "first")
+	require.ErrorIs(t, err, assert.AnError)
+	require.NotEqual(t, uuid.Nil, failed.channelID)
+	require.Empty(t, sub.Receiver)
+	_, err = r.GetDirectMessageChannel(ctx, from, to)
+	require.ErrorIs(t, err, repository.ErrNotFound)
+	_, err = r.GetChannel(ctx, failed.channelID)
+	require.ErrorIs(t, err, repository.ErrNotFound)
+	members, err := r.GetPrivateChannelMemberIDs(ctx, failed.channelID)
+	require.NoError(t, err)
+	require.Empty(t, members)
+
+	msg, err := messagesForTest(t, r).CreateDM(ctx, from, to, "retry")
+	require.NoError(t, err)
+	ch, err := channelsForTest(t, r).GetDMChannel(ctx, to, from)
+	require.NoError(t, err)
+	require.Equal(t, msg.ChannelID, ch.ID)
+	require.Len(t, sub.Receiver, 2)
+	created := event.MustPayload[event.ChannelCreatedPayload]((<-sub.Receiver).Fields)
+	assert.Equal(t, ch.ID, created.ChannelID)
+	assert.True(t, created.Private)
+	assert.Equal(t, event.MessageCreated, (<-sub.Receiver).Name)
+}
+
+// Establish a repeatable-read snapshot, then let another request win the pair
+// on a separate connection. Only a new transaction can see the winning row.
+type competingDM struct {
+	repository.Repository
+	winner   channel.Usecase
+	attempts []*transaction
+	winnerID uuid.UUID
+}
+
+func (r *competingDM) GetOrCreateDMChannel(ctx context.Context, a, b uuid.UUID) (*model.Channel, bool, error) {
+	r.attempts = append(r.attempts, currentTx(ctx))
+	if len(r.attempts) == 1 {
+		if _, err := r.GetDirectMessageChannel(ctx, a, b); !errors.Is(err, repository.ErrNotFound) {
+			return nil, false, err
+		}
+		ch, err := r.winner.GetDMChannel(context.Background(), b, a)
+		if err != nil {
+			return nil, false, err
+		}
+		r.winnerID = ch.ID
+	}
+	return r.Repository.GetOrCreateDMChannel(ctx, a, b)
+}
+
+func TestDMPairConflictRetriesInNewTransaction(t *testing.T) {
+	t.Parallel()
+	r := isolatedEvents(t)
+	from, to := mustMakeUser(t, r, rand, false).GetID(), mustMakeUser(t, r, rand, false).GetID()
+	competing := &competingDM{Repository: r, winner: channelsForTest(t, r)}
+	mm := message.NewUsecase(competing, NewTxManager(r.db), zap.NewNop(), r.hub)
+	sub := r.hub.Subscribe(4, event.ChannelCreated, event.MessageCreated)
+	msg, err := mm.CreateDM(t.Context(), from, to, "first")
+	require.NoError(t, err)
+	require.Len(t, competing.attempts, 2)
+	assert.NotSame(t, competing.attempts[0], competing.attempts[1])
+	assert.Equal(t, competing.winnerID, msg.ChannelID)
+	require.Len(t, sub.Receiver, 2)
+	assert.Equal(t, event.ChannelCreated, (<-sub.Receiver).Name)
+	assert.Equal(t, event.MessageCreated, (<-sub.Receiver).Name)
+}
+
 func TestChannelPatchRollsBackArchiveOnThreadNameConflict(t *testing.T) {
 	t.Parallel()
 	r := isolatedEvents(t)
@@ -402,6 +489,53 @@ func TestChannelAndMessageWritesRequireTransaction(t *testing.T) {
 	check(err)
 	_, err = r.ReadChannel(ctx, repository.ReadChannelQuery{UserID: id, ChannelID: id})
 	check(err)
+}
+
+type rejectedDM struct {
+	repository.Repository
+	attempts []*transaction
+	err      error
+}
+
+func (r *rejectedDM) GetOrCreateDMChannel(ctx context.Context, _, _ uuid.UUID) (*model.Channel, bool, error) {
+	r.attempts = append(r.attempts, currentTx(ctx))
+	return nil, false, fmt.Errorf("wrapped: %w", r.err)
+}
+
+func TestDMRetryBound(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		err  error
+		want int
+	}{
+		{"pair", repository.ErrDMPairConflict, 2},
+		{"other duplicate", repository.ErrAlreadyExists, 1},
+		{"database", assert.AnError, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := isolatedEvents(t)
+			tx := NewTxManager(r.db)
+			reject := &rejectedDM{Repository: r, err: tc.err}
+			cm, err := channel.NewUsecase(reject, tx, zap.NewNop(), r.hub)
+			require.NoError(t, err)
+			mm := message.NewUsecase(reject, tx, zap.NewNop(), r.hub)
+			sub := r.hub.Subscribe(4, event.ChannelCreated, event.MessageCreated)
+			a, b := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
+			for _, run := range []func() error{
+				func() error { _, err := cm.GetDMChannel(t.Context(), a, b); return err },
+				func() error { _, err := mm.CreateDM(t.Context(), a, b, "test"); return err },
+			} {
+				reject.attempts = nil
+				require.ErrorIs(t, run(), tc.err)
+				require.Len(t, reject.attempts, tc.want)
+				if tc.want == 2 {
+					assert.NotSame(t, reject.attempts[0], reject.attempts[1])
+				}
+				assert.Empty(t, sub.Receiver)
+			}
+		})
+	}
 }
 
 func TestArchivedParentPreventsThreadUpdate(t *testing.T) {

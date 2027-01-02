@@ -20,6 +20,7 @@ import (
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 
+	"github.com/traPtitech/traQ/event"
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/repository/mock_repository"
@@ -2155,7 +2156,7 @@ func TestUsecase_GetDMChannel(t *testing.T) {
 				t.Parallel()
 				ctrl := gomock.NewController(t)
 				repo := mock_repository.NewMockChannelRepository(ctrl)
-				cm := initCM(t, repo)
+				cm := newTestUsecase(t, repo)
 
 				_, err := cm.GetDMChannel(context.TODO(), uuid.Nil, uuid.Nil)
 				assert.EqualError(t, err, ErrChannelNotFound.Error())
@@ -2165,16 +2166,16 @@ func TestUsecase_GetDMChannel(t *testing.T) {
 				assert.EqualError(t, err, ErrChannelNotFound.Error())
 			})
 
-			t.Run("repository error1", func(t *testing.T) {
+			t.Run("repository error", func(t *testing.T) {
 				t.Parallel()
 				ctrl := gomock.NewController(t)
 				repo := mock_repository.NewMockChannelRepository(ctrl)
-				cm := initCM(t, repo)
+				cm := newTestUsecase(t, repo)
 
 				mockErr := errors.New("mock error")
 				repo.EXPECT().
-					GetDirectMessageChannel(gomock.Any(), gomock.Any(), gomock.Any()).
-					Return(nil, mockErr).
+					GetOrCreateDMChannel(gomock.Any(), gomock.Any(), gomock.Any()).
+					Return(nil, false, mockErr).
 					AnyTimes()
 
 				_, err := cm.GetDMChannel(context.TODO(), mustGenerateUUID(uuidVersion), mustGenerateUUID(uuidVersion))
@@ -2183,33 +2184,21 @@ func TestUsecase_GetDMChannel(t *testing.T) {
 				}
 			})
 
-			t.Run("repository error2", func(t *testing.T) {
-				t.Parallel()
-				ctrl := gomock.NewController(t)
-				repo := mock_repository.NewMockChannelRepository(ctrl)
-				cm := initCM(t, repo)
-
-				mockErr := errors.New("mock error")
-				repo.EXPECT().
-					GetDirectMessageChannel(gomock.Any(), gomock.Any(), gomock.Any()).
-					Return(nil, repository.ErrNotFound).
-					Times(1)
-				repo.EXPECT().
-					CreateChannel(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
-					Return(nil, mockErr).
-					Times(1)
-
-				_, err := cm.GetDMChannel(context.TODO(), mustGenerateUUID(uuidVersion), mustGenerateUUID(uuidVersion))
-				if assert.Error(t, err) {
-					assert.Equal(t, mockErr, errors.Unwrap(err))
-				}
+			t.Run("pair conflict retries only once", func(t *testing.T) {
+				repo := mock_repository.NewMockChannelRepository(gomock.NewController(t))
+				cm := newTestUsecase(t, repo)
+				events := cm.hub.Subscribe(2, event.ChannelCreated)
+				repo.EXPECT().GetOrCreateDMChannel(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, false, repository.ErrDMPairConflict).Times(2)
+				_, err := cm.GetDMChannel(t.Context(), mustGenerateUUID(uuidVersion), mustGenerateUUID(uuidVersion))
+				require.ErrorIs(t, err, repository.ErrDMPairConflict)
+				assert.Empty(t, events.Receiver)
 			})
 
 			t.Run("success (found)", func(t *testing.T) {
 				t.Parallel()
 				ctrl := gomock.NewController(t)
 				repo := mock_repository.NewMockChannelRepository(ctrl)
-				cm := initCM(t, repo)
+				cm := newTestUsecase(t, repo)
 
 				uid1 := uuid.NewV3(uuid.Nil, "u1")
 				uid2 := uuid.NewV3(uuid.Nil, "u2")
@@ -2222,8 +2211,7 @@ func TestUsecase_GetDMChannel(t *testing.T) {
 					IsVisible: true,
 				}
 				repo.EXPECT().
-					GetDirectMessageChannel(gomock.Any(), uid1, uid2).
-					Return(dm1, nil).
+					GetOrCreateDMChannel(gomock.Any(), uid1, uid2).Return(dm1, false, nil).
 					Times(1)
 
 				ch, err := cm.GetDMChannel(context.TODO(), uid1, uid2)
@@ -2232,31 +2220,24 @@ func TestUsecase_GetDMChannel(t *testing.T) {
 				}
 			})
 
-			t.Run("succes (create)", func(t *testing.T) {
+			t.Run("success (create)", func(t *testing.T) {
 				t.Parallel()
 				ctrl := gomock.NewController(t)
 				repo := mock_repository.NewMockChannelRepository(ctrl)
-				cm := initCM(t, repo)
+				cm := newTestUsecase(t, repo)
 
 				uid1 := uuid.NewV3(uuid.Nil, "u1")
 				uid2 := uuid.NewV3(uuid.Nil, "u2")
 				repo.EXPECT().
-					GetDirectMessageChannel(gomock.Any(), uid1, uid2).
-					Return(nil, repository.ErrNotFound).
+					GetOrCreateDMChannel(gomock.Any(), uid1, uid2).Return(&model.Channel{
+					ID:        uuid.NewV3(uuid.Nil, "c 1-1"),
+					Name:      "dm_" + random.AlphaNumeric(17),
+					ParentID:  dmChannelRootUUID,
+					IsForced:  false,
+					Type:      model.ChannelTypeDM,
+					IsVisible: true,
+				}, true, nil).
 					Times(1)
-
-				repo.EXPECT().
-					CreateChannel(gomock.Any(), gomock.Any(), set.UUIDSetFromArray([]uuid.UUID{uid1, uid2}), model.ChannelTypeDM).
-					Return(&model.Channel{
-						ID:        uuid.NewV3(uuid.Nil, "c 1-1"),
-						Name:      "dm_" + random.AlphaNumeric(17),
-						ParentID:  dmChannelRootUUID,
-						IsForced:  false,
-						Type:      model.ChannelTypeDM,
-						IsVisible: true,
-					}, nil).
-					Times(1)
-
 				_, err := cm.GetDMChannel(context.TODO(), uid1, uid2)
 				assert.NoError(t, err)
 			})
@@ -2274,7 +2255,7 @@ func TestUsecase_GetDMChannelMembers(t *testing.T) {
 				t.Parallel()
 				ctrl := gomock.NewController(t)
 				repo := mock_repository.NewMockChannelRepository(ctrl)
-				cm := initCM(t, repo)
+				cm := newTestUsecase(t, repo)
 
 				id := mustGenerateUUID(uuidVersion)
 				expected := []uuid.UUID{cA, cE}
@@ -2301,7 +2282,7 @@ func TestUsecase_GetDMChannelMembers(t *testing.T) {
 				t.Parallel()
 				ctrl := gomock.NewController(t)
 				repo := mock_repository.NewMockChannelRepository(ctrl)
-				cm := initCM(t, repo)
+				cm := newTestUsecase(t, repo)
 
 				mockErr := errors.New("mock error")
 				repo.EXPECT().
@@ -2333,7 +2314,7 @@ func TestUsecase_GetDMChannelMapping(t *testing.T) {
 		t.Parallel()
 		ctrl := gomock.NewController(t)
 		repo := mock_repository.NewMockChannelRepository(ctrl)
-		cm := initCM(t, repo)
+		cm := newTestUsecase(t, repo)
 
 		repo.EXPECT().
 			GetDirectMessageChannelMapping(gomock.Any(), uid1).
@@ -2379,7 +2360,7 @@ func TestUsecase_GetDMChannelMapping(t *testing.T) {
 		t.Parallel()
 		ctrl := gomock.NewController(t)
 		repo := mock_repository.NewMockChannelRepository(ctrl)
-		cm := initCM(t, repo)
+		cm := newTestUsecase(t, repo)
 
 		mockErr := errors.New("mock error")
 		repo.EXPECT().

@@ -155,13 +155,35 @@ func (m *usecase) ListActivity(ctx context.Context, userID uuid.UUID, opts Activ
 }
 
 func (m *usecase) CreateDM(ctx context.Context, from, to uuid.UUID, content string) (*model.Message, error) {
-	// DMチャンネルを取得
-	ch, err := m.CM.GetDMChannel(ctx, from, to)
-	if err != nil {
-		return nil, err
+	if from == uuid.Nil || to == uuid.Nil {
+		return nil, channel.ErrChannelNotFound
 	}
-
-	return m.create(ctx, ch.ID, from, content)
+	var ch *model.Channel
+	var created bool
+	var result *repository.CreatedMessage
+	attempt := func(ctx context.Context) error {
+		var err error
+		ch, created, err = m.repo.GetOrCreateDMChannel(ctx, from, to)
+		if err != nil {
+			return err
+		}
+		result, err = m.repo.CreateMessage(ctx, from, ch.ID, content)
+		if err != nil {
+			return fmt.Errorf("failed to CreateMessage: %w", err)
+		}
+		return nil
+	}
+	err := m.tx.WithinTransaction(ctx, attempt)
+	if errors.Is(err, repository.ErrDMPairConflict) {
+		err = m.tx.WithinTransaction(ctx, attempt)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to create DM: %w", err)
+	}
+	if created {
+		event.Publish(m.hub, event.ChannelCreatedPayload{ChannelID: ch.ID, Channel: ch, Private: true})
+	}
+	return m.publishCreated(result), nil
 }
 
 func (m *usecase) checkChannel(ctx context.Context, id uuid.UUID) error {

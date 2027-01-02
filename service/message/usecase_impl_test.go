@@ -226,16 +226,16 @@ func TestUsecase_CreateDM(t *testing.T) {
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
 		ctrl := gomock.NewController(t)
-		m, cm, repo, _ := setupM(ctrl)
+		m, repo := setupM(ctrl)
 
 		cid := uuid.NewV3(uuid.Nil, "c1")
 		from := uuid.NewV3(uuid.Nil, "u1")
 		to := uuid.NewV3(uuid.Nil, "u2")
-		cm.EXPECT().GetDMChannel(gomock.Any(), from, to).Return(&model.Channel{ID: cid}, nil).Times(1)
+		repo.MockChannelRepository.EXPECT().GetOrCreateDMChannel(gomock.Any(), from, to).Return(&model.Channel{ID: cid}, true, nil).Times(1)
 		repo.MockMessageRepository.
 			EXPECT().
 			CreateMessage(gomock.Any(), from, cid, content).
-			Return(&model.Message{ID: uuid.NewV3(uuid.Nil, "m1"), UserID: from, ChannelID: cid, Text: content}, nil).
+			Return(&repository.CreatedMessage{Message: &model.Message{ID: uuid.NewV3(uuid.Nil, "m1"), UserID: from, ChannelID: cid, Text: content}}, nil).
 			Times(1)
 
 		msg, err := m.CreateDM(context.TODO(), from, to, content)
@@ -245,7 +245,7 @@ func TestUsecase_CreateDM(t *testing.T) {
 			assert.EqualValues(t, content, msg.Text)
 		}
 
-		// キャッシュに取得
+		// 保存したメッセージを取得
 		repo.MockMessageRepository.
 			EXPECT().
 			GetMessageByID(gomock.Any(), msg.ID).
@@ -259,14 +259,6 @@ func TestUsecase_CreateDM(t *testing.T) {
 			assert.EqualValues(t, content, result.Text)
 		}
 
-		// キャッシュからもう一度
-		result, err = m.Get(context.TODO(), msg.ID)
-		if assert.NoError(t, err) {
-			assert.EqualValues(t, msg.ID, result.ID)
-			assert.EqualValues(t, cid, result.ChannelID)
-			assert.EqualValues(t, from, result.UserID)
-			assert.EqualValues(t, content, result.Text)
-		}
 	})
 }
 
@@ -797,6 +789,10 @@ func TestUsecaseErrorCompatibility(t *testing.T) {
 	repo.MockChannelRepository.EXPECT().GetChannelForShare(ctx, cid).Return(nil, missing)
 	_, err := m.Create(ctx, cid, uid, "hello")
 	assert.ErrorIs(t, err, channel.ErrChannelNotFound)
+	for _, pair := range [][2]uuid.UUID{{uid, uuid.Nil}, {uuid.Nil, uid}} {
+		_, err = m.CreateDM(ctx, pair[0], pair[1], "hello")
+		assert.ErrorIs(t, err, channel.ErrChannelNotFound)
+	}
 	repo.MockMessageRepository.EXPECT().GetMessageByID(ctx, mid).Return(nil, missing)
 	_, err = m.Get(ctx, mid)
 	assert.ErrorIs(t, err, ErrNotFound)

@@ -297,29 +297,28 @@ func (m *usecase) GetDMChannel(ctx context.Context, user1, user2 uuid.UUID) (*mo
 		return nil, ErrChannelNotFound
 	}
 
-	ch, err := m.R.GetDirectMessageChannel(ctx, user1, user2)
-	if err == nil {
-		return ch, nil
-	} else if err != repository.ErrNotFound {
-		return nil, fmt.Errorf("failed to GetDirectMessageChannel: %w", err)
+	var ch *model.Channel
+	var created bool
+	attempt := func(ctx context.Context) error {
+		var err error
+		ch, created, err = m.repo.GetOrCreateDMChannel(ctx, user1, user2)
+		return err
 	}
-
-	// 存在しなかったので作成
-	ch, err = m.R.CreateChannel(ctx, model.Channel{
-		Name:      "dm_" + random.AlphaNumeric(17),
-		IsVisible: true,
-	},
-		set.UUIDSetFromArray([]uuid.UUID{user1, user2}),
-		model.ChannelTypeDM)
+	err := m.tx.WithinTransaction(ctx, attempt)
+	if errors.Is(err, repository.ErrDMPairConflict) {
+		err = m.tx.WithinTransaction(ctx, attempt)
+	}
 	if err != nil {
-		return nil, fmt.Errorf("failed to CreateChannel: %w", err)
+		return nil, fmt.Errorf("failed to GetOrCreateDMChannel: %w", err)
 	}
-	ch.ChildrenID = make([]uuid.UUID, 0)
+	if created {
+		event.Publish(m.hub, event.ChannelCreatedPayload{ChannelID: ch.ID, Channel: snapshotChannel(ch), Private: true})
+	}
 	return ch, nil
 }
 
 func (m *usecase) GetDMChannelMapping(ctx context.Context, userID uuid.UUID) (map[uuid.UUID]uuid.UUID, error) {
-	mappings, err := m.R.GetDirectMessageChannelMapping(ctx, userID)
+	mappings, err := m.repo.GetDirectMessageChannelMapping(ctx, userID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to GetDMChannelMapping: %w", err)
 	}
