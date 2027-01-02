@@ -14,6 +14,6 @@ const (
 	KeyParamChannel       = "paramChannel"
 	KeyParamFile          = "paramFile"
 	KeyParamClipFolder    = "paramClipFolder"
-	KeyRepo               = "_repo"
-	KeyChannelUsecase     = "_cm"
+	KeyUserUsecase        = "_users"
+	KeyChannelUsecase     = "_channels"
 )

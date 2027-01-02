@@ -303,7 +303,7 @@ func (m *fakeMessageUsecase) Get(_ context.Context, id uuid.UUID) (*model.Messag
 
 type notificationDeps struct {
 	repo testutils.EmptyTestRepository
-	cm   *mock_channel.MockUsecase
+	cm   *mock_channel.MockResolver
 	mm   msvc.Usecase
 	fcm  *recordingFCM
 	vm   *viewer.Manager
@@ -322,11 +322,14 @@ func startService(deps notificationDeps) (*hub.Hub, *recordingWriter) {
 	} else {
 		fcmClient = fcm.NewNullClient()
 	}
-	var cm channel.Usecase
+	var cm channel.Resolver
 	if deps.cm != nil {
 		cm = deps.cm
 	}
-	newService(deps.repo, cm, deps.mm, nil, h, zap.NewNop(), fcmClient, writer, deps.vm, testOrigin)
+	if deps.mm == nil {
+		deps.mm = msvc.NewUsecase(deps.repo, testutils.TestTxManager{}, zap.NewNop(), h)
+	}
+	newService(deps.repo, nil, cm, deps.mm, nil, h, zap.NewNop(), fcmClient, writer, deps.vm, testOrigin)
 	return h, writer
 }
 
@@ -366,13 +369,10 @@ func TestMessageCreatedNotification(t *testing.T) {
 			notifyUserID, markUserID, otherUserID := newID(), newID(), newID()
 			m := &model.Message{ID: newID(), UserID: author.ID, ChannelID: chID, Text: "hello"}
 
-			tree := mock_channel.NewMockTree(ctrl)
+			cm := mock_channel.NewMockResolver(ctrl)
 			channelRepo := mock_repository.NewMockChannelRepository(ctrl)
-			channelRepo.EXPECT().GetChannel(gomock.Any(), chID).Return(&model.Channel{ID: chID, Type: model.ChannelTypePublic}, nil)
-			tree.EXPECT().IsForceChannel(chID).Return(false).AnyTimes()
-			tree.EXPECT().GetChannelPath(chID).Return("general").AnyTimes()
-			cm := mock_channel.NewMockUsecase(ctrl)
-			cm.EXPECT().PublicChannelTree(gomock.Any()).Return(tree).AnyTimes()
+			cm.EXPECT().GetChannel(gomock.Any(), chID).Return(&model.Channel{ID: chID, Type: model.ChannelTypePublic}, nil)
+			cm.EXPECT().GetChannelPathFromID(gomock.Any(), chID).Return("general").AnyTimes()
 
 			q := repository.UsersQuery{}.Active().NotBot()
 			userRepo := mock_repository.NewMockUserRepository(ctrl)
@@ -380,7 +380,7 @@ func TestMessageCreatedNotification(t *testing.T) {
 			userRepo.EXPECT().GetUserIDs(gomock.Any(), q.SubscriberAtNotifyLevelOf(chID)).Return([]uuid.UUID{notifyUserID}, nil)
 			userRepo.EXPECT().GetUserIDs(gomock.Any(), q.SubscriberAtMarkLevelOf(chID)).Return([]uuid.UUID{markUserID, author.ID}, nil)
 			msgRepo := mock_repository.NewMockMessageRepository(ctrl)
-			msgRepo.EXPECT().SetMessageUnreads(gomock.Any(), map[uuid.UUID]bool{markUserID: false}, m.ID).Return(nil)
+			msgRepo.EXPECT().SetMessageUnreads(gomock.Any(), map[uuid.UUID]bool{markUserID: false}, m.ID).Return(nil, nil)
 
 			fcmClient := &recordingFCM{}
 			h, writer := startService(notificationDeps{
@@ -430,19 +430,16 @@ func TestMessageCreatedNotification(t *testing.T) {
 			peerID, otherUserID := newID(), newID()
 			m := &model.Message{ID: newID(), UserID: author.ID, ChannelID: chID, Text: "hi"}
 
-			tree := mock_channel.NewMockTree(ctrl)
+			cm := mock_channel.NewMockResolver(ctrl)
 			channelRepo := mock_repository.NewMockChannelRepository(ctrl)
-			channelRepo.EXPECT().GetChannel(gomock.Any(), chID).Return(&model.Channel{ID: chID, Type: model.ChannelTypeDM}, nil)
-			tree.EXPECT().IsForceChannel(chID).Return(false).AnyTimes()
-			cm := mock_channel.NewMockUsecase(ctrl)
-			cm.EXPECT().PublicChannelTree(gomock.Any()).Return(tree).AnyTimes()
+			cm.EXPECT().GetChannel(gomock.Any(), chID).Return(&model.Channel{ID: chID, Type: model.ChannelTypeDM}, nil)
 
 			q := repository.UsersQuery{}.Active().NotBot()
 			userRepo := mock_repository.NewMockUserRepository(ctrl)
 			userRepo.EXPECT().GetUser(gomock.Any(), author.ID, false).Return(author, nil)
 			userRepo.EXPECT().GetUserIDs(gomock.Any(), q.CMemberOf(chID)).Return([]uuid.UUID{author.ID, peerID}, nil)
 			msgRepo := mock_repository.NewMockMessageRepository(ctrl)
-			msgRepo.EXPECT().SetMessageUnreads(gomock.Any(), map[uuid.UUID]bool{peerID: false}, m.ID).Return(nil)
+			msgRepo.EXPECT().SetMessageUnreads(gomock.Any(), map[uuid.UUID]bool{peerID: false}, m.ID).Return(nil, nil)
 
 			fcmClient := &recordingFCM{}
 			h, writer := startService(notificationDeps{
@@ -529,7 +526,7 @@ func TestMessageUpdatedAndDeletedNotification(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				chID := newID()
 				m := &model.Message{ID: newID(), UserID: newID(), ChannelID: chID, Text: "edited"}
-				cm := mock_channel.NewMockUsecase(gomock.NewController(t))
+				cm := mock_channel.NewMockResolver(gomock.NewController(t))
 				cm.EXPECT().GetChannel(gomock.Any(), chID).Return(&model.Channel{ID: chID, Type: tc.channelType}, nil)
 
 				h, writer := startService(notificationDeps{cm: cm})
@@ -673,7 +670,7 @@ func TestChannelCreatedNotification(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			ch := &model.Channel{ID: newID(), Type: model.ChannelTypeDM}
 			u1, u2 := newID(), newID()
-			cm := mock_channel.NewMockUsecase(gomock.NewController(t))
+			cm := mock_channel.NewMockResolver(gomock.NewController(t))
 			cm.EXPECT().GetDMChannelMembers(gomock.Any(), ch.ID).Return([]uuid.UUID{u1, u2}, nil)
 
 			h, writer := startService(notificationDeps{cm: cm})
@@ -731,7 +728,7 @@ func TestChannelUpdatedAndDeletedNotification(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				ch := &model.Channel{ID: newID(), Type: model.ChannelTypeDM}
 				u := newID()
-				cm := mock_channel.NewMockUsecase(gomock.NewController(t))
+				cm := mock_channel.NewMockResolver(gomock.NewController(t))
 				cm.EXPECT().GetDMChannelMembers(gomock.Any(), ch.ID).Return([]uuid.UUID{u}, nil)
 
 				h, writer := startService(notificationDeps{cm: cm})
@@ -1270,19 +1267,15 @@ func TestMessageCreatedThread(t *testing.T) {
 			MockUserRepository:    mock_repository.NewMockUserRepository(ctrl),
 			MockMessageRepository: mock_repository.NewMockMessageRepository(ctrl),
 		}
-		cm := mock_channel.NewMockUsecase(ctrl)
-		tree := mock_channel.NewMockTree(ctrl)
+		cm := mock_channel.NewMockResolver(ctrl)
 
 		parent := uuid.NewV3(uuid.Nil, "parent")
 		thread := uuid.NewV3(uuid.Nil, "thread")
 		mid := uuid.NewV3(uuid.Nil, "mid")
 		m := &model.Message{ID: mid, ChannelID: thread, UserID: author}
-
-		cm.EXPECT().PublicChannelTree(gomock.Any()).Return(tree)
-		tree.EXPECT().IsForceChannel(thread).Return(false)
-		tree.EXPECT().GetChannelPath(parent).Return("general/sub")
+		cm.EXPECT().GetChannelPathFromID(gomock.Any(), parent).Return("general/sub")
 		ch := &model.Channel{ID: thread, ParentID: parent, Name: "discussion", Type: model.ChannelTypeThread}
-		repo.MockChannelRepository.EXPECT().GetChannel(gomock.Any(), thread).Return(ch, nil)
+		cm.EXPECT().GetChannel(gomock.Any(), thread).Return(ch, nil)
 		repo.MockUserRepository.EXPECT().GetUser(gomock.Any(), author, false).Return(&model.User{ID: author, Name: "author", Status: model.UserAccountStatusActive}, nil)
 
 		q := repository.UsersQuery{}.Active().NotBot()
@@ -1297,7 +1290,7 @@ func TestMessageCreatedThread(t *testing.T) {
 		if markExpected {
 			unreads[userID] = false
 		}
-		repo.MockMessageRepository.EXPECT().SetMessageUnreads(gomock.Any(), unreads, mid).Return(nil)
+		repo.MockMessageRepository.EXPECT().SetMessageUnreads(gomock.Any(), unreads, mid).Return(nil, nil)
 
 		h := hub.New()
 		defer h.Close()
@@ -1306,7 +1299,8 @@ func TestMessageCreatedThread(t *testing.T) {
 			vm.SetViewer("viewing", "viewing", userID, thread, viewer.StateMonitoring)
 		}
 		push := &captureFCM{}
-		ns := &Service{repo: repo, cm: cm, logger: zap.NewNop(), fcm: push, vm: vm, messageWriter: &recordingWriter{}}
+		mm := msvc.NewUsecase(repo, testutils.TestTxManager{}, zap.NewNop(), h)
+		ns := &Service{repo: repo, mm: mm, cm: cm, logger: zap.NewNop(), fcm: push, vm: vm, messageWriter: &recordingWriter{}}
 
 		ev := messageCreatedEvent(m, &message.ParseResult{})
 		ev.Fields["thread"] = &model.Thread{ChannelID: thread, Channel: ch, MessageID: uuid.NewV3(uuid.Nil, "parentMessage")}
@@ -1367,18 +1361,14 @@ func TestMessageCreatedThreadParentNotification(t *testing.T) {
 			MockUserRepository:    mock_repository.NewMockUserRepository(ctrl),
 			MockMessageRepository: mock_repository.NewMockMessageRepository(ctrl),
 		}
-		cm := mock_channel.NewMockUsecase(ctrl)
-		tree := mock_channel.NewMockTree(ctrl)
+		cm := mock_channel.NewMockResolver(ctrl)
 
 		thread := uuid.NewV3(uuid.Nil, "thread")
 		parent := uuid.NewV3(uuid.Nil, "parent")
 		m := &model.Message{ID: uuid.NewV3(uuid.Nil, "reply"), UserID: author, ChannelID: thread}
-
-		cm.EXPECT().PublicChannelTree(gomock.Any()).Return(tree)
-		tree.EXPECT().IsForceChannel(thread).Return(false)
-		tree.EXPECT().GetChannelPath(parent).Return("general")
+		cm.EXPECT().GetChannelPathFromID(gomock.Any(), parent).Return("general")
 		ch := &model.Channel{ID: thread, ParentID: parent, Name: "discussion", Type: model.ChannelTypeThread}
-		repo.MockChannelRepository.EXPECT().GetChannel(gomock.Any(), thread).Return(ch, nil)
+		cm.EXPECT().GetChannel(gomock.Any(), thread).Return(ch, nil)
 
 		authorCalls := 1
 		if parentUser.ID == author {
@@ -1397,7 +1387,8 @@ func TestMessageCreatedThreadParentNotification(t *testing.T) {
 		t.Cleanup(h.Close)
 		vm := viewer.NewManager(h)
 		push := &captureFCM{}
-		ns := &Service{repo: repo, cm: cm, logger: zap.NewNop(), fcm: push, vm: vm, messageWriter: &recordingWriter{}}
+		mm := msvc.NewUsecase(repo, testutils.TestTxManager{}, zap.NewNop(), h)
+		ns := &Service{repo: repo, mm: mm, cm: cm, logger: zap.NewNop(), fcm: push, vm: vm, messageWriter: &recordingWriter{}}
 		ev := messageCreatedEvent(m, &message.ParseResult{})
 		ev.Fields["thread"] = &model.Thread{ChannelID: thread, Channel: ch, MessageID: parentMessageID}
 		ev.Fields["is_first_thread_message"] = true
@@ -1412,7 +1403,7 @@ func TestMessageCreatedThreadParentNotification(t *testing.T) {
 		if marked {
 			unreads[parentAuthor.ID] = true
 		}
-		repo.MockMessageRepository.EXPECT().SetMessageUnreads(gomock.Any(), unreads, ev.Fields["message"].(*model.Message).ID).Return(nil)
+		repo.MockMessageRepository.EXPECT().SetMessageUnreads(gomock.Any(), unreads, ev.Fields["message"].(*model.Message).ID).Return(nil, nil)
 
 		messageCreatedHandler(ns, ev)
 

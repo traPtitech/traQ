@@ -6,10 +6,10 @@ import (
 
 	"github.com/labstack/echo/v5"
 
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/consts"
 	"github.com/traPtitech/traQ/router/extension/herror"
 	"github.com/traPtitech/traQ/service/file"
+	userservice "github.com/traPtitech/traQ/service/user"
 	"github.com/traPtitech/traQ/utils/jwt"
 )
 
@@ -50,10 +50,10 @@ func (h *Handlers) GetPublicUserIcon(c *echo.Context) error {
 	username := c.Param("username")
 
 	// ユーザー取得
-	user, err := h.Repo.GetUserByName(c.Request().Context(), username, false)
+	user, err := h.Users.GetByName(c.Request().Context(), username)
 	if err != nil {
 		switch err {
-		case repository.ErrNotFound:
+		case userservice.ErrNotFound:
 			return herror.NotFound()
 		default:
 			return herror.InternalServerError(err)

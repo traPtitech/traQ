@@ -1,16 +1,13 @@
 package v3
 
 import (
-	"context"
 	"net/http"
 	"testing"
 
 	"github.com/gavv/httpexpect/v2"
-	"github.com/gofrs/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/traPtitech/traQ/model"
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/session"
 )
 
@@ -71,17 +68,12 @@ func TestHandlers_GetActivityTimeline(t *testing.T) {
 
 	ch1 := env.CreateChannel(t, rand)
 	ch2 := env.CreateChannel(t, rand)
-	_, _, err := env.Repository.ChangeChannelSubscription(context.TODO(), ch1.ID, repository.ChangeChannelSubscriptionArgs{
-		Subscription: map[uuid.UUID]model.ChannelSubscribeLevel{
-			user.GetID(): model.ChannelSubscribeLevelMarkAndNotify,
-		},
-	})
+	err := env.CM.SetChannelSubscription(t.Context(), user.GetID(), ch1.ID, model.ChannelSubscribeLevelMarkAndNotify)
 	require.NoError(t, err)
 
 	m1 := env.CreateMessage(t, user.GetID(), ch1.ID, "m1")
 	m2 := env.CreateMessage(t, user.GetID(), ch1.ID, "m2")
 	m3 := env.CreateMessage(t, user.GetID(), ch2.ID, "m3")
-
 	dm := env.CreateDMChannel(t, user.GetID(), env.CreateUser(t, rand).GetID())
 	env.CreateMessage(t, user.GetID(), dm.ID, "private")
 

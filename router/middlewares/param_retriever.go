@@ -4,31 +4,26 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/labstack/echo/v5"
 
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/consts"
 	"github.com/traPtitech/traQ/router/extension/herror"
+	"github.com/traPtitech/traQ/service/bot"
 	"github.com/traPtitech/traQ/service/channel"
+	"github.com/traPtitech/traQ/service/clip"
 	"github.com/traPtitech/traQ/service/file"
+	"github.com/traPtitech/traQ/service/oauth2"
+	"github.com/traPtitech/traQ/service/stamp"
+	"github.com/traPtitech/traQ/service/stamppalette"
+	userservice "github.com/traPtitech/traQ/service/user"
+	"github.com/traPtitech/traQ/service/usergroup"
+	"github.com/traPtitech/traQ/service/webhook"
 )
 
-// ParamRetriever リクエストパスパラメータで指定された各種エンティティをrepositoryから取得するミドルウェア
-type ParamRetriever struct {
-	repo repository.Repository
-	cm   channel.Usecase
-	fm   file.Usecase
-}
-
-// NewParamRetriever ParamRetrieverを生成
-func NewParamRetriever(repo repository.Repository, cm channel.Usecase, fm file.Usecase) *ParamRetriever {
-	return &ParamRetriever{repo: repo, cm: cm, fm: fm}
-}
-
-func (pr *ParamRetriever) byString(param string, key string, f func(c *echo.Context, v string) (interface{}, error)) echo.MiddlewareFunc {
+func byString(param string, key string, f func(c *echo.Context, v string) (interface{}, error)) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
 			r, err := f(c, c.Param(param))
 			if err != nil {
-				return pr.error(err)
+				return paramError(err)
 			}
 
 			c.Set(key, r)
@@ -37,8 +32,8 @@ func (pr *ParamRetriever) byString(param string, key string, f func(c *echo.Cont
 	}
 }
 
-func (pr *ParamRetriever) byUUID(param string, key string, f func(c *echo.Context, v uuid.UUID) (interface{}, error)) echo.MiddlewareFunc {
-	return pr.byString(param, key, func(c *echo.Context, v string) (interface{}, error) {
+func byUUID(param string, key string, f func(c *echo.Context, v uuid.UUID) (interface{}, error)) echo.MiddlewareFunc {
+	return byString(param, key, func(c *echo.Context, v string) (interface{}, error) {
 		u, err := uuid.FromString(v)
 		if err != nil || u == uuid.Nil {
 			return nil, herror.NotFound()
@@ -47,7 +42,7 @@ func (pr *ParamRetriever) byUUID(param string, key string, f func(c *echo.Contex
 	})
 }
 
-func (pr *ParamRetriever) checkOnlyByUUID(param string, f func(c *echo.Context, v uuid.UUID) (bool, error)) echo.MiddlewareFunc {
+func checkOnlyByUUID(param string, f func(c *echo.Context, v uuid.UUID) (bool, error)) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
 			v, err := uuid.FromString(c.Param(param))
@@ -57,7 +52,7 @@ func (pr *ParamRetriever) checkOnlyByUUID(param string, f func(c *echo.Context, 
 
 			ok, err := f(c, v)
 			if err != nil {
-				return pr.error(err)
+				return paramError(err)
 			}
 			if !ok {
 				return herror.NotFound()
@@ -68,7 +63,7 @@ func (pr *ParamRetriever) checkOnlyByUUID(param string, f func(c *echo.Context, 
 	}
 }
 
-func (pr *ParamRetriever) error(err error) error {
+func paramError(err error) error {
 	switch err.(type) {
 	case *echo.HTTPError:
 		return err
@@ -76,11 +71,13 @@ func (pr *ParamRetriever) error(err error) error {
 		return err
 	default:
 		switch err {
-		case repository.ErrNotFound:
+		case oauth2.ErrNotFound, userservice.ErrNotFound:
 			return herror.NotFound()
 		case channel.ErrChannelNotFound:
 			return herror.NotFound()
 		case file.ErrNotFound:
+			return herror.NotFound()
+		case usergroup.ErrNotFound, webhook.ErrNotFound, bot.ErrNotFound, clip.ErrNotFound, stamp.ErrNotFound, stamppalette.ErrNotFound:
 			return herror.NotFound()
 		}
 		return herror.InternalServerError(err)
@@ -88,81 +85,76 @@ func (pr *ParamRetriever) error(err error) error {
 }
 
 // GroupID リクエストURLの`groupID`パラメータからGroupを取り出す
-func (pr *ParamRetriever) GroupID() echo.MiddlewareFunc {
-	return pr.byUUID(consts.ParamGroupID, consts.KeyParamGroup, func(c *echo.Context, v uuid.UUID) (interface{}, error) {
-		return pr.repo.GetUserGroup(c.Request().Context(), v)
+func GroupID(groups *usergroup.Usecase) echo.MiddlewareFunc {
+	return byUUID(consts.ParamGroupID, consts.KeyParamGroup, func(c *echo.Context, v uuid.UUID) (interface{}, error) {
+		return groups.Get(c.Request().Context(), v)
 	})
 }
 
 // ClientID リクエストURLの`clientID`パラメータからOAuth2Clientを取り出す
-func (pr *ParamRetriever) ClientID() echo.MiddlewareFunc {
-	return pr.byString(consts.ParamClientID, consts.KeyParamClient, func(c *echo.Context, v string) (interface{}, error) {
-		return pr.repo.GetClient(c.Request().Context(), v)
+func ClientID(clients *oauth2.Usecase) echo.MiddlewareFunc {
+	return byString(consts.ParamClientID, consts.KeyParamClient, func(c *echo.Context, v string) (interface{}, error) {
+		return clients.GetClient(c.Request().Context(), v)
 	})
 }
 
 // BotID リクエストURLの`botID`パラメータからBotを取り出す
-func (pr *ParamRetriever) BotID() echo.MiddlewareFunc {
-	return pr.byUUID(consts.ParamBotID, consts.KeyParamBot, func(c *echo.Context, v uuid.UUID) (interface{}, error) {
-		return pr.repo.GetBotByID(c.Request().Context(), v)
+func BotID(bots *bot.Usecase) echo.MiddlewareFunc {
+	return byUUID(consts.ParamBotID, consts.KeyParamBot, func(c *echo.Context, v uuid.UUID) (interface{}, error) {
+		return bots.Get(c.Request().Context(), v)
 	})
 }
 
 // ChannelID リクエストURLの`channelID`パラメータからChannelを取り出す
-func (pr *ParamRetriever) ChannelID() echo.MiddlewareFunc {
-	return pr.byUUID(consts.ParamChannelID, consts.KeyParamChannel, func(c *echo.Context, v uuid.UUID) (interface{}, error) {
-		return pr.cm.GetChannel(c.Request().Context(), v)
+func ChannelID(channels channel.Usecase) echo.MiddlewareFunc {
+	return byUUID(consts.ParamChannelID, consts.KeyParamChannel, func(c *echo.Context, v uuid.UUID) (interface{}, error) {
+		return channels.GetChannel(c.Request().Context(), v)
 	})
 }
 
 // FileID リクエストURLの`fileID`パラメータからFileを取り出す
-func (pr *ParamRetriever) FileID() echo.MiddlewareFunc {
-	return pr.byUUID(consts.ParamFileID, consts.KeyParamFile, func(c *echo.Context, v uuid.UUID) (interface{}, error) {
-		return pr.fm.Get(c.Request().Context(), v)
+func FileID(files file.Usecase) echo.MiddlewareFunc {
+	return byUUID(consts.ParamFileID, consts.KeyParamFile, func(c *echo.Context, v uuid.UUID) (interface{}, error) {
+		return files.Get(c.Request().Context(), v)
 	})
 }
 
-// WebhookID リクエストURLの`webhookID`パラメータからBotを取り出す
-func (pr *ParamRetriever) WebhookID() echo.MiddlewareFunc {
-	return pr.byUUID(consts.ParamWebhookID, consts.KeyParamWebhook, func(c *echo.Context, v uuid.UUID) (interface{}, error) {
-		return pr.repo.GetWebhook(c.Request().Context(), v)
+// WebhookID リクエストURLの`webhookID`パラメータからWebhookを取り出す
+func WebhookID(webhooks *webhook.Usecase) echo.MiddlewareFunc {
+	return byUUID(consts.ParamWebhookID, consts.KeyParamWebhook, func(c *echo.Context, v uuid.UUID) (interface{}, error) {
+		return webhooks.Get(c.Request().Context(), v)
 	})
 }
 
 // StampID リクエストURLの`stampID`パラメータからStampを取り出します
-func (pr *ParamRetriever) StampID(checkOnly bool) echo.MiddlewareFunc {
+func StampID(stamps *stamp.Usecase, checkOnly bool) echo.MiddlewareFunc {
 	if checkOnly {
-		return pr.checkOnlyByUUID(consts.ParamStampID, func(c *echo.Context, v uuid.UUID) (bool, error) {
-			return pr.repo.StampExists(c.Request().Context(), v)
+		return checkOnlyByUUID(consts.ParamStampID, func(c *echo.Context, v uuid.UUID) (bool, error) {
+			return stamps.Exists(c.Request().Context(), v)
 		})
 	}
-	return pr.byUUID(consts.ParamStampID, consts.KeyParamStamp, func(c *echo.Context, v uuid.UUID) (interface{}, error) {
-		return pr.repo.GetStamp(c.Request().Context(), v)
+	return byUUID(consts.ParamStampID, consts.KeyParamStamp, func(c *echo.Context, v uuid.UUID) (interface{}, error) {
+		return stamps.Get(c.Request().Context(), v)
 	})
 }
 
 // StampPalettesID リクエストURLの`paletteID`パラメータからStampPaletteを取り出す
-func (pr *ParamRetriever) StampPalettesID() echo.MiddlewareFunc {
-	return pr.byUUID(consts.ParamStampPaletteID, consts.KeyParamStampPalette, func(c *echo.Context, v uuid.UUID) (interface{}, error) {
-		return pr.repo.GetStampPalette(c.Request().Context(), v)
+func StampPalettesID(palettes *stamppalette.Usecase) echo.MiddlewareFunc {
+	return byUUID(consts.ParamStampPaletteID, consts.KeyParamStampPalette, func(c *echo.Context, v uuid.UUID) (interface{}, error) {
+		return palettes.Get(c.Request().Context(), v)
 	})
 }
 
 // UserID リクエストURLの`userID`パラメータからUserを取り出す
-func (pr *ParamRetriever) UserID(checkOnly bool) echo.MiddlewareFunc {
-	if checkOnly {
-		return pr.checkOnlyByUUID(consts.ParamUserID, func(c *echo.Context, v uuid.UUID) (bool, error) {
-			return pr.repo.UserExists(c.Request().Context(), v)
-		})
-	}
-	return pr.byUUID(consts.ParamUserID, consts.KeyParamUser, func(c *echo.Context, v uuid.UUID) (interface{}, error) {
-		return pr.repo.GetUser(c.Request().Context(), v, true)
+func UserID(users *userservice.Usecase) echo.MiddlewareFunc {
+	return byUUID(consts.ParamUserID, consts.KeyParamUser, func(c *echo.Context, v uuid.UUID) (interface{}, error) {
+		return users.GetWithProfile(c.Request().Context(), v)
 	})
 }
 
 // ClipFolderID リクエストURLの`folderID`パラメータからClipFolderを取り出す
-func (pr *ParamRetriever) ClipFolderID() echo.MiddlewareFunc {
-	return pr.byUUID(consts.ParamClipFolderID, consts.KeyParamClipFolder, func(c *echo.Context, v uuid.UUID) (interface{}, error) {
-		return pr.repo.GetClipFolder(c.Request().Context(), v)
+func ClipFolderID(clips *clip.Usecase) echo.MiddlewareFunc {
+	return byUUID(consts.ParamClipFolderID, consts.KeyParamClipFolder, func(c *echo.Context, v uuid.UUID) (interface{}, error) {
+		return clips.GetFolder(c.Request().Context(), v)
 	})
 }
