@@ -127,11 +127,21 @@ func (r *Repository) DeleteSessionByToken(ctx context.Context, token string) err
 	return nil
 }
 
-func (r *Repository) DeleteSessionsByUserID(ctx context.Context, userID uuid.UUID) error {
+// 自動更新と全失効はユーザー行、セッション行の順でロックする。ユーザー単位の
+// 走査中に更新後のトークンが走査済みの範囲に挿入されるのを防ぐ。
+func (r *Repository) LockSessionOwner(ctx context.Context, userID uuid.UUID) error {
 	tx, err := r.requireTx(ctx)
 	if err != nil {
 		return err
 	}
+	return forUpdate(tx).Select("id").Where("id = ?", userID).Find(&model.User{}).Error
+}
+
+func (r *Repository) DeleteSessionsByUserID(ctx context.Context, userID uuid.UUID) error {
+	if err := r.LockSessionOwner(ctx, userID); err != nil {
+		return err
+	}
+	tx := r.dbFor(ctx)
 	var tokens []string
 	if err := forUpdate(tx).Model(&model.SessionRecord{}).Where("user_id = ?", userID).Pluck("token", &tokens).Error; err != nil {
 		return err

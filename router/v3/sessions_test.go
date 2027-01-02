@@ -195,6 +195,15 @@ func TestHandlers_Logout(t *testing.T) {
 			Status(http.StatusNoContent)
 	})
 
+	t.Run("stale cookie", func(t *testing.T) {
+		t.Parallel()
+		env.R(t).POST(path).
+			WithCookie(session.CookieName, "stale").
+			Expect().
+			Status(http.StatusNoContent).
+			Cookie(session.CookieName).Value().IsEmpty()
+	})
+
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)

@@ -1,6 +1,7 @@
 package session
 
 import (
+	"errors"
 	"net/http"
 	"time"
 
@@ -33,6 +34,11 @@ func Get(c *echo.Context, s *session.Usecase) (*session.Session, error) {
 		return nil, nil
 	}
 	current, renewed, err := s.ResumeSession(c.Request().Context(), t)
+	if errors.Is(err, session.ErrSessionNotFound) {
+		// 並行リクエストが発行した新しい Cookie を消さず、このリクエストでは旧トークンを使わない。
+		c.Set(tokenKey, "")
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -45,11 +51,24 @@ func Get(c *echo.Context, s *session.Usecase) (*session.Session, error) {
 }
 
 func Renew(c *echo.Context, s *session.Usecase, userID uuid.UUID) error {
-	next, err := s.RenewSession(c.Request().Context(), token(c), userID)
+	next, err := s.Login(c.Request().Context(), token(c), userID)
 	if err != nil {
 		return err
 	}
 	setCookie(c, next.Token())
+	return nil
+}
+
+// Logout は明示的なログアウトなので、旧トークンが既に失効していても Cookie を削除する。
+func Logout(c *echo.Context, s *session.Usecase, all bool) error {
+	t := token(c)
+	if t == "" {
+		return nil
+	}
+	if err := s.Logout(c.Request().Context(), t, all); err != nil {
+		return err
+	}
+	Clear(c)
 	return nil
 }
 

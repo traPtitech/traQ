@@ -1,16 +1,22 @@
 package session
 
 import (
+	"context"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/labstack/echo/v5"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/traPtitech/traQ/model"
+	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/service/session"
 	"github.com/traPtitech/traQ/testutils"
 )
@@ -22,6 +28,110 @@ func request(token string) (*echo.Context, *httptest.ResponseRecorder) {
 	}
 	res := httptest.NewRecorder()
 	return echo.New().NewContext(req, res), res
+}
+
+type delayedSessionRead struct {
+	repository.SessionRepository
+	beforeLock bool
+	resume     chan struct{}
+}
+
+func (r delayedSessionRead) GetSessionByToken(ctx context.Context, token string) (*model.SessionRecord, error) {
+	if !r.beforeLock {
+		<-r.resume
+	}
+	record, err := r.SessionRepository.GetSessionByToken(ctx, token)
+	if r.beforeLock {
+		<-r.resume
+	}
+	return record, err
+}
+
+func TestConcurrentSessionRenewal(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		beforeLock bool
+	}{
+		{"missing on lookup", false},
+		{"missing on lock", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				repo := testutils.NewTestRepository()
+				tx := &testutils.TransactionManager{}
+				store := session.NewUsecase(repo, tx)
+				userID := uuid.Must(uuid.NewV7())
+				old, err := store.IssueSession(t.Context(), userID, nil)
+				require.NoError(t, err)
+				time.Sleep(15 * 24 * time.Hour)
+
+				winner, success := request(old.Token())
+				loser, stale := request(old.Token())
+				resume := make(chan struct{})
+				delayed := session.NewUsecase(delayedSessionRead{repo, tc.beforeLock, resume}, tx)
+				go func() {
+					current, err := Get(loser, delayed)
+					assert.NoError(t, err)
+					assert.Nil(t, current)
+				}()
+				synctest.Wait()
+				current, err := Get(winner, store)
+				close(resume)
+				synctest.Wait()
+				require.NoError(t, err)
+				require.NotNil(t, current)
+				require.NotEqual(t, old.Token(), current.Token())
+				require.Empty(t, token(loser))
+
+				u := &url.URL{Scheme: "https", Host: "example.com", Path: "/"}
+				for _, order := range [][]*http.Response{
+					{stale.Result(), success.Result()},
+					{success.Result(), stale.Result()},
+				} {
+					jar, err := cookiejar.New(nil)
+					require.NoError(t, err)
+					jar.SetCookies(u, winner.Request().Cookies())
+					for _, response := range order {
+						jar.SetCookies(u, response.Cookies())
+					}
+					cookies := jar.Cookies(u)
+					require.Len(t, cookies, 1)
+					require.Equal(t, current.Token(), cookies[0].Value)
+					next, _ := request(cookies[0].Value)
+					active, err := Get(next, store)
+					require.NoError(t, err)
+					require.NotNil(t, active)
+					require.Equal(t, userID, active.UserID())
+				}
+				require.Empty(t, stale.Result().Cookies())
+			})
+		})
+	}
+}
+
+func TestLoginWithStaleCookie(t *testing.T) {
+	for _, lookup := range []bool{false, true} {
+		store := session.NewUsecase(testutils.NewTestRepository(), &testutils.TransactionManager{})
+		c, res := request("stale")
+		if lookup {
+			current, err := Get(c, store)
+			require.NoError(t, err)
+			require.Nil(t, current)
+			require.Empty(t, token(c))
+			require.Empty(t, res.Header().Values("Set-Cookie"))
+		}
+		userID := uuid.Must(uuid.NewV7())
+		require.NoError(t, Renew(c, store, userID))
+		cookies := res.Result().Cookies()
+		require.Len(t, cookies, 1)
+		require.NotEmpty(t, cookies[0].Value)
+		require.NotEqual(t, "stale", cookies[0].Value)
+		require.Equal(t, token(c), cookies[0].Value)
+		current, err := Get(c, store)
+		require.NoError(t, err)
+		require.NotNil(t, current)
+		require.Equal(t, userID, current.UserID())
+	}
 }
 
 func TestSessionCookie(t *testing.T) {

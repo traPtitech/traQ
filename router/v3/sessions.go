@@ -76,21 +76,8 @@ func (h *Handlers) Login(c *echo.Context) error {
 
 // Logout POST /logout
 func (h *Handlers) Logout(c *echo.Context) error {
-	sess, err := session.Get(c, h.Sessions)
-	if err != nil {
+	if err := session.Logout(c, h.Sessions, isTrue(c.QueryParam("all"))); err != nil {
 		return herror.InternalServerError(err)
-	}
-	if sess != nil {
-		ctx := c.Request().Context()
-		if isTrue(c.QueryParam("all")) && sess.LoggedIn() {
-			err = h.Sessions.RevokeSessionsByUserID(ctx, sess.UserID())
-		} else {
-			err = h.Sessions.RevokeSessionByToken(ctx, sess.Token())
-		}
-		if err != nil {
-			return herror.InternalServerError(err)
-		}
-		session.Clear(c)
 	}
 
 	if redirect := c.QueryParam("redirect"); len(redirect) > 0 {

@@ -3,9 +3,13 @@ package testutils
 import (
 	"context"
 
+	"github.com/gofrs/uuid"
+
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
 )
+
+func (*TestRepository) LockSessionOwner(context.Context, uuid.UUID) error { return nil }
 
 func (r *TestRepository) CreateSession(_ context.Context, record *model.SessionRecord) error {
 	r.sessions.Store(record.Token, *record)

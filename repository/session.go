@@ -9,6 +9,7 @@ import (
 )
 
 type SessionRepository interface {
+	LockSessionOwner(ctx context.Context, userID uuid.UUID) error
 	GetSessionByToken(ctx context.Context, token string) (*model.SessionRecord, error)
 	GetSessionByTokenForUpdate(ctx context.Context, token string) (*model.SessionRecord, error)
 	GetSessionByRefID(ctx context.Context, refID uuid.UUID) (*model.SessionRecord, error)
