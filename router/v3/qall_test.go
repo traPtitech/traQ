@@ -3,6 +3,8 @@ package v3
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/binary"
 	"io"
 	"mime/multipart"
@@ -15,7 +17,9 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/livekit/protocol/auth"
 	"github.com/livekit/protocol/livekit"
+	"github.com/livekit/protocol/webhook"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
@@ -338,6 +342,83 @@ func TestHandlers_PlaySoundboardItem_KnownOnlyToLiveKit(t *testing.T) {
 				JSON().Object().Value("message").IsEqual(want.message)
 		})
 	}
+}
+
+func TestHandlers_PlaySoundboardItem_NotAPublicChannel(t *testing.T) {
+	t.Parallel()
+
+	env := Setup(t, common1)
+	user := env.CreateUser(t, rand)
+	roomID := uuid.Must(uuid.NewV4())
+	env.LiveKit.addRoom(roomID.String(), "", &livekit.ParticipantInfo{
+		Identity: user.GetID().String() + "_" + uuid.Must(uuid.NewV7()).String(),
+		State:    livekit.ParticipantInfo_ACTIVE,
+	})
+
+	env.R(t).POST("/api/v3/qall/soundboard/play").
+		WithCookie(session.CookieName, env.S(t, user.GetID())).
+		WithJSON(map[string]string{"soundId": uuid.Must(uuid.NewV7()).String(), "roomId": roomID.String()}).
+		Expect().
+		Status(http.StatusNotFound).
+		JSON().Object().Value("message").IsEqual("channel not found")
+}
+
+func TestHandlers_LiveKitWebhook(t *testing.T) {
+	t.Parallel()
+
+	env := Setup(t, common1)
+	roomID := env.CreateChannel(t, rand).ID.String()
+	env.R(t).GET("/api/v3/qall/token").
+		WithCookie(session.CookieName, env.S(t, env.CreateUser(t, rand).GetID())).
+		WithQuery("roomId", roomID).
+		Expect().
+		Status(http.StatusOK)
+	room := env.LiveKit.room(roomID)
+	before, after := &livekit.ParticipantInfo{Sid: "PA_1", Identity: "a"}, &livekit.ParticipantInfo{Sid: "PA_2", Identity: "a"}
+
+	postWebhook(t, env, &livekit.WebhookEvent{Event: webhook.EventParticipantJoined, Room: room, Participant: before})
+	postWebhook(t, env, &livekit.WebhookEvent{Event: webhook.EventParticipantJoined, Room: room, Participant: after})
+	postWebhook(t, env, &livekit.WebhookEvent{Event: webhook.EventParticipantLeft, Room: room, Participant: before})
+	require.Len(t, env.QallRepo.GetRoomState(roomID).Participants, 1)
+	postWebhook(t, env, &livekit.WebhookEvent{Event: webhook.EventParticipantLeft, Room: room, Participant: after})
+	require.Empty(t, env.QallRepo.GetRoomState(roomID).Participants)
+}
+
+func TestHandlers_LiveKitWebhook_FinishesARoomNobodyJoined(t *testing.T) {
+	t.Parallel()
+
+	env := Setup(t, common1)
+	roomID := env.CreateChannel(t, rand).ID.String()
+	env.R(t).GET("/api/v3/qall/token").
+		WithCookie(session.CookieName, env.S(t, env.CreateUser(t, rand).GetID())).
+		WithQuery("roomId", roomID).
+		Expect().
+		Status(http.StatusOK)
+	room := env.LiveKit.room(roomID)
+	require.NotNil(t, env.QallRepo.GetRoomState(roomID))
+
+	postWebhook(t, env, &livekit.WebhookEvent{Event: webhook.EventRoomFinished, Room: &livekit.Room{Sid: "RM_before", Name: roomID}})
+	require.NotNil(t, env.QallRepo.GetRoomState(roomID))
+	postWebhook(t, env, &livekit.WebhookEvent{Event: webhook.EventRoomFinished, Room: room})
+	require.Nil(t, env.QallRepo.GetRoomState(roomID))
+}
+
+func postWebhook(t *testing.T, env *Env, event *livekit.WebhookEvent) {
+	t.Helper()
+	body, err := protojson.Marshal(event)
+	require.NoError(t, err)
+	sum := sha256.Sum256(body)
+	token, err := auth.NewAccessToken("key", "secret-secret-secret-secret-secret").
+		SetSha256(base64.StdEncoding.EncodeToString(sum[:])).
+		ToJWT()
+	require.NoError(t, err)
+
+	env.R(t).POST("/api/v3/qall/webhook").
+		WithHeader("Authorization", token).
+		WithHeader("Content-Type", "application/webhook+json").
+		WithBytes(body).
+		Expect().
+		Status(http.StatusOK)
 }
 
 func TestHandlers_PlaySoundboardItem_NameOfAnotherUser(t *testing.T) {

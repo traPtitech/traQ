@@ -49,6 +49,9 @@ type RoomWithParticipants struct {
 
 	// RoomID ルームのID
 	RoomID uuid.UUID `json:"roomId"`
+
+	// SID LiveKitがルームを作るたびに振るID
+	SID string `json:"-"`
 }
 
 // RoomStateManager はQallルーム状態を管理するインターフェース
@@ -66,7 +69,7 @@ type RoomStateManager interface {
 	UpdateParticipant(roomID string, participant *livekit.ParticipantInfo)
 
 	// RemoveParticipant ルームから参加者を削除
-	RemoveParticipant(roomID string, participantID string)
+	RemoveParticipant(roomID string, participant *livekit.ParticipantInfo)
 
 	// GetRoomsWithParticipantsByLiveKitServerAndSave LiveKitサーバーからルーム状態を取得して保存
 	GetRoomsWithParticipantsByLiveKitServerAndSave(ctx context.Context) error
@@ -79,6 +82,9 @@ type RoomStateManager interface {
 
 	// RemoveRoomState ルーム状態を削除
 	RemoveRoomState(roomID string)
+
+	// FinishRoomState 終了したルームの状態を削除。同じIDで作り直したルームは残す
+	FinishRoomState(room *livekit.Room)
 
 	// GetRoomsByLiveKitServer LiveKitサーバーからルーム一覧を取得
 	GetRoomsByLiveKitServer(ctx context.Context) (*livekit.ListRoomsResponse, error)

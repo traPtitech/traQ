@@ -130,7 +130,7 @@ func (m *soundboardManager) DeleteSoundboardItem(ctx context.Context, soundID uu
 const mp3PaddingSeconds = 0.15
 
 // checkAudioDuration は拡張子(ext)に基づいて対応ライブラリを使い、秒数をチェックする
-// mp3 / wav / ogg に対応し、それ以外は "we only support mp3, wav, ogg" エラー
+// mp3 / wav / Ogg Vorbis に対応し、それ以外はエラー
 func checkAudioDuration(fileBytes []byte, contentType string, maxSeconds float64) error {
 	switch contentType {
 	case "audio/mpeg", "audio/mp3":
@@ -164,7 +164,7 @@ func checkAudioDuration(fileBytes []byte, contentType string, maxSeconds float64
 		return nil
 
 	default:
-		return errors.New("we only support .mp3, .wav, .ogg")
+		return errors.New("we only support mp3, wav, and Ogg Vorbis")
 	}
 }
 

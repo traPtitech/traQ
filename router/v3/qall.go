@@ -240,6 +240,10 @@ func (h *Handlers) PlaySoundboardItem(c *echo.Context) error {
 	ctx, cancel := context.WithTimeout(c.Request().Context(), 10*time.Second)
 	defer cancel()
 
+	if !h.ChannelManager.IsPublicChannel(ctx, roomID) {
+		return herror.NotFound("channel not found")
+	}
+
 	userID := getRequestUserID(c)
 	isParticipant, err := h.isRoomParticipant(ctx, roomID, userID)
 	if err != nil {
@@ -524,7 +528,7 @@ func (h *Handlers) GetLiveKitToken(c *echo.Context) error {
 			return herror.InternalServerError(err)
 		}
 		lkclient := lksdk.NewRoomServiceClient(h.LiveKitHost, h.LiveKitAPIKey, h.LiveKitAPISecret)
-		_, err = lkclient.CreateRoom(c.Request().Context(), &livekit.CreateRoomRequest{
+		created, err := lkclient.CreateRoom(c.Request().Context(), &livekit.CreateRoomRequest{
 			Name:     roomID.String(),
 			Metadata: string(metadataStr),
 		})
@@ -538,6 +542,7 @@ func (h *Handlers) GetLiveKitToken(c *echo.Context) error {
 			Metadata:     &emptyMetadata,
 			RoomID:       roomID,
 			Participants: []qall.Participant{},
+			SID:          created.Sid,
 		}
 		h.QallRepo.AddRoomState(roomWithParticipants)
 	}
@@ -563,7 +568,7 @@ func (h *Handlers) LiveKitWebhook(c *echo.Context) error {
 	case webhook.EventRoomFinished:
 		h.Logger.Info("Room finished", zap.String("room", event.Room.Name))
 		// ルーム状態を削除
-		h.QallRepo.RemoveRoomState(event.Room.Name)
+		h.QallRepo.FinishRoomState(event.Room)
 
 	case webhook.EventParticipantJoined:
 		h.Logger.Info("Participant joined",
@@ -579,7 +584,7 @@ func (h *Handlers) LiveKitWebhook(c *echo.Context) error {
 			zap.String("participant", event.Participant.Identity),
 			zap.String("name", event.Participant.Name))
 		// 参加者を削除
-		h.QallRepo.RemoveParticipant(event.Room.Name, event.Participant.Identity)
+		h.QallRepo.RemoveParticipant(event.Room.Name, event.Participant)
 
 	default:
 		h.Logger.Info("Unhandled webhook event", zap.String("event", string(event.Event)))
