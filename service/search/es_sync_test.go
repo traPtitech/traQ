@@ -38,7 +38,7 @@ func TestEsEngine_convertMessageCreated_IsPublic(t *testing.T) {
 				Text:      "test",
 			}
 
-			cm := mock_channel.NewMockUsecase(gomock.NewController(t))
+			cm := mock_channel.NewMockResolver(gomock.NewController(t))
 			cm.EXPECT().
 				GetChannel(gomock.Any(), m.ChannelID).
 				Return(&model.Channel{ID: m.ChannelID, Type: tt.channelType}, nil)
@@ -60,7 +60,7 @@ func TestEsEngine_convertMessageCreated_IsPublic(t *testing.T) {
 			Text:      "test",
 		}
 
-		cm := mock_channel.NewMockUsecase(gomock.NewController(t))
+		cm := mock_channel.NewMockResolver(gomock.NewController(t))
 		cm.EXPECT().
 			GetChannel(gomock.Any(), m.ChannelID).
 			Return(nil, channel.ErrChannelNotFound)

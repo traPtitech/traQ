@@ -44,7 +44,7 @@ type ESEngineConfig struct {
 type esEngine struct {
 	client *elasticsearch.Client
 	mm     message.Usecase
-	cm     channel.Usecase
+	cm     channel.Resolver
 	repo   repository.Repository
 	l      *zap.Logger
 	done   chan<- struct{}
@@ -178,7 +178,7 @@ var esSetting = m{
 }
 
 // NewESEngine Elasticsearch検索エンジンを生成します
-func NewESEngine(mm message.Usecase, cm channel.Usecase, repo repository.Repository, logger *zap.Logger, config ESEngineConfig) (Engine, error) {
+func NewESEngine(mm message.Usecase, cm channel.Resolver, repo repository.Repository, logger *zap.Logger, config ESEngineConfig) (Engine, error) {
 	// esクライアント作成
 	client, err := elasticsearch.NewClient(elasticsearch.Config{
 		Addresses: []string{config.URL},

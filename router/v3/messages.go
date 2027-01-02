@@ -10,10 +10,9 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/labstack/echo/v5"
 
-	"github.com/traPtitech/traQ/model"
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/consts"
 	"github.com/traPtitech/traQ/router/extension/herror"
+	"github.com/traPtitech/traQ/service/channel"
 	"github.com/traPtitech/traQ/service/message"
 	"github.com/traPtitech/traQ/service/search"
 	"github.com/traPtitech/traQ/utils/optional"
@@ -34,7 +33,7 @@ func (q DeleteStampsQuery) Validate() error {
 func (h *Handlers) GetMyUnreadChannels(c *echo.Context) error {
 	userID := getRequestUserID(c)
 
-	list, err := h.Repo.GetUserUnreadChannels(c.Request().Context(), userID)
+	list, err := h.ChannelUsecase.GetUserUnreadChannels(c.Request().Context(), userID)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -82,27 +81,10 @@ func (h *Handlers) ReadChannel(c *echo.Context) error {
 		return herror.BadRequest(err)
 	}
 
-	if until.Valid {
-		accessible, err := h.ChannelUsecase.IsChannelAccessibleToUser(ctx, userID, channelID)
-		if err != nil {
-			return herror.InternalServerError(err)
-		}
-
-		if !accessible {
+	if err := h.ChannelUsecase.ReadChannel(ctx, channel.ReadChannelQuery{UserID: userID, ChannelID: channelID, Until: until}); err != nil {
+		if errors.Is(err, channel.ErrChannelNotFound) {
 			return herror.NotFound()
 		}
-	}
-
-	err = h.Repo.ReadChannel(ctx, repository.ReadChannelQuery{
-		UserID:    userID,
-		ChannelID: channelID,
-		Until:     until,
-	})
-	if err != nil {
-		if errors.Is(err, repository.ErrNotFound) {
-			return herror.NotFound()
-		}
-
 		return herror.InternalServerError(err)
 	}
 
@@ -226,8 +208,8 @@ func (h *Handlers) EditMessage(c *echo.Context) error {
 	}
 
 	if err := h.MessageUsecase.Edit(ctx, m.ID, req.Content); err != nil {
-		switch err {
-		case message.ErrChannelArchived:
+		switch {
+		case errors.Is(err, message.ErrChannelArchived):
 			return herror.BadRequest("the channel of this message has been archived")
 		default:
 			return herror.InternalServerError(err)
@@ -245,51 +227,17 @@ func (h *Handlers) DeleteMessage(c *echo.Context) error {
 		return err
 	}
 
-	if muid := m.UserID; muid != userID {
-		mUser, err := h.Repo.GetUser(ctx, muid, false)
-		if err != nil {
-			return herror.InternalServerError(err)
-		}
-
-		switch mUser.GetUserType() {
-		case model.UserTypeHuman:
-			return herror.Forbidden("you are not allowed to delete this message")
-		case model.UserTypeBot:
-			// BOTのメッセージの削除権限の確認
-			wh, err := h.Repo.GetBotByBotUserID(ctx, mUser.GetID())
-			if err != nil {
-				switch err {
-				case repository.ErrNotFound: // deleted bot
-					return herror.Forbidden("you are not allowed to delete this message")
-				default:
-					return herror.InternalServerError(err)
-				}
-			}
-
-			if wh.CreatorID != userID {
-				return herror.Forbidden("you are not allowed to delete this message")
-			}
-		case model.UserTypeWebhook:
-			// Webhookのメッセージの削除権限の確認
-			wh, err := h.Repo.GetWebhookByBotUserID(ctx, mUser.GetID())
-			if err != nil {
-				switch err {
-				case repository.ErrNotFound: // deleted webhook
-					return herror.Forbidden("you are not allowed to delete this message")
-				default:
-					return herror.InternalServerError(err)
-				}
-			}
-
-			if wh.GetCreatorID() != userID {
-				return herror.Forbidden("you are not allowed to delete this message")
-			}
-		}
+	allowed, err := h.MessageUsecase.CanDelete(ctx, m.UserID, userID)
+	if err != nil {
+		return herror.InternalServerError(err)
+	}
+	if !allowed {
+		return herror.Forbidden("you are not allowed to delete this message")
 	}
 
 	if err := h.MessageUsecase.Delete(ctx, m.ID); err != nil {
-		switch err {
-		case message.ErrChannelArchived:
+		switch {
+		case errors.Is(err, message.ErrChannelArchived):
 			return herror.BadRequest("the channel of this message has been archived")
 		default:
 			return herror.InternalServerError(err)
@@ -319,12 +267,12 @@ func (h *Handlers) CreatePin(c *echo.Context) error {
 	}
 	p, err := h.MessageUsecase.Pin(ctx, m.ID, getRequestUserID(c))
 	if err != nil {
-		switch err {
-		case message.ErrAlreadyExists:
+		switch {
+		case errors.Is(err, message.ErrAlreadyExists):
 			return herror.BadRequest("this message has already been pinned")
-		case message.ErrChannelArchived:
+		case errors.Is(err, message.ErrChannelArchived):
 			return herror.BadRequest("the channel of this message has been archived")
-		case message.ErrPinLimitExceeded:
+		case errors.Is(err, message.ErrPinLimitExceeded):
 			return herror.BadRequest(fmt.Sprintf("cannot pin more than %d messages", message.PinLimit))
 		default:
 			return herror.InternalServerError(err)
@@ -341,10 +289,10 @@ func (h *Handlers) RemovePin(c *echo.Context) error {
 		return err
 	}
 	if err := h.MessageUsecase.Unpin(ctx, m.ID, getRequestUserID(c)); err != nil {
-		switch err {
-		case message.ErrNotFound:
+		switch {
+		case errors.Is(err, message.ErrNotFound):
 			return herror.NotFound("pin was not found")
-		case message.ErrChannelArchived:
+		case errors.Is(err, message.ErrChannelArchived):
 			return herror.BadRequest("the channel of this message has been archived")
 		default:
 			return herror.InternalServerError(err)
@@ -394,8 +342,8 @@ func (h *Handlers) AddMessageStamp(c *echo.Context) error {
 
 	// スタンプをメッセージに押す
 	if _, err := h.MessageUsecase.AddStamps(ctx, m.ID, stampID, userID, req.Count); err != nil {
-		switch err {
-		case message.ErrChannelArchived:
+		switch {
+		case errors.Is(err, message.ErrChannelArchived):
 			return herror.BadRequest("the channel of this message has been archived")
 		default:
 			return herror.InternalServerError(err)
@@ -423,10 +371,10 @@ func (h *Handlers) RemoveMessageStamp(c *echo.Context) error {
 
 	// スタンプをメッセージから削除
 	if err := h.MessageUsecase.RemoveStamps(ctx, m.ID, stampID, userID, q.UserIDs); err != nil {
-		switch err {
-		case message.ErrChannelArchived:
+		switch {
+		case errors.Is(err, message.ErrChannelArchived):
 			return herror.BadRequest("the channel of this message has been archived")
-		case message.ErrForbiddenRemoveStamp:
+		case errors.Is(err, message.ErrForbiddenRemoveStamp):
 			return herror.Forbidden("you are not allowed to remove this stamp")
 		default:
 			return herror.InternalServerError(err)
@@ -444,7 +392,7 @@ func (h *Handlers) GetMessageClips(c *echo.Context) error {
 	}
 	userID := getRequestUserID(c)
 
-	clips, err := h.Repo.GetMessageClips(c.Request().Context(), userID, m.ID)
+	clips, err := h.ClipUsecase.ListMessageClips(c.Request().Context(), userID, m.ID)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -492,8 +440,8 @@ func (h *Handlers) PostMessage(c *echo.Context) error {
 
 	m, err := h.MessageUsecase.Create(ctx, ch.ID, userID, req.Content)
 	if err != nil {
-		switch err {
-		case message.ErrChannelArchived:
+		switch {
+		case errors.Is(err, message.ErrChannelArchived):
 			return herror.BadRequest("this channel has been archived")
 		default:
 			return herror.InternalServerError(err)

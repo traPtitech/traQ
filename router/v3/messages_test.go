@@ -14,6 +14,7 @@ import (
 
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/router/session"
+	channelsvc "github.com/traPtitech/traQ/service/channel"
 	mutil "github.com/traPtitech/traQ/utils/message"
 	"github.com/traPtitech/traQ/utils/optional"
 )
@@ -228,8 +229,7 @@ func TestHandlers_QueryMessages(t *testing.T) {
 
 	t.Run("forbidden without read scope", func(t *testing.T) {
 		client := env.CreateOAuth2Client(t, rand, user.GetID())
-		token, err := env.Repository.IssueToken(t.Context(), client, user.GetID(), client.RedirectURI, model.AccessScopes{"write": {}}, 86400, false)
-		require.NoError(t, err)
+		token := env.issueTokenWithScopes(t, client, user.GetID(), model.AccessScopes{"write": {}})
 		env.R(t).Request(echo.QUERY, path).
 			WithHeader("Authorization", "Bearer "+token.AccessToken).
 			WithJSON(QueryMessagesRequest{MessageIDs: []uuid.UUID{public.ID}}).
@@ -415,12 +415,12 @@ func TestHandlers_EditMessage(t *testing.T) {
 
 	m := env.CreateMessage(t, user.GetID(), pub.ID, rand)
 	archivedM := env.CreateMessage(t, user.GetID(), archived.ID, rand)
-	require.NoError(t, env.CM.ArchiveChannel(context.TODO(), archived.ID, user.GetID()))
+	require.NoError(t, env.CM.UpdateChannel(context.TODO(), archived.ID, channelsvc.UpdateChannelArgs{Visibility: optional.From(false), UpdaterID: user.GetID()}))
 
 	bot3M := env.CreateMessage(t, bot3.BotUserID, pub.ID, rand)
 	w3M := env.CreateMessage(t, w3.GetBotUserID(), pub.ID, rand)
-	require.NoError(t, env.Repository.DeleteBot(context.TODO(), bot3.ID))
-	require.NoError(t, env.Repository.DeleteWebhook(context.TODO(), w3.GetID()))
+	require.NoError(t, env.BotUsecase.Delete(context.TODO(), bot3.ID))
+	require.NoError(t, env.WebhookUsecase.Delete(context.TODO(), w3.GetID()))
 
 	s := env.S(t, user.GetID())
 
@@ -565,12 +565,12 @@ func TestHandlers_DeleteMessage(t *testing.T) {
 
 	m := env.CreateMessage(t, user.GetID(), pub.ID, rand)
 	archivedM := env.CreateMessage(t, user.GetID(), archived.ID, rand)
-	require.NoError(t, env.CM.ArchiveChannel(context.TODO(), archived.ID, user.GetID()))
+	require.NoError(t, env.CM.UpdateChannel(context.TODO(), archived.ID, channelsvc.UpdateChannelArgs{Visibility: optional.From(false), UpdaterID: user.GetID()}))
 
 	bot3M := env.CreateMessage(t, bot3.BotUserID, pub.ID, rand)
 	w3M := env.CreateMessage(t, w3.GetBotUserID(), pub.ID, rand)
-	require.NoError(t, env.Repository.DeleteBot(context.TODO(), bot3.ID))
-	require.NoError(t, env.Repository.DeleteWebhook(context.TODO(), w3.GetID()))
+	require.NoError(t, env.BotUsecase.Delete(context.TODO(), bot3.ID))
+	require.NoError(t, env.WebhookUsecase.Delete(context.TODO(), w3.GetID()))
 
 	s := env.S(t, user.GetID())
 
@@ -741,7 +741,7 @@ func TestHandlers_CreatePin(t *testing.T) {
 	m := env.CreateMessage(t, user.GetID(), ch.ID, rand)
 	m2 := env.CreateMessage(t, user.GetID(), ch.ID, rand)
 	archivedM := env.CreateMessage(t, user.GetID(), archived.ID, rand)
-	require.NoError(t, env.CM.ArchiveChannel(context.TODO(), archived.ID, user.GetID()))
+	require.NoError(t, env.CM.UpdateChannel(context.TODO(), archived.ID, channelsvc.UpdateChannelArgs{Visibility: optional.From(false), UpdaterID: user.GetID()}))
 	_, err := env.MM.Pin(context.TODO(), m2.ID, user.GetID())
 	require.NoError(t, err)
 	s := env.S(t, user.GetID())
@@ -812,7 +812,7 @@ func TestHandlers_RemovePin(t *testing.T) {
 	archivedM := env.CreateMessage(t, user.GetID(), archived.ID, rand)
 	_, err = env.MM.Pin(context.TODO(), archivedM.ID, user.GetID())
 	require.NoError(t, err)
-	require.NoError(t, env.CM.ArchiveChannel(context.TODO(), archived.ID, user.GetID()))
+	require.NoError(t, env.CM.UpdateChannel(context.TODO(), archived.ID, channelsvc.UpdateChannelArgs{Visibility: optional.From(false), UpdaterID: user.GetID()}))
 	s := env.S(t, user.GetID())
 
 	t.Run("not logged in", func(t *testing.T) {
@@ -978,7 +978,7 @@ func TestHandlers_AddMessageStamp(t *testing.T) {
 	archived := env.CreateChannel(t, rand)
 	m := env.CreateMessage(t, user.GetID(), ch.ID, rand)
 	archivedM := env.CreateMessage(t, user.GetID(), archived.ID, rand)
-	require.NoError(t, env.CM.ArchiveChannel(context.TODO(), archived.ID, user.GetID()))
+	require.NoError(t, env.CM.UpdateChannel(context.TODO(), archived.ID, channelsvc.UpdateChannelArgs{Visibility: optional.From(false), UpdaterID: user.GetID()}))
 	stamp := env.CreateStamp(t, user.GetID(), rand)
 	s := env.S(t, user.GetID())
 
@@ -1079,7 +1079,7 @@ func TestHandlers_RemoveMessageStamp(t *testing.T) {
 	env.AddStampToMessage(t, botM.ID, stamp.ID, user3.GetID())
 	env.AddStampToMessage(t, otherUsersM.ID, stamp.ID, user2.GetID())
 	env.AddStampToMessage(t, archivedM.ID, stamp.ID, user.GetID())
-	require.NoError(t, env.CM.ArchiveChannel(context.TODO(), archived.ID, user.GetID()))
+	require.NoError(t, env.CM.UpdateChannel(context.TODO(), archived.ID, channelsvc.UpdateChannelArgs{Visibility: optional.From(false), UpdaterID: user.GetID()}))
 	s := env.S(t, user.GetID())
 	botSession := env.S(t, bot.BotUserID)
 
@@ -1249,7 +1249,7 @@ func TestHandlers_GetMessageClips(t *testing.T) {
 	ch := env.CreateChannel(t, rand)
 	m := env.CreateMessage(t, user.GetID(), ch.ID, rand)
 	cf := env.CreateClipFolder(t, rand, rand, user.GetID())
-	_, err := env.Repository.AddClipFolderMessage(context.TODO(), cf.ID, m.ID)
+	_, err := env.ClipUsecase.AddMessage(context.TODO(), cf.ID, m.ID)
 	require.NoError(t, err)
 	s := env.S(t, user.GetID())
 
@@ -1389,7 +1389,7 @@ func TestHandlers_PostMessage(t *testing.T) {
 	user := env.CreateUser(t, rand)
 	ch := env.CreateChannel(t, rand)
 	archived := env.CreateChannel(t, rand)
-	require.NoError(t, env.CM.ArchiveChannel(context.TODO(), archived.ID, user.GetID()))
+	require.NoError(t, env.CM.UpdateChannel(context.TODO(), archived.ID, channelsvc.UpdateChannelArgs{Visibility: optional.From(false), UpdaterID: user.GetID()}))
 	s := env.S(t, user.GetID())
 
 	req := &PostMessageRequest{

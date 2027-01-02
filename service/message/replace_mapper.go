@@ -1,5 +1,4 @@
-// revive:disable-next-line FIXME: https://github.com/traPtitech/traQ/issues/2717
-package utils
+package message
 
 import (
 	"context"
@@ -17,12 +16,15 @@ type replaceMapperImpl struct {
 }
 
 func (m *replaceMapperImpl) Channel(ctx context.Context, path string) (uuid.UUID, bool) {
-	id := m.cm.PublicChannelTree(ctx).GetChannelIDFromPath(path)
-	return id, id != uuid.Nil
+	ch, err := m.cm.GetChannelFromPath(ctx, path)
+	if err != nil {
+		return uuid.Nil, false
+	}
+	return ch.ID, true
 }
 
 func (m *replaceMapperImpl) ThreadNames(ctx context.Context, parentID uuid.UUID) map[string]uuid.UUID {
-	names, err := m.repo.GetThreadNames(ctx, parentID)
+	names, err := m.cm.GetThreadNames(ctx, parentID)
 	if err != nil {
 		return nil
 	}
