@@ -34,8 +34,8 @@ type Repository struct {
 	mu      sync.RWMutex
 	version uint64
 
-	removedRooms        map[uuid.UUID]time.Time
-	removedParticipants map[string]time.Time
+	// removals 削除したルームのIDか、終わったルーム・接続のSIDごとの、削除した時刻
+	removals map[string]time.Time
 
 	publishMu        sync.Mutex
 	publishedVersion uint64
@@ -96,14 +96,14 @@ func (r *Repository) AddLoadedRoomState(room RoomWithParticipants, startedAt tim
 
 // mergeLoadedRoom はstartedAt以降に取得したルームを、その間に届いたイベントを上書きせずに取り込む
 func (r *Repository) mergeLoadedRoom(room RoomWithParticipants, startedAt time.Time) bool {
-	if removedAt, ok := r.removedRooms[room.RoomID]; ok && removedAt.After(startedAt) {
+	if r.removedSince(room.RoomID.String(), startedAt) || r.removedSince(room.SID, startedAt) {
 		return false
 	}
 	i := r.indexOfRoomID(room.RoomID)
 	if i < 0 {
 		participants := make([]Participant, 0, len(room.Participants))
 		for _, p := range room.Participants {
-			if !r.removedSince(p.Identity, startedAt) {
+			if !r.removedSince(p.SID, startedAt) {
 				participants = append(participants, p)
 			}
 		}
@@ -120,7 +120,7 @@ func (r *Repository) mergeLoadedRoom(room RoomWithParticipants, startedAt time.T
 		r.RoomState[i].Publishers = room.Publishers
 	}
 	for _, p := range room.Participants {
-		if r.removedSince(p.Identity, startedAt) {
+		if r.removedSince(p.SID, startedAt) {
 			continue
 		}
 		if slices.ContainsFunc(r.RoomState[i].Participants, func(q Participant) bool { return q.Identity == p.Identity }) {
@@ -132,27 +132,18 @@ func (r *Repository) mergeLoadedRoom(room RoomWithParticipants, startedAt time.T
 	return changed
 }
 
-func (r *Repository) removedSince(identity string, since time.Time) bool {
-	removedAt, ok := r.removedParticipants[identity]
+func (r *Repository) removedSince(id string, since time.Time) bool {
+	removedAt, ok := r.removals[id]
 	return ok && removedAt.After(since)
 }
 
-func (r *Repository) recordRemoval(roomID *uuid.UUID, identity string) {
+func (r *Repository) recordRemoval(id string) {
 	now := time.Now()
-	if r.removedRooms == nil {
-		r.removedRooms = map[uuid.UUID]time.Time{}
+	if r.removals == nil {
+		r.removals = map[string]time.Time{}
 	}
-	if r.removedParticipants == nil {
-		r.removedParticipants = map[string]time.Time{}
-	}
-	if roomID != nil {
-		r.removedRooms[*roomID] = now
-	}
-	if identity != "" {
-		r.removedParticipants[identity] = now
-	}
-	maps.DeleteFunc(r.removedRooms, func(_ uuid.UUID, at time.Time) bool { return now.Sub(at) > removalRetention })
-	maps.DeleteFunc(r.removedParticipants, func(_ string, at time.Time) bool { return now.Sub(at) > removalRetention })
+	r.removals[id] = now
+	maps.DeleteFunc(r.removals, func(_ string, at time.Time) bool { return now.Sub(at) > removalRetention })
 }
 
 // AddParticipantToRoomState ルーム状態に参加者を追加
@@ -177,11 +168,14 @@ func (r *Repository) AddParticipantToRoomState(room *livekit.Room, participant *
 			i = len(r.RoomState) - 1
 		}
 
-		r.RoomState[i].SID = room.Sid
-		r.RoomState[i].LastJoinedAt = time.Now()
-
 		participants := r.RoomState[i].Participants
 		j := slices.IndexFunc(participants, func(q Participant) bool { return q.Identity == p.Identity })
+		if j >= 0 && participants[j].JoinedAt.After(p.JoinedAt) {
+			// つなぎ直す前の接続のイベント
+			return false
+		}
+		r.RoomState[i].SID = room.Sid
+		r.RoomState[i].LastJoinedAt = time.Now()
 		if j < 0 {
 			r.RoomState[i].Participants = append(participants, p)
 			return true
@@ -232,18 +226,21 @@ func (r *Repository) UpdateParticipant(roomID string, participant *livekit.Parti
 	})
 }
 
-// RemoveParticipant ルームから参加者を削除
-func (r *Repository) RemoveParticipant(roomID string, participantID string) {
+// RemoveParticipant ルームから参加者を削除。同じIdentityでつなぎ直した後の接続は残す
+func (r *Repository) RemoveParticipant(roomID string, participant *livekit.ParticipantInfo) {
+	if participant == nil {
+		return
+	}
 	r.update(func() bool {
-		r.recordRemoval(nil, participantID)
+		r.recordRemoval(participant.Sid)
 		i := r.indexOfRoom(roomID)
 		if i < 0 {
 			return false
 		}
-		for j, participant := range r.RoomState[i].Participants {
-			if participant.Identity == participantID {
+		for j, p := range r.RoomState[i].Participants {
+			if p.Identity == participant.Identity && p.SID == participant.Sid {
 				r.RoomState[i].Participants = slices.Delete(r.RoomState[i].Participants, j, j+1)
-				if _, isUser := UserIDFromIdentity(participantID); isUser && !r.RoomState[i].hasUsers() {
+				if _, isUser := UserIDFromIdentity(participant.Identity); isUser && !r.RoomState[i].hasUsers() {
 					r.RoomState[i].ReservedUntil = time.Time{}
 				}
 				return true
@@ -304,17 +301,23 @@ func (r *Repository) RemoveRoomState(roomID string) {
 
 // FinishRoomState 終了したルームの状態を削除。同じIDで作り直したルームは残す
 func (r *Repository) FinishRoomState(room *livekit.Room) {
+	if room == nil {
+		return
+	}
 	r.update(func() bool {
-		if i := r.indexOfRoom(room.GetName()); i >= 0 && r.RoomState[i].SID != room.GetSid() {
+		r.recordRemoval(room.Sid)
+		i := r.indexOfRoom(room.Name)
+		if i < 0 || r.RoomState[i].SID != room.Sid {
 			return false
 		}
-		return r.removeRoom(room.GetName())
+		r.RoomState = slices.Delete(r.RoomState, i, i+1)
+		return true
 	})
 }
 
 func (r *Repository) removeRoom(roomID string) bool {
-	if id, ok := parseRoomName(roomID); ok {
-		r.recordRemoval(&id, "")
+	if _, ok := parseRoomName(roomID); ok {
+		r.recordRemoval(roomID)
 	}
 	i := r.indexOfRoom(roomID)
 	if i < 0 {

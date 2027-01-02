@@ -243,6 +243,10 @@ func (h *Handlers) PlaySoundboardItem(c *echo.Context) error {
 	ctx, cancel := context.WithTimeout(c.Request().Context(), 10*time.Second)
 	defer cancel()
 
+	if !h.ChannelManager.IsPublicChannel(ctx, roomID) {
+		return herror.NotFound("channel not found")
+	}
+
 	userID := getRequestUserID(c)
 	isParticipant, err := h.isRoomParticipant(ctx, roomID, userID)
 	if err != nil {
@@ -920,7 +924,7 @@ func (h *Handlers) LiveKitWebhook(c *echo.Context) error {
 			zap.String("participant", event.Participant.Identity),
 			zap.String("name", event.Participant.Name))
 		// 参加者を削除
-		h.QallRepo.RemoveParticipant(event.Room.Name, event.Participant.Identity)
+		h.QallRepo.RemoveParticipant(event.Room.Name, event.Participant)
 
 	default:
 		h.Logger.Info("Unhandled webhook event", zap.String("event", string(event.Event)))

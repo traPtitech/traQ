@@ -4766,7 +4766,7 @@ paths:
     post:
       summary: サウンドボード用の短い音声ファイルをアップロード
       description: >
-        30秒以内の短い音声ファイル (mp3 / wav / ogg) を multipart/form-data で送信し、S3(互換ストレージ)にアップロードします。
+        30秒以内の短い音声ファイル (mp3 / wav / Ogg Vorbis) を multipart/form-data で送信し、S3(互換ストレージ)にアップロードします。
         クライアントは「soundName」というフィールドを送信し、それをDBに保存して関連付けを行います。
         また、サーバ側で soundId を自動生成し、S3のファイル名に使用します。
         作成者はリクエストしたユーザーになります。
@@ -8185,7 +8185,7 @@ components:
         audio:
           type: string
           format: binary
-          description: アップロードする音声ファイル(30秒以内、mp3 / wav / ogg)
+          description: アップロードする音声ファイル(30秒以内、mp3 / wav / Ogg Vorbis)
         soundName:
           type: string
           description: ユーザが自由につけるサウンド名

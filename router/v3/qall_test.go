@@ -350,6 +350,65 @@ func TestHandlers_PlaySoundboardItem_KnownOnlyToLiveKit(t *testing.T) {
 	}
 }
 
+func TestHandlers_PlaySoundboardItem_NotAPublicChannel(t *testing.T) {
+	t.Parallel()
+
+	env := Setup(t, common1)
+	user := env.CreateUser(t, rand)
+	roomID := uuid.Must(uuid.NewV4())
+	env.LiveKit.addRoom(roomID.String(), "", &livekit.ParticipantInfo{
+		Identity: user.GetID().String() + "_" + uuid.Must(uuid.NewV7()).String(),
+		State:    livekit.ParticipantInfo_ACTIVE,
+	})
+
+	env.R(t).POST("/api/v3/qall/soundboard/play").
+		WithCookie(session.CookieName, env.S(t, user.GetID())).
+		WithJSON(map[string]string{"soundId": uuid.Must(uuid.NewV7()).String(), "roomId": roomID.String()}).
+		Expect().
+		Status(http.StatusNotFound).
+		JSON().Object().Value("message").IsEqual("channel not found")
+}
+
+func TestHandlers_LiveKitWebhook(t *testing.T) {
+	t.Parallel()
+
+	env := Setup(t, common1)
+	roomID := env.CreateChannel(t, rand).ID.String()
+	env.R(t).GET("/api/v3/qall/token").
+		WithCookie(session.CookieName, env.S(t, env.CreateUser(t, rand).GetID())).
+		WithQuery("roomId", roomID).
+		Expect().
+		Status(http.StatusOK)
+	room := env.LiveKit.room(roomID)
+	before, after := &livekit.ParticipantInfo{Sid: "PA_1", Identity: "a"}, &livekit.ParticipantInfo{Sid: "PA_2", Identity: "a"}
+
+	postWebhook(t, env, &livekit.WebhookEvent{Event: webhook.EventParticipantJoined, Room: room, Participant: before})
+	postWebhook(t, env, &livekit.WebhookEvent{Event: webhook.EventParticipantJoined, Room: room, Participant: after})
+	postWebhook(t, env, &livekit.WebhookEvent{Event: webhook.EventParticipantLeft, Room: room, Participant: before})
+	require.Len(t, env.QallRepo.GetRoomState(roomID).Participants, 1)
+	postWebhook(t, env, &livekit.WebhookEvent{Event: webhook.EventParticipantLeft, Room: room, Participant: after})
+	require.Empty(t, env.QallRepo.GetRoomState(roomID).Participants)
+}
+
+func TestHandlers_LiveKitWebhook_FinishesARoomNobodyJoined(t *testing.T) {
+	t.Parallel()
+
+	env := Setup(t, common1)
+	roomID := env.CreateChannel(t, rand).ID.String()
+	env.R(t).GET("/api/v3/qall/token").
+		WithCookie(session.CookieName, env.S(t, env.CreateUser(t, rand).GetID())).
+		WithQuery("roomId", roomID).
+		Expect().
+		Status(http.StatusOK)
+	room := env.LiveKit.room(roomID)
+	require.NotNil(t, env.QallRepo.GetRoomState(roomID))
+
+	postWebhook(t, env, &livekit.WebhookEvent{Event: webhook.EventRoomFinished, Room: &livekit.Room{Sid: "RM_before", Name: roomID}})
+	require.NotNil(t, env.QallRepo.GetRoomState(roomID))
+	postWebhook(t, env, &livekit.WebhookEvent{Event: webhook.EventRoomFinished, Room: room})
+	require.Nil(t, env.QallRepo.GetRoomState(roomID))
+}
+
 func TestHandlers_PlaySoundboardItem_NameOfAnotherUser(t *testing.T) {
 	t.Parallel()
 
@@ -641,6 +700,7 @@ func webinarMetadata(t *testing.T, publishers ...uuid.UUID) string {
 
 func participantInfo(userID uuid.UUID, canPublish bool) *livekit.ParticipantInfo {
 	return &livekit.ParticipantInfo{
+		Sid:        "PA_" + uuid.Must(uuid.NewV4()).String(),
 		Identity:   userID.String() + "_" + uuid.Must(uuid.NewV7()).String(),
 		Name:       userID.String(),
 		State:      livekit.ParticipantInfo_ACTIVE,

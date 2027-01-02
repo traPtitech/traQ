@@ -152,7 +152,7 @@ type RoomStateManager interface {
 	UpdateParticipant(roomID string, participant *livekit.ParticipantInfo)
 
 	// RemoveParticipant ルームから参加者を削除
-	RemoveParticipant(roomID string, participantID string)
+	RemoveParticipant(roomID string, participant *livekit.ParticipantInfo)
 
 	// GetRoomsWithParticipantsByLiveKitServerAndSave LiveKitサーバーからルーム状態を取得して保存
 	GetRoomsWithParticipantsByLiveKitServerAndSave(ctx context.Context) error

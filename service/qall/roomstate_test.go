@@ -213,7 +213,7 @@ func TestRepository_RemoveParticipant(t *testing.T) {
 		}
 
 		// テスト実行
-		repo.RemoveParticipant(roomID.String(), participantID)
+		repo.RemoveParticipant(roomID.String(), &livekit.ParticipantInfo{Identity: participantID})
 
 		// 検証
 		assert.Equal(t, 1, len(repo.RoomState))
@@ -250,7 +250,7 @@ func TestRepository_RemoveParticipant(t *testing.T) {
 		}
 
 		// テスト実行
-		repo.RemoveParticipant(otherRoomID.String(), participantID)
+		repo.RemoveParticipant(otherRoomID.String(), &livekit.ParticipantInfo{Identity: participantID})
 
 		// 検証 - 何も変わらないはず
 		assert.Equal(t, 1, len(repo.RoomState))
@@ -286,7 +286,7 @@ func TestRepository_RemoveParticipant(t *testing.T) {
 		}
 
 		// テスト実行
-		repo.RemoveParticipant(roomID.String(), "nonexistent_user")
+		repo.RemoveParticipant(roomID.String(), &livekit.ParticipantInfo{Identity: "nonexistent_user"})
 
 		// 検証 - 何も変わらないはず
 		assert.Equal(t, 1, len(repo.RoomState))

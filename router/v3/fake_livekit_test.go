@@ -48,7 +48,7 @@ func newFakeLiveKit() (*fakeLiveKit, *httptest.Server) {
 func (f *fakeLiveKit) addRoom(name, metadata string, participants ...*livekit.ParticipantInfo) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.rooms[name] = &livekit.Room{Name: name, Metadata: metadata}
+	f.rooms[name] = &livekit.Room{Sid: "RM_" + uuid.Must(uuid.NewV4()).String(), Name: name, Metadata: metadata}
 	f.participants[name] = participants
 }
 
