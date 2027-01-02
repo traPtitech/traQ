@@ -1,6 +1,8 @@
 package gormutil
 
 import (
+	"errors"
+
 	"github.com/go-sql-driver/mysql"
 )
 
@@ -11,8 +13,8 @@ const (
 
 // IsMySQLDuplicatedRecordErr MySQL重複レコードエラーかどうか
 func IsMySQLDuplicatedRecordErr(err error) bool {
-	mErr, ok := err.(*mysql.MySQLError)
-	if !ok {
+	var mErr *mysql.MySQLError
+	if !errors.As(err, &mErr) {
 		return false
 	}
 	return mErr.Number == errMySQLDuplicatedRecord
