@@ -5,8 +5,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/gofrs/uuid"
+	"gorm.io/gorm/clause"
 
-	"github.com/traPtitech/traQ/event"
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/utils/gormutil"
@@ -18,7 +18,7 @@ func (repo *Repository) GetTagByID(ctx context.Context, id uuid.UUID) (*model.Ta
 		return nil, repository.ErrNotFound
 	}
 	tag := &model.Tag{}
-	if err := repo.db.WithContext(ctx).Take(tag, &model.Tag{ID: id}).Error; err != nil {
+	if err := repo.dbFor(ctx).Take(tag, &model.Tag{ID: id}).Error; err != nil {
 		return nil, convertError(err)
 	}
 	return tag, nil
@@ -32,13 +32,21 @@ func (repo *Repository) GetOrCreateTag(ctx context.Context, name string) (*model
 	if utf8.RuneCountInString(name) > 30 {
 		return nil, repository.ArgError("name", "tag must be non-empty and shorter than 31 characters")
 	}
+	tx, err := repo.requireTx(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// 先に SELECT すると同名タグを同時に作成した TX の結果がスナップショットに含まれない。
+	// 一意制約で作成を直列化してから、実際に保存された ID を読み取る。
+	candidate := &model.Tag{ID: uuid.Must(uuid.NewV7()), Name: name}
+	if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(candidate).Error; err != nil {
+		return nil, err
+	}
 	tag := &model.Tag{}
-	err := repo.db.WithContext(ctx).
-		Where(&model.Tag{Name: name}).
-		Attrs(&model.Tag{ID: uuid.Must(uuid.NewV7())}).
-		FirstOrCreate(tag).
-		Error
-	return tag, err
+	if err := tx.Take(tag, &model.Tag{Name: name}).Error; err != nil {
+		return nil, convertError(err)
+	}
+	return tag, nil
 }
 
 // AddUserTag implements TagRepository interface.
@@ -46,21 +54,21 @@ func (repo *Repository) AddUserTag(ctx context.Context, userID, tagID uuid.UUID)
 	if userID == uuid.Nil || tagID == uuid.Nil {
 		return repository.ErrNilID
 	}
+	tx, err := repo.requireTx(ctx)
+	if err != nil {
+		return err
+	}
 	ut := &model.UsersTag{
 		UserID: userID,
 		TagID:  tagID,
 	}
 	// TODO タグの存在確認
-	if err := repo.db.WithContext(ctx).Create(ut).Error; err != nil {
+	if err := tx.Create(ut).Error; err != nil {
 		if gormutil.IsMySQLDuplicatedRecordErr(err) {
 			return repository.ErrAlreadyExists
 		}
 		return err
 	}
-	event.Publish(repo.hub, event.UserTagAddedPayload{
-		UserID: userID,
-		TagID:  tagID,
-	})
 	return nil
 }
 
@@ -70,36 +78,47 @@ func (repo *Repository) ChangeUserTagLock(ctx context.Context, userID, tagID uui
 		return repository.ErrNilID
 	}
 
-	result := repo.db.WithContext(ctx).Model(&model.UsersTag{UserID: userID, TagID: tagID}).Update("is_locked", locked)
+	tx, err := repo.requireTx(ctx)
+	if err != nil {
+		return err
+	}
+	result := tx.Model(&model.UsersTag{UserID: userID, TagID: tagID}).Update("is_locked", locked)
 	if result.Error != nil {
 		return result.Error
 	}
 	if result.RowsAffected == 0 {
 		return repository.ErrNotFound
 	}
-	event.Publish(repo.hub, event.UserTagUpdatedPayload{
-		UserID: userID,
-		TagID:  tagID,
-	})
 	return nil
 }
 
 // DeleteUserTag implements TagRepository interface.
-func (repo *Repository) DeleteUserTag(ctx context.Context, userID, tagID uuid.UUID) error {
+func (repo *Repository) DeleteUserTag(ctx context.Context, userID, tagID uuid.UUID) (bool, error) {
 	if userID == uuid.Nil || tagID == uuid.Nil {
-		return repository.ErrNilID
+		return false, repository.ErrNilID
 	}
-	result := repo.db.WithContext(ctx).Delete(&model.UsersTag{}, &model.UsersTag{UserID: userID, TagID: tagID})
-	if result.Error != nil {
-		return result.Error
+	tx, err := repo.requireTx(ctx)
+	if err != nil {
+		return false, err
 	}
-	if result.RowsAffected > 0 {
-		event.Publish(repo.hub, event.UserTagRemovedPayload{
-			UserID: userID,
-			TagID:  tagID,
-		})
+	result := tx.Delete(&model.UsersTag{}, &model.UsersTag{UserID: userID, TagID: tagID})
+	return result.RowsAffected > 0, result.Error
+}
+
+// GetUserTagForUpdate はロック状態の判定から削除までユーザータグをロックする。
+func (repo *Repository) GetUserTagForUpdate(ctx context.Context, userID, tagID uuid.UUID) (model.UserTag, error) {
+	if userID == uuid.Nil || tagID == uuid.Nil {
+		return nil, repository.ErrNotFound
 	}
-	return nil
+	tx, err := repo.requireTx(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var ut model.UsersTag
+	if err := forUpdate(tx).Take(&ut, &model.UsersTag{UserID: userID, TagID: tagID}).Error; err != nil {
+		return nil, convertError(err)
+	}
+	return &ut, nil
 }
 
 // GetUserTag implements TagRepository interface.
@@ -108,7 +127,7 @@ func (repo *Repository) GetUserTag(ctx context.Context, userID, tagID uuid.UUID)
 		return nil, repository.ErrNotFound
 	}
 	ut := &model.UsersTag{}
-	if err := repo.db.WithContext(ctx).Preload("Tag").Take(ut, &model.UsersTag{UserID: userID, TagID: tagID}).Error; err != nil {
+	if err := repo.dbFor(ctx).Preload("Tag").Take(ut, &model.UsersTag{UserID: userID, TagID: tagID}).Error; err != nil {
 		return nil, convertError(err)
 	}
 	return ut, nil
@@ -120,7 +139,7 @@ func (repo *Repository) GetUserTagsByUserID(ctx context.Context, userID uuid.UUI
 	if userID == uuid.Nil {
 		return tags, nil
 	}
-	err = repo.db.WithContext(ctx).
+	err = repo.dbFor(ctx).
 		Preload("Tag").
 		Where(&model.UsersTag{UserID: userID}).
 		Order("created_at").
@@ -139,7 +158,7 @@ func (repo *Repository) GetUserIDsByTagID(ctx context.Context, tagID uuid.UUID) 
 	if tagID == uuid.Nil {
 		return arr, nil
 	}
-	err = repo.db.WithContext(ctx).
+	err = repo.dbFor(ctx).
 		Model(&model.UsersTag{}).
 		Where(&model.UsersTag{TagID: tagID}).
 		Pluck("user_id", &arr).
