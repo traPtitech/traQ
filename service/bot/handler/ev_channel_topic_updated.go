@@ -44,7 +44,7 @@ func ChannelTopicUpdated(ctx Context, datetime time.Time, _ string, fields hub.F
 
 	if err := ctx.Multicast(
 		botevent.ChannelTopicChanged,
-		payload.MakeChannelTopicChanged(datetime, ch, ctx.CM().PublicChannelTree(context.Background()).GetChannelPath(ch.ID), chCreator, topic, user),
+		payload.MakeChannelTopicChanged(datetime, ch, ctx.CM().GetChannelPathFromID(context.Background(), ch.ID), chCreator, topic, user),
 		bots,
 	); err != nil {
 		return fmt.Errorf("failed to multicast: %w", err)

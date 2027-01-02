@@ -9,7 +9,6 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/traPtitech/traQ/model"
-	"github.com/traPtitech/traQ/repository"
 	botWS "github.com/traPtitech/traQ/service/bot/ws"
 )
 
@@ -26,18 +25,18 @@ const (
 )
 
 type dispatcherImpl struct {
-	http *httpDispatcher
-	ws   *wsDispatcher
-	l    *zap.Logger
-	repo repository.BotRepository
+	http     *httpDispatcher
+	ws       *wsDispatcher
+	l        *zap.Logger
+	writeLog func(context.Context, *model.BotEventLog) error
 }
 
-func NewDispatcher(logger *zap.Logger, repo repository.BotRepository, s *botWS.Streamer) Dispatcher {
+func NewDispatcher(logger *zap.Logger, writeLog func(context.Context, *model.BotEventLog) error, s *botWS.Streamer) Dispatcher {
 	return &dispatcherImpl{
-		http: newHTTPDispatcher(logger),
-		ws:   newWSDispatcher(s, logger),
-		l:    logger.Named("bot.dispatcher"),
-		repo: repo,
+		http:     newHTTPDispatcher(logger),
+		ws:       newWSDispatcher(s, logger),
+		l:        logger.Named("bot.dispatcher"),
+		writeLog: writeLog,
 	}
 }
 
@@ -54,12 +53,8 @@ func (d *dispatcherImpl) Send(b *model.Bot, event model.BotEventType, body []byt
 		return false
 	}
 
-	d.writeLog(log)
-	return ok
-}
-
-func (d *dispatcherImpl) writeLog(log *model.BotEventLog) {
-	if err := d.repo.WriteBotEventLog(context.Background(), log); err != nil {
+	if err := d.writeLog(context.Background(), log); err != nil {
 		d.l.Warn("failed to write log", zap.Error(err), zap.Any("eventLog", log))
 	}
+	return ok
 }

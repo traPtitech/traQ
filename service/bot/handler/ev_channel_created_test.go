@@ -13,7 +13,6 @@ import (
 	"github.com/traPtitech/traQ/model"
 	botevent "github.com/traPtitech/traQ/service/bot/event"
 	"github.com/traPtitech/traQ/service/bot/event/payload"
-	"github.com/traPtitech/traQ/service/channel/mock_channel"
 )
 
 func TestChannelCreated(t *testing.T) {
@@ -40,9 +39,8 @@ func TestChannelCreated(t *testing.T) {
 		t.Parallel()
 		ctrl := gomock.NewController(t)
 		handlerCtx, cm, repo := setup(t, ctrl)
-		tree := mock_channel.NewMockTree(ctrl)
-		cm.EXPECT().PublicChannelTree(gomock.Any()).Return(tree).AnyTimes()
-		tree.EXPECT().GetChannelPath(ch.ID).Return(ch.Name).AnyTimes()
+
+		cm.EXPECT().GetChannelPathFromID(gomock.Any(), ch.ID).Return(ch.Name).AnyTimes()
 
 		registerBot(t, handlerCtx, b)
 		registerUser(repo, u)

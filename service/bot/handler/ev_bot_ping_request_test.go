@@ -31,7 +31,7 @@ func TestBotPingRequest(t *testing.T) {
 	t.Run("activation succeeded", func(t *testing.T) {
 		t.Parallel()
 		ctrl := gomock.NewController(t)
-		handlerCtx, _, repo := setup(t, ctrl)
+		handlerCtx, _, _ := setup(t, ctrl)
 		d := mock_event.NewMockDispatcher(ctrl)
 		handlerCtx.EXPECT().D().Return(d).AnyTimes()
 
@@ -40,7 +40,7 @@ func TestBotPingRequest(t *testing.T) {
 		buf, err := jsonutil.Marshal(payload.MakePing(et))
 		require.NoError(t, err)
 
-		repo.MockBotRepository.EXPECT().ChangeBotState(gomock.Any(), b.ID, model.BotActive).Return(nil).Times(1)
+		handlerCtx.EXPECT().ChangeState(gomock.Any(), b.ID, model.BotActive).Return(nil).Times(1)
 		d.EXPECT().Send(b, botevent.Ping, buf).Return(true).Times(1)
 
 		assert.NoError(t, BotPingRequest(handlerCtx, et, event.BotPingRequest, hub.Fields{
@@ -52,7 +52,7 @@ func TestBotPingRequest(t *testing.T) {
 	t.Run("activation failed", func(t *testing.T) {
 		t.Parallel()
 		ctrl := gomock.NewController(t)
-		handlerCtx, _, repo := setup(t, ctrl)
+		handlerCtx, _, _ := setup(t, ctrl)
 		d := mock_event.NewMockDispatcher(ctrl)
 		handlerCtx.EXPECT().D().Return(d).AnyTimes()
 
@@ -61,7 +61,7 @@ func TestBotPingRequest(t *testing.T) {
 		buf, err := jsonutil.Marshal(payload.MakePing(et))
 		require.NoError(t, err)
 
-		repo.MockBotRepository.EXPECT().ChangeBotState(gomock.Any(), b.ID, model.BotPaused).Return(nil).Times(1)
+		handlerCtx.EXPECT().ChangeState(gomock.Any(), b.ID, model.BotPaused).Return(nil).Times(1)
 		d.EXPECT().Send(b, botevent.Ping, buf).Return(false).Times(1)
 
 		assert.NoError(t, BotPingRequest(handlerCtx, et, event.BotPingRequest, hub.Fields{

@@ -78,11 +78,11 @@ func TestThreadEvents(t *testing.T) {
 			bots := mock_repository.NewMockBotRepository(ctrl)
 			users := mock_repository.NewMockUserRepository(ctrl)
 			channels := mock_repository.NewMockChannelRepository(ctrl)
-			cm := mock_channel.NewMockUsecase(ctrl)
+			cm := mock_channel.NewMockResolver(ctrl)
 			d := mock_event.NewMockDispatcher(ctrl)
 			s := &serviceImpl{
-				repo: &testutils.EmptyTestRepository{BotRepository: bots, UserRepository: users, ChannelRepository: channels},
-				cm:   cm, dispatcher: d,
+				Usecase: &Usecase{repo: &testutils.EmptyTestRepository{BotRepository: bots, UserRepository: users, ChannelRepository: channels}},
+				cm:      cm, dispatcher: d,
 			}
 			targets := []*model.Bot{bot}
 			if tc.noMembers {

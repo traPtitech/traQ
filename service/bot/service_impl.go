@@ -22,11 +22,10 @@ const (
 )
 
 type serviceImpl struct {
-	repo       repository.Repository
-	cm         channel.Usecase
+	*Usecase
+	cm         channel.Resolver
 	logger     *zap.Logger
 	dispatcher botevent.Dispatcher
-	hub        *hub.Hub
 
 	sub         hub.Subscription
 	logPurger   *jitterbug.Ticker
@@ -36,13 +35,12 @@ type serviceImpl struct {
 }
 
 // NewService ボットサービスを生成します
-func NewService(repo repository.Repository, cm channel.Usecase, hub *hub.Hub, s *botWS.Streamer, logger *zap.Logger) Service {
+func NewService(bots *Usecase, cm channel.Resolver, s *botWS.Streamer, logger *zap.Logger) Service {
 	p := &serviceImpl{
-		repo:       repo,
+		Usecase:    bots,
 		cm:         cm,
 		logger:     logger.Named("bot"),
-		hub:        hub,
-		dispatcher: botevent.NewDispatcher(logger, repo, s),
+		dispatcher: botevent.NewDispatcher(logger, bots.WriteEventLog, s),
 
 		serviceDone: make(chan struct{}),
 		hubDone:     make(chan struct{}),
@@ -91,7 +89,7 @@ func (p *serviceImpl) start() {
 				if !ok {
 					return
 				}
-				if err := p.repo.PurgeBotEventLogs(context.Background(), time.Now().Add(-botEventLogPurgeBefore)); err != nil {
+				if err := p.PurgeEventLogs(context.Background(), time.Now().Add(-botEventLogPurgeBefore)); err != nil {
 					p.logger.Error("an error occurred while purging old bot event logs", zap.Error(err))
 				}
 			case <-p.serviceDone:
@@ -112,7 +110,7 @@ func (p *serviceImpl) Shutdown(_ context.Context) error {
 	return nil
 }
 
-func (p *serviceImpl) CM() channel.Usecase {
+func (p *serviceImpl) CM() channel.Resolver {
 	return p.cm
 }
 
