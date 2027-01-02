@@ -15,9 +15,9 @@ import (
 	"golang.org/x/exp/utf8string"
 	"golang.org/x/oauth2"
 
-	"github.com/traPtitech/traQ/repository"
-	"github.com/traPtitech/traQ/router/session"
 	"github.com/traPtitech/traQ/service/file"
+	sessionservice "github.com/traPtitech/traQ/service/session"
+	userservice "github.com/traPtitech/traQ/service/user"
 	"github.com/traPtitech/traQ/utils/optional"
 )
 
@@ -27,13 +27,13 @@ const (
 )
 
 type OIDCProvider struct {
-	config    OIDCProviderConfig
-	repo      repository.Repository
-	fm        file.Usecase
-	logger    *zap.Logger
-	oa2       oauth2.Config
-	sessStore session.Store
-	oidc      *oidc.Provider
+	config   OIDCProviderConfig
+	users    *userservice.Usecase
+	fm       file.Usecase
+	logger   *zap.Logger
+	oa2      oauth2.Config
+	sessions *sessionservice.Usecase
+	oidc     *oidc.Provider
 }
 
 type OIDCProviderConfig struct {
@@ -86,12 +86,12 @@ func (u *oidcUserInfo) GetDisplayName() string {
 	return u.name
 }
 
-func (u *oidcUserInfo) GetProfileImage() ([]byte, error) {
+func (u *oidcUserInfo) GetProfileImage(ctx context.Context) ([]byte, error) {
 	if len(u.picture) == 0 {
 		return nil, nil
 	}
-	c := u.p.oa2.Client(context.Background(), u.t)
-	resp, err := c.Get(u.picture)
+	c := u.p.oa2.Client(ctx, u.t)
+	resp, err := getWithContext(ctx, c, u.picture)
 	if err != nil {
 		return nil, fmt.Errorf(oidcAPIRequestErrorFormat, err)
 	}
@@ -111,19 +111,19 @@ func (u *oidcUserInfo) IsLoginAllowedUser() bool {
 	return true // TODO
 }
 
-func NewOIDCProvider(repo repository.Repository, fm file.Usecase, logger *zap.Logger, sessStore session.Store, config OIDCProviderConfig) (*OIDCProvider, error) {
+func NewOIDCProvider(users *userservice.Usecase, fm file.Usecase, logger *zap.Logger, sessions *sessionservice.Usecase, config OIDCProviderConfig) (*OIDCProvider, error) {
 	p, err := oidc.NewProvider(context.Background(), config.Issuer)
 	if err != nil {
 		return nil, err
 	}
 
 	return &OIDCProvider{
-		repo:      repo,
-		fm:        fm,
-		config:    config,
-		logger:    logger,
-		sessStore: sessStore,
-		oidc:      p,
+		users:    users,
+		fm:       fm,
+		config:   config,
+		logger:   logger,
+		sessions: sessions,
+		oidc:     p,
 		oa2: oauth2.Config{
 			ClientID:     config.ClientID,
 			ClientSecret: config.ClientSecret,
@@ -135,14 +135,14 @@ func NewOIDCProvider(repo repository.Repository, fm file.Usecase, logger *zap.Lo
 }
 
 func (p *OIDCProvider) LoginHandler(c *echo.Context) error {
-	return defaultLoginHandler(p.sessStore, &p.oa2)(c)
+	return defaultLoginHandler(p.sessions, &p.oa2)(c)
 }
 
 func (p *OIDCProvider) CallbackHandler(c *echo.Context) error {
-	return defaultCallbackHandler(p, &p.oa2, p.repo, p.fm, p.sessStore, p.config.RegisterUserIfNotFound)(c)
+	return defaultCallbackHandler(p, &p.oa2, p.users, p.fm, p.sessions, p.config.RegisterUserIfNotFound)(c)
 }
 
-func (p *OIDCProvider) FetchUserInfo(t *oauth2.Token) (UserInfo, error) {
+func (p *OIDCProvider) FetchUserInfo(ctx context.Context, t *oauth2.Token) (UserInfo, error) {
 	var ui oidcUserInfo
 	ui.p = p
 	ui.t = t
@@ -155,7 +155,7 @@ func (p *OIDCProvider) FetchUserInfo(t *oauth2.Token) (UserInfo, error) {
 	}
 
 	// Parse and verify ID Token payload.
-	idToken, err := verifier.Verify(context.Background(), rawIDToken)
+	idToken, err := verifier.Verify(ctx, rawIDToken)
 	if err != nil {
 		return nil, fmt.Errorf(oidcAPIRequestErrorFormat, err)
 	}

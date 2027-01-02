@@ -16,12 +16,13 @@ import (
 	"golang.org/x/oauth2"
 
 	"github.com/traPtitech/traQ/model"
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/consts"
 	"github.com/traPtitech/traQ/router/extension/herror"
 	"github.com/traPtitech/traQ/router/session"
 	"github.com/traPtitech/traQ/service/file"
 	"github.com/traPtitech/traQ/service/rbac/role"
+	sessionservice "github.com/traPtitech/traQ/service/session"
+	userservice "github.com/traPtitech/traQ/service/user"
 	"github.com/traPtitech/traQ/utils/random"
 	"github.com/traPtitech/traQ/utils/validator"
 )
@@ -33,7 +34,7 @@ const (
 )
 
 type Provider interface {
-	FetchUserInfo(t *oauth2.Token) (UserInfo, error)
+	FetchUserInfo(ctx context.Context, t *oauth2.Token) (UserInfo, error)
 	LoginHandler(c *echo.Context) error
 	CallbackHandler(c *echo.Context) error
 	L() *zap.Logger
@@ -45,17 +46,17 @@ type UserInfo interface {
 	GetRawName() string
 	GetName() string
 	GetDisplayName() string
-	GetProfileImage() ([]byte, error)
+	GetProfileImage(ctx context.Context) ([]byte, error)
 	IsLoginAllowedUser() bool
 }
 
-func defaultLoginHandler(sessStore session.Store, oac *oauth2.Config) echo.HandlerFunc {
+func defaultLoginHandler(sessions *sessionservice.Usecase, oac *oauth2.Config) echo.HandlerFunc {
 	return func(c *echo.Context) error {
 		if len(c.Request().Header.Get(echo.HeaderAuthorization)) > 0 {
 			return herror.BadRequest("Authorization Header must not be set.")
 		}
 
-		sess, err := sessStore.GetSession(c)
+		sess, err := session.Get(c, sessions)
 		if err != nil {
 			return herror.InternalServerError(err)
 		}
@@ -89,7 +90,7 @@ func defaultLoginHandler(sessStore session.Store, oac *oauth2.Config) echo.Handl
 	}
 }
 
-func defaultCallbackHandler(p Provider, oac *oauth2.Config, repo repository.Repository, fm file.Usecase, sessStore session.Store, allowSignUp bool) echo.HandlerFunc {
+func defaultCallbackHandler(p Provider, oac *oauth2.Config, users *userservice.Usecase, fm file.Usecase, sessions *sessionservice.Usecase, allowSignUp bool) echo.HandlerFunc {
 	return func(c *echo.Context) error {
 		ctx := c.Request().Context()
 
@@ -111,12 +112,12 @@ func defaultCallbackHandler(p Provider, oac *oauth2.Config, repo repository.Repo
 			return herror.BadRequest("invalid state")
 		}
 
-		t, err := oac.Exchange(context.Background(), code)
+		t, err := oac.Exchange(ctx, code)
 		if err != nil {
 			return herror.BadRequest("token exchange failed")
 		}
 
-		tu, err := p.FetchUserInfo(t)
+		tu, err := p.FetchUserInfo(ctx, t)
 		if err != nil {
 			return herror.InternalServerError(err)
 		}
@@ -125,7 +126,7 @@ func defaultCallbackHandler(p Provider, oac *oauth2.Config, repo repository.Repo
 			return c.String(http.StatusForbidden, "You are not permitted to access traQ")
 		}
 
-		sess, err := sessStore.GetSession(c)
+		sess, err := session.Get(c, sessions)
 		if err != nil {
 			return herror.InternalServerError(err)
 		}
@@ -142,7 +143,7 @@ func defaultCallbackHandler(p Provider, oac *oauth2.Config, repo repository.Repo
 				}
 
 				// ユーザーアカウント状態を確認
-				user, err := repo.GetUser(ctx, sess.UserID(), false)
+				user, err := users.Get(ctx, sess.UserID())
 				if err != nil {
 					return herror.InternalServerError(err)
 				}
@@ -151,13 +152,13 @@ func defaultCallbackHandler(p Provider, oac *oauth2.Config, repo repository.Repo
 				}
 
 				// アカウントにリンク
-				if err := repo.LinkExternalUserAccount(ctx, user.GetID(), repository.LinkExternalUserAccountArgs{
+				if err := users.LinkAccount(ctx, user.GetID(), userservice.LinkAccountArgs{
 					ProviderName: tu.GetProviderName(),
 					ExternalID:   tu.GetID(),
 					Extra:        model.JSON{"externalName": tu.GetRawName()},
 				}); err != nil {
 					switch err {
-					case repository.ErrAlreadyExists:
+					case userservice.ErrAlreadyExists:
 						return herror.BadRequest("this account has already been linked")
 					default:
 						return herror.InternalServerError(err)
@@ -181,9 +182,9 @@ func defaultCallbackHandler(p Provider, oac *oauth2.Config, repo repository.Repo
 			return herror.BadRequest("You have already logged in. Please logout once.")
 		}
 
-		user, err := repo.GetUserByExternalID(ctx, tu.GetProviderName(), tu.GetID(), false)
+		user, err := users.GetByExternalID(ctx, tu.GetProviderName(), tu.GetID())
 		if err != nil {
-			if err != repository.ErrNotFound {
+			if err != userservice.ErrNotFound {
 				return herror.InternalServerError(err)
 			}
 
@@ -191,7 +192,7 @@ func defaultCallbackHandler(p Provider, oac *oauth2.Config, repo repository.Repo
 				return herror.Unauthorized("You are not a member of traQ")
 			}
 
-			args := repository.CreateUserArgs{
+			args := userservice.CreateArgs{
 				Name:        tu.GetName(),
 				DisplayName: tu.GetDisplayName(),
 				Role:        role.User,
@@ -205,8 +206,8 @@ func defaultCallbackHandler(p Provider, oac *oauth2.Config, repo repository.Repo
 				return herror.BadRequest("Your name doesn't match with traQ ID format")
 			}
 
-			if b, err := tu.GetProfileImage(); err == nil && b != nil {
-				fid, err := processProfileIcon(fm, b)
+			if b, err := tu.GetProfileImage(ctx); err == nil && b != nil {
+				fid, err := processProfileIcon(ctx, fm, b)
 				if err == nil {
 					args.IconFileID = fid
 				}
@@ -219,9 +220,9 @@ func defaultCallbackHandler(p Provider, oac *oauth2.Config, repo repository.Repo
 				args.IconFileID = fid
 			}
 
-			user, err = repo.CreateUser(ctx, args)
+			user, err = users.Create(ctx, args)
 			if err != nil {
-				if err == repository.ErrAlreadyExists {
+				if err == userservice.ErrAlreadyExists {
 					return herror.Conflict("name conflicts") // TODO 名前被りをどうするか
 				}
 				return herror.InternalServerError(err)
@@ -239,7 +240,7 @@ func defaultCallbackHandler(p Provider, oac *oauth2.Config, repo repository.Repo
 			return herror.Forbidden("this account is currently suspended")
 		}
 
-		if _, err := sessStore.RenewSession(c, user.GetID()); err != nil {
+		if err := session.Renew(c, sessions, user.GetID()); err != nil {
 			return herror.InternalServerError(err)
 		}
 		p.L().Info("User was logged in by external auth",
@@ -253,7 +254,7 @@ func defaultCallbackHandler(p Provider, oac *oauth2.Config, repo repository.Repo
 	}
 }
 
-func processProfileIcon(m file.Usecase, src []byte) (uuid.UUID, error) {
+func processProfileIcon(ctx context.Context, m file.Usecase, src []byte) (uuid.UUID, error) {
 	const maxImageSize = 256
 
 	// デコード
@@ -269,10 +270,12 @@ func processProfileIcon(m file.Usecase, src []byte) (uuid.UUID, error) {
 
 	// PNGに戻す
 	b := &bytes.Buffer{}
-	_ = png.Encode(b, img)
+	if err := png.Encode(b, img); err != nil {
+		return uuid.Nil, err
+	}
 
 	// ファイル保存
-	f, err := m.Save(context.Background(), file.SaveArgs{
+	f, err := m.Save(ctx, file.SaveArgs{
 		FileName:  "icon",
 		FileSize:  int64(b.Len()),
 		MimeType:  consts.MimeImagePNG,
@@ -289,4 +292,12 @@ func processProfileIcon(m file.Usecase, src []byte) (uuid.UUID, error) {
 func isTrue(s string) (b bool) {
 	b, _ = strconv.ParseBool(s)
 	return
+}
+
+func getWithContext(ctx context.Context, client *http.Client, url string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	return client.Do(req)
 }
