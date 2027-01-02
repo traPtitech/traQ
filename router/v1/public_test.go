@@ -8,9 +8,9 @@ import (
 
 	"github.com/labstack/echo/v5"
 
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/service/file"
 	"github.com/traPtitech/traQ/service/rbac/role"
+	userservice "github.com/traPtitech/traQ/service/user"
 	"github.com/traPtitech/traQ/utils/random"
 )
 
@@ -21,7 +21,7 @@ func TestHandlers_GetPublicUserIcon(t *testing.T) {
 	fid, err := file.GenerateIconFile(context.TODO(), env.FileUsecase, "test")
 	require.NoError(err)
 
-	testUser, err := env.Repository.CreateUser(context.TODO(), repository.CreateUserArgs{
+	testUser, err := env.Users.Create(context.TODO(), userservice.CreateArgs{
 		Name:       random.AlphaNumeric(32),
 		Role:       role.User,
 		IconFileID: fid,

@@ -11,11 +11,12 @@ import (
 	"github.com/labstack/echo/v5"
 	"github.com/motoki317/sc"
 
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/consts"
 	"github.com/traPtitech/traQ/router/extension"
 	"github.com/traPtitech/traQ/router/extension/herror"
 	"github.com/traPtitech/traQ/service/file"
+	"github.com/traPtitech/traQ/service/stamp"
+	userservice "github.com/traPtitech/traQ/service/user"
 	"github.com/traPtitech/traQ/utils/jsonutil"
 )
 
@@ -24,10 +25,10 @@ func (h *Handlers) GetPublicUserIcon(c *echo.Context) error {
 	username := c.Param("username")
 
 	// ユーザー取得
-	user, err := h.Repo.GetUserByName(c.Request().Context(), username, false)
+	user, err := h.Users.GetByName(c.Request().Context(), username)
 	if err != nil {
 		switch err {
-		case repository.ErrNotFound:
+		case userservice.ErrNotFound:
 			return herror.NotFound()
 		default:
 			return herror.InternalServerError(err)
@@ -104,10 +105,10 @@ type EmojiCache struct {
 	css  *sc.Cache[struct{}, []byte]
 }
 
-func NewEmojiCache(repo repository.Repository) *EmojiCache {
+func NewEmojiCache(svc *stamp.Usecase) *EmojiCache {
 	return &EmojiCache{
-		json: sc.NewMust(emojiJSONGenerator(repo), 365*24*time.Hour, 365*24*time.Hour),
-		css:  sc.NewMust(emojiCSSGenerator(repo), 365*24*time.Hour, 365*24*time.Hour),
+		json: sc.NewMust(emojiJSONGenerator(svc), 365*24*time.Hour, 365*24*time.Hour),
+		css:  sc.NewMust(emojiCSSGenerator(svc), 365*24*time.Hour, 365*24*time.Hour),
 	}
 }
 
@@ -117,9 +118,9 @@ func (c *EmojiCache) Purge() {
 	c.css.Purge()
 }
 
-func emojiJSONGenerator(repo repository.Repository) func(ctx context.Context, _ struct{}) ([]byte, error) {
+func emojiJSONGenerator(svc *stamp.Usecase) func(ctx context.Context, _ struct{}) ([]byte, error) {
 	return func(ctx context.Context, _ struct{}) ([]byte, error) {
-		stamps, err := repo.GetAllStampsWithThumbnail(ctx, repository.StampTypeAll)
+		stamps, err := svc.List(ctx, stamp.All)
 		if err != nil {
 			return nil, err
 		}
@@ -140,9 +141,9 @@ func emojiJSONGenerator(repo repository.Repository) func(ctx context.Context, _ 
 	}
 }
 
-func emojiCSSGenerator(repo repository.Repository) func(ctx context.Context, _ struct{}) ([]byte, error) {
+func emojiCSSGenerator(svc *stamp.Usecase) func(ctx context.Context, _ struct{}) ([]byte, error) {
 	return func(ctx context.Context, _ struct{}) ([]byte, error) {
-		stamps, err := repo.GetAllStampsWithThumbnail(ctx, repository.StampTypeAll)
+		stamps, err := svc.List(ctx, stamp.All)
 		if err != nil {
 			return nil, err
 		}

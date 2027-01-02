@@ -12,7 +12,7 @@ import (
 	"github.com/traPtitech/traQ/event"
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
-
+	"github.com/traPtitech/traQ/service/stamp"
 	"github.com/traPtitech/traQ/utils/optional"
 	random2 "github.com/traPtitech/traQ/utils/random"
 )
@@ -26,28 +26,28 @@ func TestRepositoryImpl_CreateStamp(t *testing.T) {
 	t.Run("nil file id", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := repo.CreateStamp(context.TODO(), repository.CreateStampArgs{Name: "stamp_" + random2.AlphaNumeric(20), FileID: uuid.Nil, CreatorID: user.GetID()})
+		_, err := createStampInTx(t, repo, repository.CreateStampArgs{Name: "stamp_" + random2.AlphaNumeric(20), FileID: uuid.Nil, CreatorID: user.GetID()})
 		assert.Error(t, err)
 	})
 
 	t.Run("invalid name", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := repo.CreateStamp(context.TODO(), repository.CreateStampArgs{Name: "あ", FileID: fid, CreatorID: user.GetID()})
+		_, err := createStampInTx(t, repo, repository.CreateStampArgs{Name: "あ", FileID: fid, CreatorID: user.GetID()})
 		assert.Error(t, err)
 	})
 
 	t.Run("file not found(UUIDv4)", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := repo.CreateStamp(context.TODO(), repository.CreateStampArgs{Name: "stamp_" + random2.AlphaNumeric(20), FileID: uuid.Must(uuid.NewV4()), CreatorID: user.GetID()})
+		_, err := createStampInTx(t, repo, repository.CreateStampArgs{Name: "stamp_" + random2.AlphaNumeric(20), FileID: uuid.Must(uuid.NewV4()), CreatorID: user.GetID()})
 		assert.Error(t, err)
 	})
 
 	t.Run("file not found(UUIDv7)", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := repo.CreateStamp(context.TODO(), repository.CreateStampArgs{Name: "stamp_" + random2.AlphaNumeric(20), FileID: uuid.Must(uuid.NewV7()), CreatorID: user.GetID()})
+		_, err := createStampInTx(t, repo, repository.CreateStampArgs{Name: "stamp_" + random2.AlphaNumeric(20), FileID: uuid.Must(uuid.NewV7()), CreatorID: user.GetID()})
 		assert.Error(t, err)
 	})
 
@@ -55,7 +55,7 @@ func TestRepositoryImpl_CreateStamp(t *testing.T) {
 		t.Parallel()
 		s := mustMakeStamp(t, repo, rand, uuid.Nil)
 
-		_, err := repo.CreateStamp(context.TODO(), repository.CreateStampArgs{Name: s.Name, FileID: fid, CreatorID: user.GetID()})
+		_, err := createStampInTx(t, repo, repository.CreateStampArgs{Name: s.Name, FileID: fid, CreatorID: user.GetID()})
 		assert.Error(t, err)
 	})
 
@@ -64,7 +64,7 @@ func TestRepositoryImpl_CreateStamp(t *testing.T) {
 		assert := assert.New(t)
 
 		name := "stamp_" + random2.AlphaNumeric(20)
-		s, err := repo.CreateStamp(context.TODO(), repository.CreateStampArgs{Name: name, FileID: fid, CreatorID: user.GetID()})
+		s, err := createStampInTx(t, repo, repository.CreateStampArgs{Name: name, FileID: fid, CreatorID: user.GetID()})
 		if assert.NoError(err) {
 			assert.NotEmpty(s.ID)
 			assert.Equal(name, s.Name)
@@ -86,56 +86,56 @@ func TestRepositoryImpl_UpdateStamp(t *testing.T) {
 	t.Run("nil id", func(t *testing.T) {
 		t.Parallel()
 
-		assert.EqualError(t, repo.UpdateStamp(context.TODO(), uuid.Nil, repository.UpdateStampArgs{}), repository.ErrNilID.Error())
+		assert.EqualError(t, updateStampInTx(t, repo, uuid.Nil, repository.UpdateStampArgs{}), repository.ErrNilID.Error())
 	})
 
 	t.Run("not found(UUIDv4)", func(t *testing.T) {
 		t.Parallel()
 
-		assert.EqualError(t, repo.UpdateStamp(context.TODO(), uuid.Must(uuid.NewV4()), repository.UpdateStampArgs{}), repository.ErrNotFound.Error())
+		assert.EqualError(t, updateStampInTx(t, repo, uuid.Must(uuid.NewV4()), repository.UpdateStampArgs{}), repository.ErrNotFound.Error())
 	})
 
 	t.Run("not found(UUIDv7)", func(t *testing.T) {
 		t.Parallel()
 
-		assert.EqualError(t, repo.UpdateStamp(context.TODO(), uuid.Must(uuid.NewV7()), repository.UpdateStampArgs{}), repository.ErrNotFound.Error())
+		assert.EqualError(t, updateStampInTx(t, repo, uuid.Must(uuid.NewV7()), repository.UpdateStampArgs{}), repository.ErrNotFound.Error())
 	})
 
 	t.Run("no change", func(t *testing.T) {
 		t.Parallel()
 
-		assert.NoError(t, repo.UpdateStamp(context.TODO(), s.ID, repository.UpdateStampArgs{}))
+		assert.NoError(t, updateStampInTx(t, repo, s.ID, repository.UpdateStampArgs{}))
 	})
 
 	t.Run("invalid name", func(t *testing.T) {
 		t.Parallel()
 
-		assert.Error(t, repo.UpdateStamp(context.TODO(), s.ID, repository.UpdateStampArgs{Name: optional.From("あ")}))
+		assert.Error(t, updateStampInTx(t, repo, s.ID, repository.UpdateStampArgs{Name: optional.From("あ")}))
 	})
 
 	t.Run("duplicate name", func(t *testing.T) {
 		t.Parallel()
 		s2 := mustMakeStamp(t, repo, rand, uuid.Nil)
 
-		assert.Error(t, repo.UpdateStamp(context.TODO(), s.ID, repository.UpdateStampArgs{Name: optional.From(s2.Name)}))
+		assert.Error(t, updateStampInTx(t, repo, s.ID, repository.UpdateStampArgs{Name: optional.From(s2.Name)}))
 	})
 
 	t.Run("nil file id", func(t *testing.T) {
 		t.Parallel()
 
-		assert.Error(t, repo.UpdateStamp(context.TODO(), s.ID, repository.UpdateStampArgs{FileID: optional.From(uuid.Nil)}))
+		assert.Error(t, updateStampInTx(t, repo, s.ID, repository.UpdateStampArgs{FileID: optional.From(uuid.Nil)}))
 	})
 
 	t.Run("file not found(UUIDv4)", func(t *testing.T) {
 		t.Parallel()
 
-		assert.Error(t, repo.UpdateStamp(context.TODO(), s.ID, repository.UpdateStampArgs{FileID: optional.From(uuid.Must(uuid.NewV4()))}))
+		assert.Error(t, updateStampInTx(t, repo, s.ID, repository.UpdateStampArgs{FileID: optional.From(uuid.Must(uuid.NewV4()))}))
 	})
 
 	t.Run("file not found(UUIDv7)", func(t *testing.T) {
 		t.Parallel()
 
-		assert.Error(t, repo.UpdateStamp(context.TODO(), s.ID, repository.UpdateStampArgs{FileID: optional.From(uuid.Must(uuid.NewV7()))}))
+		assert.Error(t, updateStampInTx(t, repo, s.ID, repository.UpdateStampArgs{FileID: optional.From(uuid.Must(uuid.NewV7()))}))
 	})
 
 	t.Run("success", func(t *testing.T) {
@@ -146,7 +146,7 @@ func TestRepositoryImpl_UpdateStamp(t *testing.T) {
 		newFile := mustMakeDummyFile(t, repo, false).ID
 		newName := "stamp_" + random2.AlphaNumeric(20)
 
-		if assert.NoError(repo.UpdateStamp(context.TODO(), s.ID, repository.UpdateStampArgs{
+		if assert.NoError(updateStampInTx(t, repo, s.ID, repository.UpdateStampArgs{
 			Name:      optional.From(newName),
 			FileID:    optional.From(newFile),
 			CreatorID: optional.From(uuid.Nil),
@@ -157,80 +157,6 @@ func TestRepositoryImpl_UpdateStamp(t *testing.T) {
 			assert.Equal(newName, a.Name)
 		}
 	})
-}
-
-func TestStampRepository_UpdateStampEvent(t *testing.T) {
-	t.Parallel()
-	repo, _, _ := setup(t, common2)
-	newFileID := mustMakeDummyFile(t, repo, false).ID
-	creatorID := mustMakeUser(t, repo, rand, false).GetID()
-	newCreatorID := mustMakeUser(t, repo, rand, false).GetID()
-
-	for _, tt := range []struct {
-		name      string
-		args      repository.UpdateStampArgs
-		wantEvent bool
-		wantError bool
-	}{
-		{name: "name", args: repository.UpdateStampArgs{Name: optional.From("stamp_" + random2.AlphaNumeric(20))}, wantEvent: true},
-		{name: "file", args: repository.UpdateStampArgs{FileID: optional.From(newFileID)}, wantEvent: true},
-		{name: "creator", args: repository.UpdateStampArgs{CreatorID: optional.From(newCreatorID)}, wantEvent: true},
-		{name: "system stamp", args: repository.UpdateStampArgs{CreatorID: optional.From(uuid.Nil)}, wantEvent: true},
-		{name: "no change"},
-		{name: "invalid name", args: repository.UpdateStampArgs{Name: optional.From("あ")}, wantError: true},
-		{name: "invalid file", args: repository.UpdateStampArgs{
-			Name:   optional.From("stamp_" + random2.AlphaNumeric(20)),
-			FileID: optional.From(uuid.Nil),
-		}, wantError: true},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			assert, require := assertAndRequire(t)
-			s := mustMakeStamp(t, repo, rand, creatorID)
-			h := hub.New()
-			t.Cleanup(h.Close)
-			r := makeStampRepository(getDB(repo), h)
-			sub := h.Subscribe(1, event.StampUpdated)
-
-			err := r.UpdateStamp(context.TODO(), s.ID, tt.args)
-			if tt.wantError {
-				require.Error(err)
-			} else {
-				require.NoError(err)
-			}
-			if !tt.wantEvent {
-				select {
-				case ev := <-sub.Receiver:
-					t.Fatalf("unexpected event: %v", ev)
-				default:
-				}
-				return
-			}
-
-			select {
-			case ev := <-sub.Receiver:
-				assert.Equal(s.ID, ev.Fields["stamp_id"])
-				updatedStamp, ok := ev.Fields["stamp"].(*model.Stamp)
-				require.True(ok, "event must contain the updated stamp")
-				assert.Equal(s.ID, updatedStamp.ID)
-				wantName, wantFileID, wantCreatorID := s.Name, s.FileID, s.CreatorID
-				if tt.args.Name.Valid {
-					wantName = tt.args.Name.V
-				}
-				if tt.args.FileID.Valid {
-					wantFileID = tt.args.FileID.V
-				}
-				if tt.args.CreatorID.Valid {
-					wantCreatorID = tt.args.CreatorID.V
-				}
-				assert.Equal(wantName, updatedStamp.Name)
-				assert.Equal(wantFileID, updatedStamp.FileID)
-				assert.Equal(wantCreatorID, updatedStamp.CreatorID)
-			default:
-				t.Fatal("stamp update event was not published")
-			}
-		})
-	}
 }
 
 func TestRepositoryImpl_GetStamp(t *testing.T) {
@@ -280,19 +206,19 @@ func TestRepositoryImpl_DeleteStamp(t *testing.T) {
 	t.Run("nil id", func(t *testing.T) {
 		t.Parallel()
 
-		assert.EqualError(t, repo.DeleteStamp(context.TODO(), uuid.Nil), repository.ErrNilID.Error())
+		assert.EqualError(t, deleteStampInTx(t, repo, uuid.Nil), repository.ErrNilID.Error())
 	})
 
 	t.Run("not found(UUIDv4)", func(t *testing.T) {
 		t.Parallel()
 
-		assert.EqualError(t, repo.DeleteStamp(context.TODO(), uuid.Must(uuid.NewV4())), repository.ErrNotFound.Error())
+		assert.EqualError(t, deleteStampInTx(t, repo, uuid.Must(uuid.NewV4())), repository.ErrNotFound.Error())
 	})
 
 	t.Run("not found(UUIDv7)", func(t *testing.T) {
 		t.Parallel()
 
-		assert.EqualError(t, repo.DeleteStamp(context.TODO(), uuid.Must(uuid.NewV7())), repository.ErrNotFound.Error())
+		assert.EqualError(t, deleteStampInTx(t, repo, uuid.Must(uuid.NewV7())), repository.ErrNotFound.Error())
 	})
 
 	t.Run("success", func(t *testing.T) {
@@ -300,40 +226,11 @@ func TestRepositoryImpl_DeleteStamp(t *testing.T) {
 		assert := assert.New(t)
 
 		s := mustMakeStamp(t, repo, rand, uuid.Nil)
-		if assert.NoError(repo.DeleteStamp(context.TODO(), s.ID)) {
+		if assert.NoError(deleteStampInTx(t, repo, s.ID)) {
 			_, err := repo.GetStamp(context.TODO(), s.ID)
 			assert.EqualError(err, repository.ErrNotFound.Error())
 		}
 	})
-}
-
-func TestStampRepository_DeleteStampEvent(t *testing.T) {
-	t.Parallel()
-	repo, assert, require := setup(t, common2)
-	s := mustMakeStamp(t, repo, rand, uuid.Nil)
-	h := hub.New()
-	t.Cleanup(h.Close)
-	r := makeStampRepository(getDB(repo), h)
-	sub := h.Subscribe(1, event.StampDeleted)
-
-	require.NoError(r.DeleteStamp(context.TODO(), s.ID))
-	select {
-	case ev := <-sub.Receiver:
-		assert.Equal(s.ID, ev.Fields["stamp_id"])
-	default:
-		t.Fatal("stamp deletion event was not published")
-	}
-
-	_, err := r.GetStamp(context.TODO(), s.ID)
-	assert.ErrorIs(err, repository.ErrNotFound)
-
-	// 削除済みのスタンプを再度削除してもイベントは発行されない。
-	assert.ErrorIs(r.DeleteStamp(context.TODO(), s.ID), repository.ErrNotFound)
-	select {
-	case ev := <-sub.Receiver:
-		t.Fatalf("unexpected event: %v", ev)
-	default:
-	}
 }
 
 func TestRepositoryImpl_GetAllStampsWithThumbnail(t *testing.T) {
@@ -347,7 +244,7 @@ func TestRepositoryImpl_GetAllStampsWithThumbnail(t *testing.T) {
 	}
 	for range 10 {
 		stamp := mustMakeStamp(t, repo, rand, uuid.Nil)
-		err := repo.DeleteFileMeta(context.TODO(), stamp.FileID)
+		err := deleteFileMeta(t, repo, stamp.FileID)
 		require.NoError(err)
 	}
 
@@ -621,4 +518,142 @@ func TestGormRepository_GetStampStats(t *testing.T) {
 		}
 	})
 
+}
+
+func createStampInTx(t *testing.T, repo repository.Repository, args repository.CreateStampArgs) (*model.Stamp, error) {
+	t.Helper()
+	var result *model.Stamp
+	tx := NewTxManager(getDB(repo))
+	err := tx.WithinTransaction(t.Context(), func(ctx context.Context) error {
+		var err error
+		result, err = repo.CreateStamp(ctx, args)
+
+		return err
+	})
+	return result, err
+}
+
+func updateStampInTx(t *testing.T, repo repository.Repository, id uuid.UUID, args repository.UpdateStampArgs) error {
+	t.Helper()
+	tx := NewTxManager(getDB(repo))
+	return tx.WithinTransaction(t.Context(), func(ctx context.Context) error {
+		_, err := repo.UpdateStamp(ctx, id, args)
+
+		return err
+	})
+}
+
+func deleteStampInTx(t *testing.T, repo repository.Repository, id uuid.UUID) error {
+	t.Helper()
+	tx := NewTxManager(getDB(repo))
+	return tx.WithinTransaction(t.Context(), func(ctx context.Context) error {
+		if err := repo.DeleteStamp(ctx, id); err != nil {
+			return err
+		}
+
+		return nil
+	})
+}
+
+func TestStampUsecase_UpdateStampEvent(t *testing.T) {
+	t.Parallel()
+	repo, _, _ := setup(t, common2)
+	newFileID := mustMakeDummyFile(t, repo, false).ID
+	creatorID := mustMakeUser(t, repo, rand, false).GetID()
+	newCreatorID := mustMakeUser(t, repo, rand, false).GetID()
+
+	for _, tt := range []struct {
+		name      string
+		args      stamp.UpdateArgs
+		wantEvent bool
+		wantError bool
+	}{
+		{name: "name", args: stamp.UpdateArgs{Name: optional.From("stamp_" + random2.AlphaNumeric(20))}, wantEvent: true},
+		{name: "file", args: stamp.UpdateArgs{FileID: optional.From(newFileID)}, wantEvent: true},
+		{name: "creator", args: stamp.UpdateArgs{CreatorID: optional.From(newCreatorID)}, wantEvent: true},
+		{name: "system stamp", args: stamp.UpdateArgs{CreatorID: optional.From(uuid.Nil)}, wantEvent: true},
+		{name: "no change"},
+		{name: "invalid name", args: stamp.UpdateArgs{Name: optional.From("あ")}, wantError: true},
+		{name: "invalid file", args: stamp.UpdateArgs{
+			Name:   optional.From("stamp_" + random2.AlphaNumeric(20)),
+			FileID: optional.From(uuid.Nil),
+		}, wantError: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assert, require := assertAndRequire(t)
+			s := mustMakeStamp(t, repo, rand, creatorID)
+			h := hub.New()
+			t.Cleanup(h.Close)
+			r := stamp.NewUsecase(repo, NewTxManager(getDB(repo)), h)
+			sub := h.Subscribe(1, event.StampUpdated)
+
+			err := r.Update(t.Context(), s.ID, tt.args)
+			if tt.wantError {
+				require.Error(err)
+			} else {
+				require.NoError(err)
+			}
+			if !tt.wantEvent {
+				select {
+				case ev := <-sub.Receiver:
+					t.Fatalf("unexpected event: %v", ev)
+				default:
+				}
+				return
+			}
+
+			select {
+			case ev := <-sub.Receiver:
+				assert.Equal(s.ID, ev.Fields["stamp_id"])
+				updatedStamp, ok := ev.Fields["stamp"].(*model.Stamp)
+				require.True(ok, "event must contain the updated stamp")
+				assert.Equal(s.ID, updatedStamp.ID)
+				wantName, wantFileID, wantCreatorID := s.Name, s.FileID, s.CreatorID
+				if tt.args.Name.Valid {
+					wantName = tt.args.Name.V
+				}
+				if tt.args.FileID.Valid {
+					wantFileID = tt.args.FileID.V
+				}
+				if tt.args.CreatorID.Valid {
+					wantCreatorID = tt.args.CreatorID.V
+				}
+				assert.Equal(wantName, updatedStamp.Name)
+				assert.Equal(wantFileID, updatedStamp.FileID)
+				assert.Equal(wantCreatorID, updatedStamp.CreatorID)
+			default:
+				t.Fatal("stamp update event was not published")
+			}
+		})
+	}
+}
+
+func TestStampUsecase_DeleteStampEvent(t *testing.T) {
+	t.Parallel()
+	repo, assert, require := setup(t, common2)
+	s := mustMakeStamp(t, repo, rand, uuid.Nil)
+	h := hub.New()
+	t.Cleanup(h.Close)
+	r := stamp.NewUsecase(repo, NewTxManager(getDB(repo)), h)
+	sub := h.Subscribe(1, event.StampDeleted)
+
+	require.NoError(r.Delete(t.Context(), s.ID))
+	select {
+	case ev := <-sub.Receiver:
+		assert.Equal(s.ID, ev.Fields["stamp_id"])
+	default:
+		t.Fatal("stamp deletion event was not published")
+	}
+
+	_, err := r.Get(t.Context(), s.ID)
+	assert.ErrorIs(err, stamp.ErrNotFound)
+
+	// 削除済みのスタンプを再度削除してもイベントは発行されない。
+	assert.ErrorIs(r.Delete(t.Context(), s.ID), stamp.ErrNotFound)
+	select {
+	case ev := <-sub.Receiver:
+		t.Fatalf("unexpected event: %v", ev)
+	default:
+	}
 }

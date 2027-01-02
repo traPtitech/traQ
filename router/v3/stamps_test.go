@@ -11,8 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/traPtitech/traQ/model"
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/session"
+	stampservice "github.com/traPtitech/traQ/service/stamp"
 	"github.com/traPtitech/traQ/utils/optional"
 )
 
@@ -195,7 +195,7 @@ func TestHandlers_EditStamp(t *testing.T) {
 	stamp3 := env.CreateStamp(t, user.GetID(), rand)
 	env.CreateStamp(t, user2.GetID(), "409_conflict")
 	deleted := env.CreateStamp(t, user2.GetID(), "409_conflict_deleted")
-	require.NoError(t, env.Repository.DeleteStamp(t.Context(), deleted.ID))
+	require.NoError(t, env.StampUsecase.Delete(t.Context(), deleted.ID))
 	s := env.S(t, user.GetID())
 
 	t.Run("not logged in", func(t *testing.T) {
@@ -296,7 +296,7 @@ func TestHandlers_EditStamp(t *testing.T) {
 			Expect().
 			Status(http.StatusNoContent)
 
-		stamp, err := env.Repository.GetStamp(context.TODO(), stamp.ID)
+		stamp, err := env.StampUsecase.Get(context.TODO(), stamp.ID)
 		require.NoError(t, err)
 		assert.EqualValues(t, user2.GetID().String(), stamp.CreatorID.String())
 		assert.EqualValues(t, "test123123", stamp.Name)
@@ -360,8 +360,8 @@ func TestHandlers_DeleteStamp(t *testing.T) {
 			Expect().
 			Status(http.StatusNoContent)
 
-		_, err := env.Repository.GetStamp(context.TODO(), stamp.ID)
-		assert.ErrorIs(t, err, repository.ErrNotFound)
+		_, err := env.StampUsecase.Get(context.TODO(), stamp.ID)
+		assert.ErrorIs(t, err, stampservice.ErrNotFound)
 	})
 }
 

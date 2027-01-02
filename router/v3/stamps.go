@@ -10,12 +10,12 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/labstack/echo/v5"
 
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/consts"
 	"github.com/traPtitech/traQ/router/extension"
 	"github.com/traPtitech/traQ/router/extension/herror"
 	"github.com/traPtitech/traQ/router/utils"
 	"github.com/traPtitech/traQ/service/rbac/permission"
+	"github.com/traPtitech/traQ/service/stamp"
 	"github.com/traPtitech/traQ/utils/optional"
 	"github.com/traPtitech/traQ/utils/validator"
 )
@@ -59,14 +59,14 @@ func (h *Handlers) GetStamps(c *echo.Context) error {
 	if len(q.IncludeUnicode) == 0 && len(q.Type) == 0 {
 		q.IncludeUnicode = "1"
 	}
-	stampType := repository.StampTypeAll
+	stampType := stamp.All
 	if q.Type == consts.StampTypeUnicode {
-		stampType = repository.StampTypeUnicode
+		stampType = stamp.Unicode
 	} else if q.Type == consts.StampTypeOriginal || !isTrue(q.IncludeUnicode) {
-		stampType = repository.StampTypeOriginal
+		stampType = stamp.Original
 	}
 
-	stamps, err := h.Repo.GetAllStampsWithThumbnail(c.Request().Context(), stampType)
+	stamps, err := h.StampUsecase.List(c.Request().Context(), stampType)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -85,12 +85,12 @@ func (h *Handlers) CreateStamp(c *echo.Context) error {
 	}
 
 	// スタンプ作成
-	s, err := h.Repo.CreateStamp(c.Request().Context(), repository.CreateStampArgs{Name: c.FormValue("name"), FileID: fileID, CreatorID: userID})
+	s, err := h.StampUsecase.Create(c.Request().Context(), stamp.CreateArgs{Name: c.FormValue("name"), FileID: fileID, CreatorID: userID})
 	if err != nil {
 		switch {
-		case repository.IsArgError(err):
+		case stamp.IsArgError(err):
 			return herror.BadRequest(err)
-		case errors.Is(err, repository.ErrAlreadyExists):
+		case errors.Is(err, stamp.ErrAlreadyExists):
 			return herror.Conflict("this name has already been used")
 		default:
 			return herror.InternalServerError(err)
@@ -125,24 +125,24 @@ func (h *Handlers) EditStamp(c *echo.Context) error {
 	}
 
 	user := getRequestUser(c)
-	stamp := getParamStamp(c)
+	current := getParamStamp(c)
 
 	// ユーザー確認
-	if stamp.CreatorID != user.GetID() && !h.RBAC.IsGranted(user.GetRole(), permission.EditStampCreatedByOthers) {
+	if current.CreatorID != user.GetID() && !h.RBAC.IsGranted(user.GetRole(), permission.EditStampCreatedByOthers) {
 		return herror.Forbidden("you are not permitted to edit stamp created by others")
 	}
 
-	args := repository.UpdateStampArgs{
+	args := stamp.UpdateArgs{
 		Name:      req.Name,
 		CreatorID: req.CreatorID,
 	}
 
 	// 更新
-	if err := h.Repo.UpdateStamp(c.Request().Context(), stamp.ID, args); err != nil {
+	if err := h.StampUsecase.Update(c.Request().Context(), current.ID, args); err != nil {
 		switch {
-		case repository.IsArgError(err):
+		case stamp.IsArgError(err):
 			return herror.BadRequest(err)
-		case errors.Is(err, repository.ErrAlreadyExists):
+		case errors.Is(err, stamp.ErrAlreadyExists):
 			return herror.Conflict("this name has already been used")
 		default:
 			return herror.InternalServerError(err)
@@ -155,7 +155,7 @@ func (h *Handlers) EditStamp(c *echo.Context) error {
 func (h *Handlers) DeleteStamp(c *echo.Context) error {
 	stampID := getParamAsUUID(c, consts.ParamStampID)
 
-	if err := h.Repo.DeleteStamp(c.Request().Context(), stampID); err != nil {
+	if err := h.StampUsecase.Delete(c.Request().Context(), stampID); err != nil {
 		return herror.InternalServerError(err)
 	}
 
@@ -164,10 +164,10 @@ func (h *Handlers) DeleteStamp(c *echo.Context) error {
 
 // GetStampImage GET /stamps/:stampID/image
 func (h *Handlers) GetStampImage(c *echo.Context) error {
-	stamp := getParamStamp(c)
+	current := getParamStamp(c)
 
 	// ファイルメタ取得
-	meta, err := h.FileUsecase.Get(c.Request().Context(), stamp.FileID)
+	meta, err := h.FileUsecase.Get(c.Request().Context(), current.FileID)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -188,10 +188,10 @@ func (h *Handlers) GetStampImage(c *echo.Context) error {
 // ChangeStampImage PUT /stamps/:stampID/image
 func (h *Handlers) ChangeStampImage(c *echo.Context) error {
 	user := getRequestUser(c)
-	stamp := getParamStamp(c)
+	current := getParamStamp(c)
 
 	// ユーザー確認
-	if stamp.CreatorID != user.GetID() && !h.RBAC.IsGranted(user.GetRole(), permission.EditStampCreatedByOthers) {
+	if current.CreatorID != user.GetID() && !h.RBAC.IsGranted(user.GetRole(), permission.EditStampCreatedByOthers) {
 		return herror.Forbidden("you are not permitted to edit stamp created by others")
 	}
 
@@ -201,11 +201,11 @@ func (h *Handlers) ChangeStampImage(c *echo.Context) error {
 		return err
 	}
 
-	args := repository.UpdateStampArgs{FileID: optional.From(fileID)}
+	args := stamp.UpdateArgs{FileID: optional.From(fileID)}
 	// 更新
-	if err := h.Repo.UpdateStamp(c.Request().Context(), stamp.ID, args); err != nil {
+	if err := h.StampUsecase.Update(c.Request().Context(), current.ID, args); err != nil {
 		switch {
-		case repository.IsArgError(err):
+		case stamp.IsArgError(err):
 			return herror.BadRequest(err)
 		default:
 			return herror.InternalServerError(err)
@@ -217,7 +217,7 @@ func (h *Handlers) ChangeStampImage(c *echo.Context) error {
 // GetStampStats GET /stamps/:stampID/stats
 func (h *Handlers) GetStampStats(c *echo.Context) error {
 	stampID := getParamAsUUID(c, consts.ParamStampID)
-	stats, err := h.Repo.GetStampStats(c.Request().Context(), stampID)
+	stats, err := h.StampUsecase.Stats(c.Request().Context(), stampID)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}

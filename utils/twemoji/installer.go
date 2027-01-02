@@ -14,8 +14,8 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/traPtitech/traQ/model"
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/service/file"
+	"github.com/traPtitech/traQ/service/stamp"
 	"github.com/traPtitech/traQ/utils/jsonutil"
 	"github.com/traPtitech/traQ/utils/optional"
 )
@@ -68,7 +68,7 @@ var replaceShortnameMap = map[string]string{
 	"flag: Sark":                "flag_cq",
 }
 
-func Install(repo repository.Repository, fm file.Usecase, logger *zap.Logger, update bool) error {
+func Install(stamps *stamp.Usecase, fm file.Usecase, logger *zap.Logger, update bool) error {
 	logger = logger.Named("twemoji_installer")
 
 	// 絵文字メタデータをダウンロード
@@ -139,8 +139,8 @@ func Install(repo repository.Repository, fm file.Usecase, logger *zap.Logger, up
 			name = replacedName
 		}
 
-		s, err := repo.GetStampByName(context.Background(), name)
-		if err != nil && err != repository.ErrNotFound {
+		s, err := stamps.GetByName(context.Background(), name)
+		if err != nil && err != stamp.ErrNotFound {
 			return err
 		}
 
@@ -151,7 +151,7 @@ func Install(repo repository.Repository, fm file.Usecase, logger *zap.Logger, up
 				return err
 			}
 
-			s, err := repo.CreateStamp(context.Background(), repository.CreateStampArgs{
+			s, err := stamps.Create(context.Background(), stamp.CreateArgs{
 				Name:      name,
 				FileID:    meta.GetID(),
 				CreatorID: uuid.Nil,
@@ -173,7 +173,7 @@ func Install(repo repository.Repository, fm file.Usecase, logger *zap.Logger, up
 				return err
 			}
 
-			if err := repo.UpdateStamp(context.Background(), s.ID, repository.UpdateStampArgs{
+			if err := stamps.Update(context.Background(), s.ID, stamp.UpdateArgs{
 				FileID: optional.From(meta.GetID()),
 			}); err != nil {
 				return err

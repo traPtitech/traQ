@@ -7,9 +7,15 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
 
+	"github.com/traPtitech/traQ/event"
+	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/service/session"
+	"github.com/traPtitech/traQ/service/stamp"
+	"github.com/traPtitech/traQ/utils/optional"
+	"github.com/traPtitech/traQ/utils/random"
 )
 
 // Inspect both sides of the real commit before control returns to the usecase.
@@ -28,6 +34,87 @@ func (o observedTx) WithinTransaction(ctx context.Context, fn func(context.Conte
 	}, opts...)
 	o.after()
 	return err
+}
+
+func TestStampCachesFollowCommit(t *testing.T) {
+	ctx := t.Context()
+	base, _, err := NewGormRepository(getDB(repositories[common]), zap.NewNop(), false)
+	require.NoError(t, err)
+	r := withEvents(t, base)
+	tx := NewTxManager(r.db)
+	st := mustMakeStamp(t, r, rand, mustMakeUser(t, r, rand, false).GetID())
+	newName := "x" + random.AlphaNumeric(16)
+	args := stamp.UpdateArgs{Name: optional.From(newName)}
+	_, err = r.UpdateStamp(ctx, st.ID, repository.UpdateStampArgs(args))
+	require.ErrorIs(t, err, repository.ErrTxRequired)
+	sub := r.hub.Subscribe(2, event.StampUpdated)
+	check := func(c context.Context, name string, thumbnail bool) {
+		t.Helper()
+		s, err := r.GetStamp(c, st.ID)
+		require.NoError(t, err)
+		require.Equal(t, name, s.Name)
+		for _, kind := range []repository.StampType{repository.StampTypeAll, repository.StampTypeOriginal} {
+			list, err := r.GetAllStampsWithThumbnail(c, kind)
+			require.NoError(t, err)
+			found := false
+			for _, item := range list.Value() {
+				if item.ID == st.ID {
+					require.Equal(t, name, item.Name)
+					require.Equal(t, thumbnail, item.HasThumbnail)
+					found = true
+				}
+			}
+			require.True(t, found)
+		}
+	}
+	check(ctx, st.Name, true)
+	primed, err := r.GetAllStampsWithThumbnail(ctx, repository.StampTypeAll)
+	require.NoError(t, err)
+	abort := errors.New("abort")
+	observer := observedTx{TxManager: tx, before: func(inner context.Context) error {
+		check(inner, newName, true)
+		check(ctx, st.Name, true)
+		require.Empty(t, sub.Receiver)
+		return abort
+	}, after: func() {
+		require.Empty(t, sub.Receiver)
+		check(ctx, st.Name, true)
+	}}
+	require.ErrorIs(t, stamp.NewUsecase(r, observer, r.hub).Update(ctx, st.ID, args), abort)
+	again, err := r.GetAllStampsWithThumbnail(ctx, repository.StampTypeAll)
+	require.NoError(t, err)
+	require.Same(t, primed, again)
+	require.Empty(t, sub.Receiver)
+	observer.before = func(inner context.Context) error {
+		check(inner, newName, true)
+		check(ctx, st.Name, true)
+		return nil
+	}
+	observer.after = func() {
+		require.Empty(t, sub.Receiver)
+		check(ctx, newName, true)
+	}
+	require.NoError(t, stamp.NewUsecase(r, observer, r.hub).Update(ctx, st.ID, args))
+	require.Len(t, sub.Receiver, 1)
+	require.NoError(t, tx.WithinTransaction(ctx, func(inner context.Context) error {
+		if err := r.DeleteFileThumbnail(inner, st.FileID, model.ThumbnailTypeImage); err != nil {
+			return err
+		}
+		check(inner, newName, false)
+		check(ctx, newName, true)
+		return nil
+	}))
+	check(ctx, newName, false)
+	require.ErrorIs(t, tx.WithinTransaction(ctx, func(inner context.Context) error {
+		if err := r.DeleteStamp(inner, st.ID); err != nil {
+			return err
+		}
+		exists, err := r.StampExists(inner, st.ID)
+		require.NoError(t, err)
+		require.False(t, exists)
+		return abort
+	}), abort)
+	check(ctx, newName, false)
 }
 
 func TestSessionTransactionBoundary(t *testing.T) {
