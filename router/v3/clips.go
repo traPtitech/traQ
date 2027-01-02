@@ -1,22 +1,22 @@
 package v3
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
-
-	"github.com/traPtitech/traQ/router/extension"
-	"github.com/traPtitech/traQ/service/message"
-	"github.com/traPtitech/traQ/utils/optional"
 
 	vd "github.com/go-ozzo/ozzo-validation/v4"
 	"github.com/gofrs/uuid"
 	"github.com/labstack/echo/v5"
 
 	"github.com/traPtitech/traQ/model"
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/consts"
+	"github.com/traPtitech/traQ/router/extension"
 	"github.com/traPtitech/traQ/router/extension/herror"
+	"github.com/traPtitech/traQ/service/clip"
+	"github.com/traPtitech/traQ/service/message"
+	"github.com/traPtitech/traQ/utils/optional"
 	"github.com/traPtitech/traQ/utils/validator"
 )
 
@@ -53,7 +53,7 @@ func (h *Handlers) CreateClipFolder(c *echo.Context) error {
 		return err
 	}
 
-	cf, err := h.Repo.CreateClipFolder(c.Request().Context(), userID, req.Name, req.Description)
+	cf, err := h.ClipUsecase.CreateFolder(c.Request().Context(), userID, req.Name, req.Description)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -65,7 +65,7 @@ func (h *Handlers) CreateClipFolder(c *echo.Context) error {
 func (h *Handlers) GetClipFolders(c *echo.Context) error {
 	userID := getRequestUserID(c)
 
-	cfs, err := h.Repo.GetClipFoldersByUserID(c.Request().Context(), userID)
+	cfs, err := h.ClipUsecase.ListFolders(c.Request().Context(), userID)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -82,7 +82,7 @@ func (h *Handlers) GetClipFolder(c *echo.Context) error {
 func (h *Handlers) DeleteClipFolder(c *echo.Context) error {
 	folderID := getParamAsUUID(c, consts.ParamClipFolderID)
 
-	if err := h.Repo.DeleteClipFolder(c.Request().Context(), folderID); err != nil {
+	if err := h.ClipUsecase.DeleteFolder(c.Request().Context(), folderID); err != nil {
 		return herror.InternalServerError(err)
 	}
 	return c.NoContent(http.StatusNoContent)
@@ -97,7 +97,7 @@ func (h *Handlers) EditClipFolder(c *echo.Context) error {
 		return err
 	}
 
-	if err := h.Repo.UpdateClipFolder(c.Request().Context(), cf.ID, req.Name, req.Description); err != nil {
+	if err := h.ClipUsecase.UpdateFolder(c.Request().Context(), cf.ID, req.Name, req.Description); err != nil {
 		return herror.InternalServerError(err)
 	}
 	return c.NoContent(http.StatusNoContent)
@@ -120,8 +120,8 @@ func (h *Handlers) PostClipFolderMessage(c *echo.Context) error {
 
 	m, err := h.MessageUsecase.Get(ctx, req.MessageID)
 	if err != nil {
-		switch err {
-		case message.ErrNotFound:
+		switch {
+		case errors.Is(err, message.ErrNotFound):
 			return herror.BadRequest("invalid messageId")
 		default:
 			return herror.InternalServerError(err)
@@ -136,12 +136,12 @@ func (h *Handlers) PostClipFolderMessage(c *echo.Context) error {
 	}
 
 	var cfm *model.ClipFolderMessage
-	cfm, err = h.Repo.AddClipFolderMessage(ctx, cf.ID, req.MessageID)
+	cfm, err = h.ClipUsecase.AddMessage(ctx, cf.ID, req.MessageID)
 	if err != nil {
-		switch {
-		case repository.IsArgError(err):
+		switch err {
+		case clip.ErrInvalidMessage:
 			return herror.BadRequest(err)
-		case err == repository.ErrAlreadyExists:
+		case clip.ErrAlreadyExists:
 			return herror.Conflict("clip folder message conflicts")
 		default:
 			return herror.InternalServerError(err)
@@ -157,8 +157,8 @@ type clipFolderMessageQuery struct {
 	Order  string `query:"order"`
 }
 
-func (q *clipFolderMessageQuery) convert() repository.ClipFolderMessageQuery {
-	return repository.ClipFolderMessageQuery{
+func (q *clipFolderMessageQuery) convert() clip.MessageQuery {
+	return clip.MessageQuery{
 		Limit:  q.Limit,
 		Offset: q.Offset,
 		Asc:    strings.ToLower(q.Order) == "asc",
@@ -184,7 +184,7 @@ func (h *Handlers) GetClipFolderMessages(c *echo.Context) error {
 		return err
 	}
 
-	messages, more, err := h.Repo.GetClipFolderMessages(c.Request().Context(), cf.ID, req.convert())
+	messages, more, err := h.ClipUsecase.ListMessages(c.Request().Context(), cf.ID, req.convert())
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -199,7 +199,7 @@ func (h *Handlers) DeleteClipFolderMessages(c *echo.Context) error {
 	messageID := getParamAsUUID(c, consts.ParamMessageID)
 
 	cf := getParamClipFolder(c)
-	if err := h.Repo.DeleteClipFolderMessage(c.Request().Context(), cf.ID, messageID); err != nil {
+	if err := h.ClipUsecase.DeleteMessage(c.Request().Context(), cf.ID, messageID); err != nil {
 		return herror.InternalServerError(err)
 	}
 

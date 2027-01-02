@@ -12,8 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/traPtitech/traQ/model"
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/session"
+	"github.com/traPtitech/traQ/service/clip"
 	"github.com/traPtitech/traQ/utils/optional"
 )
 
@@ -305,8 +305,8 @@ func TestHandlers_DeleteClipFolder(t *testing.T) {
 			Expect().
 			Status(http.StatusNoContent)
 
-		_, err := env.Repository.GetClipFolder(context.TODO(), cf1.ID)
-		assert.ErrorIs(t, err, repository.ErrNotFound)
+		_, err := env.ClipUsecase.GetFolder(context.TODO(), cf1.ID)
+		assert.ErrorIs(t, err, clip.ErrNotFound)
 	})
 }
 
@@ -374,7 +374,7 @@ func TestHandlers_EditClipFolder(t *testing.T) {
 			Expect().
 			Status(http.StatusNoContent)
 
-		cf, err := env.Repository.GetClipFolder(context.TODO(), cf1.ID)
+		cf, err := env.ClipUsecase.GetFolder(context.TODO(), cf1.ID)
 		require.NoError(t, err)
 		assert.EqualValues(t, "nya", cf.Name)
 		assert.EqualValues(t, "foo", cf.Description)
@@ -395,7 +395,7 @@ func TestHandlers_PostClipFolderMessage(t *testing.T) {
 	m := env.CreateMessage(t, user2.GetID(), c.ID, rand)
 	user1Session := env.S(t, user1.GetID())
 
-	_, err := env.Repository.AddClipFolderMessage(context.TODO(), cf3.ID, m.ID)
+	_, err := env.ClipUsecase.AddMessage(context.TODO(), cf3.ID, m.ID)
 	require.NoError(t, err)
 
 	req := &PostClipFolderMessageRequest{
@@ -543,7 +543,7 @@ func TestHandlers_GetClipFolderMessages(t *testing.T) {
 	m := env.CreateMessage(t, user2.GetID(), c.ID, rand)
 	user1Session := env.S(t, user1.GetID())
 
-	_, err := env.Repository.AddClipFolderMessage(context.TODO(), cf1.ID, m.ID)
+	_, err := env.ClipUsecase.AddMessage(context.TODO(), cf1.ID, m.ID)
 	require.NoError(t, err)
 
 	t.Run("not logged in", func(t *testing.T) {
@@ -607,7 +607,7 @@ func TestHandlers_GetClipFolderMessages(t *testing.T) {
 		parentMessage := env.CreateMessage(t, user2.GetID(), c.ID, rand)
 		thread, err := env.CM.CreateThreadChannel(ctx, "clip-thread", parentMessage.ID, user2.GetID())
 		require.NoError(t, err)
-		_, err = env.Repository.AddClipFolderMessage(ctx, cf.ID, parentMessage.ID)
+		_, err = env.ClipUsecase.AddMessage(ctx, cf.ID, parentMessage.ID)
 		require.NoError(t, err)
 
 		e := env.R(t)
@@ -638,7 +638,7 @@ func TestHandlers_DeleteClipFolderMessages(t *testing.T) {
 	m2 := env.CreateMessage(t, user1.GetID(), c.ID, rand)
 	user1Session := env.S(t, user1.GetID())
 
-	_, err := env.Repository.AddClipFolderMessage(context.TODO(), cf1.ID, m.ID)
+	_, err := env.ClipUsecase.AddMessage(context.TODO(), cf1.ID, m.ID)
 	require.NoError(t, err)
 
 	t.Run("not logged in", func(t *testing.T) {
@@ -684,7 +684,7 @@ func TestHandlers_DeleteClipFolderMessages(t *testing.T) {
 			Expect().
 			Status(http.StatusNoContent)
 
-		messages, more, err := env.Repository.GetClipFolderMessages(context.TODO(), cf1.ID, repository.ClipFolderMessageQuery{
+		messages, more, err := env.ClipUsecase.ListMessages(context.TODO(), cf1.ID, clip.MessageQuery{
 			Limit:  50,
 			Offset: 0,
 			Asc:    false,
@@ -699,7 +699,7 @@ func TestHandlers_DeleteClipFolderMessages(t *testing.T) {
 			Expect().
 			Status(http.StatusNoContent)
 
-		messages, more, err = env.Repository.GetClipFolderMessages(context.TODO(), cf1.ID, repository.ClipFolderMessageQuery{
+		messages, more, err = env.ClipUsecase.ListMessages(context.TODO(), cf1.ID, clip.MessageQuery{
 			Limit:  50,
 			Offset: 0,
 			Asc:    false,

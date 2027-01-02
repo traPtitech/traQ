@@ -3,15 +3,13 @@ package gorm
 import (
 	"context"
 
-	"github.com/traPtitech/traQ/repository"
-	"github.com/traPtitech/traQ/utils/gormutil"
-	"github.com/traPtitech/traQ/utils/optional"
-
 	"github.com/gofrs/uuid"
 	"gorm.io/gorm"
 
-	"github.com/traPtitech/traQ/event"
 	"github.com/traPtitech/traQ/model"
+	"github.com/traPtitech/traQ/repository"
+	"github.com/traPtitech/traQ/utils/gormutil"
+	"github.com/traPtitech/traQ/utils/optional"
 )
 
 // CreateClipFolder implements ClipRepository interface.
@@ -27,179 +25,126 @@ func (repo *Repository) CreateClipFolder(ctx context.Context, userID uuid.UUID, 
 		Name:        name,
 		OwnerID:     userID,
 	}
-	if err := repo.db.WithContext(ctx).Create(clipFolder).Error; err != nil {
+	tx, err := repo.requireTx(ctx)
+	if err != nil {
 		return nil, err
 	}
-	event.Publish(repo.hub, event.ClipFolderCreatedPayload{
-		UserID:       clipFolder.OwnerID,
-		ClipFolderID: clipFolder.ID,
-		ClipFolder:   clipFolder,
-	})
-
+	if err := tx.Create(clipFolder).Error; err != nil {
+		return nil, err
+	}
 	return clipFolder, nil
 }
 
 // UpdateClipFolder implements ClipRepository interface.
-func (repo *Repository) UpdateClipFolder(ctx context.Context, folderID uuid.UUID, name optional.Of[string], description optional.Of[string]) error {
+func (repo *Repository) UpdateClipFolder(ctx context.Context, folderID uuid.UUID, name optional.Of[string], description optional.Of[string]) (*model.ClipFolder, *model.ClipFolder, error) {
 	if folderID == uuid.Nil {
-		return repository.ErrNilID
+		return nil, nil, repository.ErrNilID
 	}
-
-	changes := map[string]interface{}{}
-
+	tx, err := repo.requireTx(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	var oldFolder, newFolder model.ClipFolder
+	if err := forUpdate(tx).First(&oldFolder, &model.ClipFolder{ID: folderID}).Error; err != nil {
+		return nil, nil, convertError(err)
+	}
+	changes := map[string]any{}
 	if name.Valid {
 		changes["name"] = name.V
 	}
-
 	if description.Valid {
 		changes["description"] = description.V
 	}
-
-	var (
-		oldFolder model.ClipFolder
-		newFolder model.ClipFolder
-		ok        bool
-	)
-
-	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := forUpdate(tx).First(&oldFolder, &model.ClipFolder{ID: folderID}).Error; err != nil {
-			return convertError(err)
+	if len(changes) > 0 {
+		if err := tx.Model(&oldFolder).Updates(changes).Error; err != nil {
+			return nil, nil, err
 		}
-
-		// update
-		if len(changes) > 0 {
-			if err := tx.Model(&oldFolder).Updates(changes).Error; err != nil {
-				return err
-			}
-		}
-		ok = true
-		return tx.Where(&model.ClipFolder{ID: folderID}).First(&newFolder).Error
-	})
-	if err != nil {
-		return err
 	}
-	if ok {
-		event.Publish(repo.hub, event.ClipFolderUpdatedPayload{
-			UserID:        oldFolder.OwnerID,
-			ClipFolderID:  folderID,
-			OldClipFolder: &oldFolder,
-			ClipFolder:    &newFolder,
-		})
+	if err := tx.Where(&model.ClipFolder{ID: folderID}).First(&newFolder).Error; err != nil {
+		return nil, nil, err
 	}
-	return nil
+	return &oldFolder, &newFolder, nil
 }
 
 // DeleteClipFolder implements ClipRepository interface.
-func (repo *Repository) DeleteClipFolder(ctx context.Context, folderID uuid.UUID) error {
+func (repo *Repository) DeleteClipFolder(ctx context.Context, folderID uuid.UUID) (*model.ClipFolder, error) {
 	if folderID == uuid.Nil {
-		return repository.ErrNilID
+		return nil, repository.ErrNilID
+	}
+	tx, err := repo.requireTx(ctx)
+	if err != nil {
+		return nil, err
 	}
 	var cf model.ClipFolder
-	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := forUpdate(tx).First(&cf, &model.ClipFolder{ID: folderID}).Error; err != nil {
-			return convertError(err)
-		}
-
-		if err := tx.Delete(&model.ClipFolderMessage{}, &model.ClipFolderMessage{FolderID: folderID}).Error; err != nil {
-			return err
-		}
-		return tx.Delete(&model.ClipFolder{ID: folderID}).Error
-	})
-	if err != nil {
-		return err
+	if err := forUpdate(tx).First(&cf, &model.ClipFolder{ID: folderID}).Error; err != nil {
+		return nil, convertError(err)
 	}
-	event.Publish(repo.hub, event.ClipFolderDeletedPayload{
-		UserID:       cf.OwnerID,
-		ClipFolderID: folderID,
-		ClipFolder:   &cf,
-	})
-	return nil
+	if err := tx.Delete(&model.ClipFolderMessage{}, &model.ClipFolderMessage{FolderID: folderID}).Error; err != nil {
+		return nil, err
+	}
+	if err := tx.Delete(&model.ClipFolder{ID: folderID}).Error; err != nil {
+		return nil, err
+	}
+	return &cf, nil
 }
 
 // DeleteClipFolderMessage implements ClipRepository interface.
-func (repo *Repository) DeleteClipFolderMessage(ctx context.Context, folderID, messageID uuid.UUID) error {
+func (repo *Repository) DeleteClipFolderMessage(ctx context.Context, folderID, messageID uuid.UUID) (*model.ClipFolderMessage, uuid.UUID, error) {
 	if folderID == uuid.Nil || messageID == uuid.Nil {
-		return repository.ErrNilID
+		return nil, uuid.Nil, repository.ErrNilID
 	}
-	var (
-		cf  model.ClipFolder
-		cfm model.ClipFolderMessage
-	)
-	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// フォルダ存在チェック
-		if err := forUpdate(tx).First(&cf, &model.ClipFolder{ID: folderID}).Error; err != nil {
-			return convertError(err)
-		}
-
-		// クリップメッセージ存在チェック
-		if err := forUpdate(tx).First(&cfm, &model.ClipFolderMessage{MessageID: messageID, FolderID: folderID}).Error; err != nil && err != gorm.ErrRecordNotFound {
-			return err
-		}
-		return tx.Delete(&model.ClipFolderMessage{}, &model.ClipFolderMessage{MessageID: messageID, FolderID: folderID}).Error
-	})
+	tx, err := repo.requireTx(ctx)
 	if err != nil {
-		return err
+		return nil, uuid.Nil, err
 	}
-	event.Publish(repo.hub, event.ClipFolderMessageDeletedPayload{
-		UserID:              cf.OwnerID,
-		ClipFolderID:        cf.ID,
-		ClipFolderMessageID: messageID,
-		ClipFolderMessage:   &cfm,
-	})
-	return nil
+	var cf model.ClipFolder
+	if err := forUpdate(tx).First(&cf, &model.ClipFolder{ID: folderID}).Error; err != nil {
+		return nil, uuid.Nil, convertError(err)
+	}
+	var cfm model.ClipFolderMessage
+	key := &model.ClipFolderMessage{MessageID: messageID, FolderID: folderID}
+	if err := forUpdate(tx).First(&cfm, key).Error; err != nil && err != gorm.ErrRecordNotFound {
+		return nil, uuid.Nil, err
+	}
+	if err := tx.Delete(&model.ClipFolderMessage{}, key).Error; err != nil {
+		return nil, uuid.Nil, err
+	}
+	return &cfm, cf.OwnerID, nil
 }
 
 // AddClipFolderMessage implements ClipRepository interface.
-func (repo *Repository) AddClipFolderMessage(ctx context.Context, folderID, messageID uuid.UUID) (*model.ClipFolderMessage, error) {
+func (repo *Repository) AddClipFolderMessage(ctx context.Context, folderID, messageID uuid.UUID) (*model.ClipFolderMessage, uuid.UUID, error) {
 	if folderID == uuid.Nil || messageID == uuid.Nil {
-		return nil, repository.ErrNilID
+		return nil, uuid.Nil, repository.ErrNilID
 	}
-
-	cfm := &model.ClipFolderMessage{
-		FolderID:  folderID,
-		MessageID: messageID,
-	}
-	var cf model.ClipFolder
-
-	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// フォルダ存在チェック
-		if err := forUpdate(tx).First(&cf, &model.ClipFolder{ID: folderID}).Error; err != nil {
-			return convertError(err)
-		}
-
-		// 重複確認の前にメッセージ削除と直列化する。
-		if err := forUpdate(tx).Select("id").First(&model.Message{ID: messageID}).Error; err != nil {
-			if err == gorm.ErrRecordNotFound {
-				return repository.ArgError("messageID", "invalid messageId")
-			}
-			return err
-		}
-
-		// 名前重複チェック
-		if exists, err := gormutil.RecordExists(tx, &model.ClipFolderMessage{FolderID: folderID, MessageID: messageID}); err != nil {
-			return err
-		} else if exists {
-			return repository.ErrAlreadyExists
-		}
-
-		if err := tx.Create(cfm).Error; err != nil {
-			return err
-		}
-
-		return tx.Scopes(messagePreloads).First(&cfm.Message, model.Message{ID: cfm.MessageID}).Error
-	})
+	tx, err := repo.requireTx(ctx)
 	if err != nil {
-		return cfm, err
+		return nil, uuid.Nil, err
 	}
-
-	event.Publish(repo.hub, event.ClipFolderMessageAddedPayload{
-		UserID:              cf.OwnerID,
-		ClipFolderID:        cf.ID,
-		ClipFolderMessageID: messageID,
-		ClipFolderMessage:   cfm,
-	})
-
-	return cfm, nil
+	cfm := &model.ClipFolderMessage{FolderID: folderID, MessageID: messageID}
+	var cf model.ClipFolder
+	if err := forUpdate(tx).First(&cf, &model.ClipFolder{ID: folderID}).Error; err != nil {
+		return nil, uuid.Nil, convertError(err)
+	}
+	// 重複確認の前にメッセージ削除と直列化する。
+	if err := forUpdate(tx).Select("id").First(&model.Message{ID: messageID}).Error; err != nil {
+		if err == gorm.ErrRecordNotFound {
+			return nil, uuid.Nil, repository.ArgError("messageID", "invalid messageId")
+		}
+		return nil, uuid.Nil, err
+	}
+	if exists, err := gormutil.RecordExists(tx, cfm); err != nil {
+		return nil, uuid.Nil, err
+	} else if exists {
+		return nil, uuid.Nil, repository.ErrAlreadyExists
+	}
+	if err := tx.Create(cfm).Error; err != nil {
+		return nil, uuid.Nil, err
+	}
+	if err := tx.Scopes(messagePreloads).First(&cfm.Message, model.Message{ID: messageID}).Error; err != nil {
+		return nil, uuid.Nil, err
+	}
+	return cfm, cf.OwnerID, nil
 }
 
 // GetClipFoldersByUserID implements ClipRepository interface.
@@ -210,7 +155,7 @@ func (repo *Repository) GetClipFoldersByUserID(ctx context.Context, userID uuid.
 
 	clipFolders := make([]*model.ClipFolder, 0)
 
-	if err := repo.db.WithContext(ctx).Find(&clipFolders, "owner_id=?", userID).Error; err != nil {
+	if err := repo.dbFor(ctx).Find(&clipFolders, "owner_id=?", userID).Error; err != nil {
 		return nil, convertError(err)
 	}
 
@@ -224,7 +169,7 @@ func (repo *Repository) GetClipFolder(ctx context.Context, folderID uuid.UUID) (
 	}
 	clipFolder := &model.ClipFolder{}
 
-	if err := repo.db.WithContext(ctx).First(clipFolder, &model.ClipFolder{ID: folderID}).Error; err != nil {
+	if err := repo.dbFor(ctx).First(clipFolder, &model.ClipFolder{ID: folderID}).Error; err != nil {
 		return nil, convertError(err)
 	}
 
@@ -239,13 +184,13 @@ func (repo *Repository) GetClipFolderMessages(ctx context.Context, folderID uuid
 	messages = make([]*model.ClipFolderMessage, 0)
 
 	// フォルダ存在チェック
-	if exists, err := gormutil.RecordExists(repo.db.WithContext(ctx), &model.ClipFolder{ID: folderID}); err != nil {
+	if exists, err := gormutil.RecordExists(repo.dbFor(ctx), &model.ClipFolder{ID: folderID}); err != nil {
 		return nil, false, err
 	} else if !exists {
 		return nil, false, repository.ErrNotFound
 	}
 
-	tx := repo.db.WithContext(ctx)
+	tx := repo.dbFor(ctx)
 	tx = tx.Where("folder_id=?", folderID).Scopes(clipPreloads)
 
 	if query.Asc {
@@ -276,7 +221,7 @@ func (repo *Repository) GetMessageClips(ctx context.Context, userID, messageID u
 		return clips, nil
 	}
 
-	err := repo.db.WithContext(ctx).
+	err := repo.dbFor(ctx).
 		Joins("INNER JOIN clip_folders ON clip_folders.id = clip_folder_messages.folder_id").
 		Where("clip_folders.owner_id = ? AND clip_folder_messages.message_id = ?", userID, messageID).
 		Find(&clips).

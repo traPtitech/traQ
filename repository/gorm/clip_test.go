@@ -2,17 +2,19 @@ package gorm
 
 import (
 	"context"
+	"errors"
 	"testing"
 
+	"github.com/gofrs/uuid"
+	"github.com/leandro-lugaresi/hub"
 	"github.com/stretchr/testify/assert"
 
+	"github.com/traPtitech/traQ/event"
+	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
+	"github.com/traPtitech/traQ/service/clip"
 	"github.com/traPtitech/traQ/utils/optional"
 	random2 "github.com/traPtitech/traQ/utils/random"
-
-	"github.com/gofrs/uuid"
-
-	"github.com/traPtitech/traQ/model"
 )
 
 func TestRepositoryImpl_CreateClipFolder(t *testing.T) {
@@ -23,7 +25,7 @@ func TestRepositoryImpl_CreateClipFolder(t *testing.T) {
 		t.Parallel()
 		assert := assert.New(t)
 
-		_, err := repo.CreateClipFolder(context.TODO(), uuid.Nil, random2.AlphaNumeric(20), random2.AlphaNumeric(100))
+		_, err := createClipFolderInTx(t, repo, uuid.Nil, random2.AlphaNumeric(20), random2.AlphaNumeric(100))
 
 		assert.Error(err)
 	})
@@ -34,7 +36,7 @@ func TestRepositoryImpl_CreateClipFolder(t *testing.T) {
 
 		name := random2.AlphaNumeric(20)
 		description := random2.AlphaNumeric(100)
-		cf, err := repo.CreateClipFolder(context.TODO(), user.GetID(), name, description)
+		cf, err := createClipFolderInTx(t, repo, user.GetID(), name, description)
 
 		if assert.NoError(err) {
 			assert.NotEmpty(cf.ID)
@@ -57,28 +59,28 @@ func TestRepositoryImpl_UpdateClipFolder(t *testing.T) {
 		t.Parallel()
 		assert := assert.New(t)
 
-		assert.EqualError(repo.UpdateClipFolder(context.TODO(), uuid.Nil, optional.Of[string]{}, optional.Of[string]{}), repository.ErrNilID.Error())
+		assert.EqualError(updateClipFolderInTx(t, repo, uuid.Nil, optional.Of[string]{}, optional.Of[string]{}), repository.ErrNilID.Error())
 	})
 
 	t.Run("not found(UUIDv4)", func(t *testing.T) {
 		t.Parallel()
 		assert := assert.New(t)
 
-		assert.EqualError(repo.UpdateClipFolder(context.TODO(), uuid.Must(uuid.NewV4()), optional.Of[string]{}, optional.Of[string]{}), repository.ErrNotFound.Error())
+		assert.EqualError(updateClipFolderInTx(t, repo, uuid.Must(uuid.NewV4()), optional.Of[string]{}, optional.Of[string]{}), repository.ErrNotFound.Error())
 	})
 
 	t.Run("not found(UUIDv7)", func(t *testing.T) {
 		t.Parallel()
 		assert := assert.New(t)
 
-		assert.EqualError(repo.UpdateClipFolder(context.TODO(), uuid.Must(uuid.NewV7()), optional.Of[string]{}, optional.Of[string]{}), repository.ErrNotFound.Error())
+		assert.EqualError(updateClipFolderInTx(t, repo, uuid.Must(uuid.NewV7()), optional.Of[string]{}, optional.Of[string]{}), repository.ErrNotFound.Error())
 	})
 
 	t.Run("no change", func(t *testing.T) {
 		t.Parallel()
 		assert := assert.New(t)
 
-		assert.NoError(repo.UpdateClipFolder(context.TODO(), clipFolder.ID, optional.Of[string]{}, optional.Of[string]{}))
+		assert.NoError(updateClipFolderInTx(t, repo, clipFolder.ID, optional.Of[string]{}, optional.Of[string]{}))
 	})
 
 	t.Run("success", func(t *testing.T) {
@@ -88,7 +90,7 @@ func TestRepositoryImpl_UpdateClipFolder(t *testing.T) {
 		newName := random2.AlphaNumeric(20)
 		newDescription := random2.AlphaNumeric(100)
 
-		if assert.NoError(repo.UpdateClipFolder(context.TODO(), clipFolder.ID, optional.From(newName), optional.From(newDescription))) {
+		if assert.NoError(updateClipFolderInTx(t, repo, clipFolder.ID, optional.From(newName), optional.From(newDescription))) {
 			newClipFolder, err := repo.GetClipFolder(context.TODO(), clipFolder.ID)
 			require.NoError(err)
 			assert.Equal(newDescription, newClipFolder.Description)
@@ -105,20 +107,20 @@ func TestRepositoryImpl_DeleteClipFolder(t *testing.T) {
 		t.Parallel()
 		assert := assert.New(t)
 
-		assert.EqualError(repo.DeleteClipFolder(context.TODO(), uuid.Nil), repository.ErrNilID.Error())
+		assert.EqualError(deleteClipFolderInTx(t, repo, uuid.Nil), repository.ErrNilID.Error())
 	})
 
 	t.Run("not found(UUIDv4)", func(t *testing.T) {
 		t.Parallel()
 		assert := assert.New(t)
 
-		assert.EqualError(repo.DeleteClipFolder(context.TODO(), uuid.Must(uuid.NewV4())), repository.ErrNotFound.Error())
+		assert.EqualError(deleteClipFolderInTx(t, repo, uuid.Must(uuid.NewV4())), repository.ErrNotFound.Error())
 	})
 	t.Run("not found(UUIDv7)", func(t *testing.T) {
 		t.Parallel()
 		assert := assert.New(t)
 
-		assert.EqualError(repo.DeleteClipFolder(context.TODO(), uuid.Must(uuid.NewV7())), repository.ErrNotFound.Error())
+		assert.EqualError(deleteClipFolderInTx(t, repo, uuid.Must(uuid.NewV7())), repository.ErrNotFound.Error())
 	})
 
 	t.Run("success", func(t *testing.T) {
@@ -127,7 +129,7 @@ func TestRepositoryImpl_DeleteClipFolder(t *testing.T) {
 
 		clipFolder := mustMakeClipFolder(t, repo, user.GetID(), rand, rand)
 
-		if assert.NoError(repo.DeleteClipFolder(context.TODO(), clipFolder.ID)) {
+		if assert.NoError(deleteClipFolderInTx(t, repo, clipFolder.ID)) {
 			_, err := repo.GetClipFolder(context.TODO(), clipFolder.ID)
 			assert.EqualError(err, repository.ErrNotFound.Error())
 		}
@@ -143,20 +145,20 @@ func TestRepositoryImpl_DeleteClipFolderMessage(t *testing.T) {
 		t.Parallel()
 		assert := assert.New(t)
 
-		assert.EqualError(repo.DeleteClipFolderMessage(context.TODO(), uuid.Nil, uuid.Nil), repository.ErrNilID.Error())
+		assert.EqualError(deleteClipFolderMessageInTx(t, repo, uuid.Nil, uuid.Nil), repository.ErrNilID.Error())
 	})
 
 	t.Run("not found(UUIDv4)", func(t *testing.T) {
 		t.Parallel()
 		assert := assert.New(t)
 
-		assert.EqualError(repo.DeleteClipFolderMessage(context.TODO(), uuid.Must(uuid.NewV4()), uuid.Must(uuid.NewV4())), repository.ErrNotFound.Error())
+		assert.EqualError(deleteClipFolderMessageInTx(t, repo, uuid.Must(uuid.NewV4()), uuid.Must(uuid.NewV4())), repository.ErrNotFound.Error())
 	})
 	t.Run("not found(UUIDv7)", func(t *testing.T) {
 		t.Parallel()
 		assert := assert.New(t)
 
-		assert.EqualError(repo.DeleteClipFolderMessage(context.TODO(), uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())), repository.ErrNotFound.Error())
+		assert.EqualError(deleteClipFolderMessageInTx(t, repo, uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())), repository.ErrNotFound.Error())
 	})
 
 	t.Run("success", func(t *testing.T) {
@@ -167,7 +169,7 @@ func TestRepositoryImpl_DeleteClipFolderMessage(t *testing.T) {
 		message := mustMakeMessage(t, repo, user.GetID(), channel.ID)
 		clipFolderMessage := mustMakeClipFolderMessage(t, repo, clipFolder.ID, message.ID)
 
-		if assert.NoError(repo.DeleteClipFolderMessage(context.TODO(), clipFolderMessage.FolderID, clipFolderMessage.MessageID)) {
+		if assert.NoError(deleteClipFolderMessageInTx(t, repo, clipFolderMessage.FolderID, clipFolderMessage.MessageID)) {
 			messages, _, err := repo.GetClipFolderMessages(context.TODO(), clipFolderMessage.FolderID, repository.ClipFolderMessageQuery{})
 			assert.Equal([]*model.ClipFolderMessage{}, messages)
 			assert.NoError(err)
@@ -182,20 +184,20 @@ func TestRepositoryImpl_AddClipFolderMessage(t *testing.T) {
 	t.Run("nil id", func(t *testing.T) {
 		t.Parallel()
 		assert := assert.New(t)
-		_, err := repo.AddClipFolderMessage(context.TODO(), uuid.Nil, uuid.Nil)
+		_, err := addClipFolderMessageInTx(t, repo, uuid.Nil, uuid.Nil)
 		assert.EqualError(err, repository.ErrNilID.Error())
 	})
 
 	t.Run("not found(UUIDv4)", func(t *testing.T) {
 		t.Parallel()
 		assert := assert.New(t)
-		_, err := repo.AddClipFolderMessage(context.TODO(), uuid.Must(uuid.NewV4()), uuid.Must(uuid.NewV4()))
+		_, err := addClipFolderMessageInTx(t, repo, uuid.Must(uuid.NewV4()), uuid.Must(uuid.NewV4()))
 		assert.EqualError(err, repository.ErrNotFound.Error())
 	})
 	t.Run("not found(UUIDv7)", func(t *testing.T) {
 		t.Parallel()
 		assert := assert.New(t)
-		_, err := repo.AddClipFolderMessage(context.TODO(), uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7()))
+		_, err := addClipFolderMessageInTx(t, repo, uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7()))
 		assert.EqualError(err, repository.ErrNotFound.Error())
 	})
 
@@ -206,7 +208,7 @@ func TestRepositoryImpl_AddClipFolderMessage(t *testing.T) {
 		message := mustMakeMessage(t, repo, user.GetID(), channel.ID)
 		clipFolderMessage := mustMakeClipFolderMessage(t, repo, clipFolder.ID, message.ID)
 
-		_, err := repo.AddClipFolderMessage(context.TODO(), clipFolderMessage.FolderID, clipFolderMessage.MessageID)
+		_, err := addClipFolderMessageInTx(t, repo, clipFolderMessage.FolderID, clipFolderMessage.MessageID)
 		assert.EqualError(err, repository.ErrAlreadyExists.Error())
 	})
 
@@ -217,7 +219,7 @@ func TestRepositoryImpl_AddClipFolderMessage(t *testing.T) {
 		clipFolder := mustMakeClipFolder(t, repo, user.GetID(), rand, rand)
 		message := mustMakeMessage(t, repo, user.GetID(), channel.ID)
 
-		cfm, err := repo.AddClipFolderMessage(context.TODO(), clipFolder.ID, message.ID)
+		cfm, err := addClipFolderMessageInTx(t, repo, clipFolder.ID, message.ID)
 
 		if assert.NoError(err) {
 			assert.Equal(message.ID, cfm.MessageID)
@@ -353,4 +355,124 @@ func TestRepositoryImpl_GetClipFolderMessages(t *testing.T) {
 			}
 		}
 	})
+}
+
+func createClipFolderInTx(t *testing.T, repo repository.Repository, userID uuid.UUID, name, description string) (*model.ClipFolder, error) {
+	t.Helper()
+	var result *model.ClipFolder
+	err := NewTxManager(getDB(repo)).WithinTransaction(t.Context(), func(ctx context.Context) error {
+		var err error
+		result, err = repo.CreateClipFolder(ctx, userID, name, description)
+		return err
+	})
+	return result, err
+}
+
+func updateClipFolderInTx(t *testing.T, repo repository.Repository, id uuid.UUID, name, description optional.Of[string]) error {
+	t.Helper()
+	return NewTxManager(getDB(repo)).WithinTransaction(t.Context(), func(ctx context.Context) error {
+		_, _, err := repo.UpdateClipFolder(ctx, id, name, description)
+		return err
+	})
+}
+
+func deleteClipFolderInTx(t *testing.T, repo repository.Repository, id uuid.UUID) error {
+	t.Helper()
+	return NewTxManager(getDB(repo)).WithinTransaction(t.Context(), func(ctx context.Context) error {
+		_, err := repo.DeleteClipFolder(ctx, id)
+		return err
+	})
+}
+
+func addClipFolderMessageInTx(t *testing.T, repo repository.Repository, folderID, messageID uuid.UUID) (*model.ClipFolderMessage, error) {
+	t.Helper()
+	var result *model.ClipFolderMessage
+	err := NewTxManager(getDB(repo)).WithinTransaction(t.Context(), func(ctx context.Context) error {
+		var err error
+		result, _, err = repo.AddClipFolderMessage(ctx, folderID, messageID)
+		return err
+	})
+	return result, err
+}
+
+func deleteClipFolderMessageInTx(t *testing.T, repo repository.Repository, folderID, messageID uuid.UUID) error {
+	t.Helper()
+	return NewTxManager(getDB(repo)).WithinTransaction(t.Context(), func(ctx context.Context) error {
+		_, _, err := repo.DeleteClipFolderMessage(ctx, folderID, messageID)
+		return err
+	})
+}
+
+func TestClipUsecaseTransactions(t *testing.T) {
+	r, _, require, user, ch := setupWithUserAndChannel(t, common3, false)
+	uid := user.GetID()
+	msg := mustMakeMessage(t, r, uid, ch.ID)
+	ctx := t.Context()
+	_, err := r.CreateClipFolder(ctx, uid, "test", "")
+	require.ErrorIs(err, repository.ErrTxRequired)
+	id := uuid.Must(uuid.NewV7())
+	_, _, err = r.UpdateClipFolder(ctx, id, optional.From("new"), optional.Of[string]{})
+	require.ErrorIs(err, repository.ErrTxRequired)
+	_, err = r.DeleteClipFolder(ctx, id)
+	require.ErrorIs(err, repository.ErrTxRequired)
+	_, _, err = r.AddClipFolderMessage(ctx, id, msg.ID)
+	require.ErrorIs(err, repository.ErrTxRequired)
+	_, _, err = r.DeleteClipFolderMessage(ctx, id, msg.ID)
+	require.ErrorIs(err, repository.ErrTxRequired)
+
+	tx := NewTxManager(getDB(r))
+	h := hub.New()
+	defer h.Close()
+	svc := clip.NewUsecase(r, tx, h)
+	sub := h.Subscribe(16, event.ClipFolderCreated, event.ClipFolderUpdated, event.ClipFolderDeleted, event.ClipFolderMessageAdded, event.ClipFolderMessageDeleted)
+	rollback := errors.New("rollback")
+	err = tx.WithinTransaction(ctx, func(inner context.Context) error {
+		f, err := r.CreateClipFolder(inner, uid, "old", "")
+		require.NoError(err)
+		id = f.ID
+		_, _, err = r.AddClipFolderMessage(inner, id, msg.ID)
+		require.NoError(err)
+		clips, err := svc.ListMessageClips(inner, uid, msg.ID)
+		require.NoError(err)
+		require.Len(clips, 1)
+		return rollback
+	})
+	require.ErrorIs(err, rollback)
+	_, err = svc.GetFolder(ctx, id)
+	require.ErrorIs(err, clip.ErrNotFound)
+	require.Empty(sub.Receiver)
+
+	f, err := svc.CreateFolder(ctx, uid, "old", "")
+	require.NoError(err)
+	id = f.ID
+	require.NoError(svc.UpdateFolder(ctx, id, optional.From("new"), optional.Of[string]{}))
+	require.NoError(svc.UpdateFolder(ctx, id, optional.Of[string]{}, optional.Of[string]{}))
+	_, err = svc.AddMessage(ctx, id, msg.ID)
+	require.NoError(err)
+	duplicate, err := svc.AddMessage(ctx, id, msg.ID)
+	require.ErrorIs(err, clip.ErrAlreadyExists)
+	require.Nil(duplicate)
+	_, err = svc.AddMessage(ctx, id, uuid.Must(uuid.NewV7()))
+	require.ErrorIs(err, clip.ErrInvalidMessage)
+	for range 2 {
+		require.NoError(svc.DeleteMessage(ctx, id, msg.ID))
+	}
+	require.NoError(svc.DeleteFolder(ctx, id))
+
+	want := []string{event.ClipFolderCreated, event.ClipFolderUpdated, event.ClipFolderUpdated, event.ClipFolderMessageAdded, event.ClipFolderMessageDeleted, event.ClipFolderMessageDeleted, event.ClipFolderDeleted}
+	require.Len(sub.Receiver, len(want))
+	for i, name := range want {
+		ev := <-sub.Receiver
+		require.Equal(name, ev.Name)
+		require.Equal(uid, ev.Fields["user_id"])
+		require.Equal(id, ev.Fields["clip_folder_id"])
+		if i == 1 {
+			payload := event.MustPayload[event.ClipFolderUpdatedPayload](ev.Fields)
+			require.Equal(id, payload.OldClipFolder.ID)
+			require.Equal("new", payload.ClipFolder.Name)
+		}
+		if name == event.ClipFolderMessageAdded || name == event.ClipFolderMessageDeleted {
+			require.Equal(msg.ID, ev.Fields["clip_folder_message_id"])
+		}
+	}
 }

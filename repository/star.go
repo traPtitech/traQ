@@ -16,10 +16,10 @@ type StarRepository interface {
 	AddStar(ctx context.Context, userID, channelID uuid.UUID) error
 	// RemoveStar チャンネルのお気に入りを解除します
 	//
-	// 成功した、或いは既に解除されていた場合にnilを返します。
+	// 成功した、或いは既に解除されていた場合にエラーは返しません。削除した場合のみtrueを返します。
 	// 引数にuuid.Nilを指定するとErrNilIDを返します。
 	// DBによるエラーを返すことがあります。
-	RemoveStar(ctx context.Context, userID, channelID uuid.UUID) error
+	RemoveStar(ctx context.Context, userID, channelID uuid.UUID) (bool, error)
 	// GetStaredChannels ユーザーがお気に入りをしているチャンネルIDを取得します
 	//
 	// 成功した場合、チャンネルUUIDの配列とnilを返します。
