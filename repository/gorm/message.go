@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/gofrs/uuid"
@@ -538,8 +539,11 @@ func (repo *Repository) AddStampToMessage(ctx context.Context, messageID, stampI
 		return nil, repository.ErrNilID
 	}
 
-	err = repo.db.
-		WithContext(ctx).
+	tx, err := repo.requireTx(ctx)
+	if err != nil {
+		return nil, err
+	}
+	err = tx.
 		Clauses(clause.OnConflict{
 			DoUpdates: clause.Assignments(map[string]interface{}{
 				"count":      gorm.Expr(fmt.Sprintf("count + %d", count)),
@@ -554,31 +558,25 @@ func (repo *Repository) AddStampToMessage(ctx context.Context, messageID, stampI
 
 	// 楽観的に取得し直す。
 	ms = &model.MessageStamp{}
-	if err := repo.db.WithContext(ctx).Take(ms, &model.MessageStamp{MessageID: messageID, StampID: stampID, UserID: userID}).Error; err != nil {
+	if err := tx.Take(ms, &model.MessageStamp{MessageID: messageID, StampID: stampID, UserID: userID}).Error; err != nil {
 		return nil, err
 	}
-	event.Publish(repo.hub, event.MessageStampedPayload{
-		MessageID: messageID,
-		StampID:   stampID,
-		UserID:    userID,
-		Count:     ms.Count,
-		CreatedAt: ms.CreatedAt,
-	})
+	repo.invalidateMessage(ctx, messageID)
 	return ms, nil
 }
 
 // RemoveStampsFromMessage implements MessageRepository interface.
-func (repo *Repository) RemoveStampsFromMessage(ctx context.Context, messageID, stampID uuid.UUID, userIDs []uuid.UUID) (err error) {
+func (repo *Repository) RemoveStampsFromMessage(ctx context.Context, messageID, stampID uuid.UUID, userIDs []uuid.UUID) (stamps []model.MessageStamp, err error) {
 	if messageID == uuid.Nil || stampID == uuid.Nil || len(userIDs) == 0 {
-		return repository.ErrNilID
+		return nil, repository.ErrNilID
 	}
 	for _, userID := range userIDs {
 		if userID == uuid.Nil {
-			return repository.ErrNilID
+			return nil, repository.ErrNilID
 		}
 	}
-	var stamps []model.MessageStamp
-	err = repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+
+	err = repo.withRequiredTx(ctx, func(tx *gorm.DB) error {
 		if err := forUpdate(tx).
 			Where("message_id = ? AND stamp_id = ? AND user_id IN (?)", messageID, stampID, userIDs).
 			Find(&stamps).
@@ -594,17 +592,10 @@ func (repo *Repository) RemoveStampsFromMessage(ctx context.Context, messageID, 
 			Error
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
-
-	for _, stamp := range stamps {
-		event.Publish(repo.hub, event.MessageUnstampedPayload{
-			MessageID: stamp.MessageID,
-			StampID:   stamp.StampID,
-			UserID:    stamp.UserID,
-		})
-	}
-	return nil
+	repo.invalidateMessage(ctx, messageID)
+	return stamps, nil
 }
 
 func messagePreloads(db *gorm.DB) *gorm.DB {

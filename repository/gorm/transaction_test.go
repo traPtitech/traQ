@@ -526,6 +526,10 @@ func TestChannelAndMessageWritesRequireTransaction(t *testing.T) {
 	check(err)
 	_, err = r.UnpinMessage(ctx, id)
 	check(err)
+	_, err = r.AddStampToMessage(ctx, id, id, id, 1)
+	check(err)
+	_, err = r.RemoveStampsFromMessage(ctx, id, id, []uuid.UUID{id})
+	check(err)
 	_, err = r.ReadChannel(ctx, repository.ReadChannelQuery{UserID: id, ChannelID: id})
 	check(err)
 }

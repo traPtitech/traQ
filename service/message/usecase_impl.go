@@ -355,77 +355,62 @@ func (m *usecase) Unpin(ctx context.Context, id, userID uuid.UUID) error {
 }
 
 func (m *usecase) AddStamps(ctx context.Context, id, stampID, userID uuid.UUID, n int) (*model.MessageStamp, error) {
-	// メッセージ取得
-	msg, err := m.Get(ctx, id)
+	var ms *model.MessageStamp
+	err := m.withMessage(ctx, id, func(ctx context.Context, _ *model.Message) error {
+		var err error
+		ms, err = m.repo.AddStampToMessage(ctx, id, stampID, userID, n)
+		if err != nil {
+			return fmt.Errorf("failed to AddStampToMessage: %w", err)
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-
-	// チャンネルがアーカイブされているかどうか確認
-	if archived, err := m.CM.IsArchivedChannel(ctx, msg.ChannelID); err != nil {
-		return nil, err
-	} else if archived {
-		return nil, ErrChannelArchived
-	}
-
-	// スタンプを押す
-	ms, err := m.R.AddStampToMessage(ctx, id, stampID, userID, n)
-	if err != nil {
-		return nil, fmt.Errorf("failed to AddStampToMessage: %w", err)
-	}
-
-	// キャッシュ削除
-	m.cache.Forget(id)
-
+	event.Publish(m.hub, event.MessageStampedPayload{MessageID: id, StampID: stampID, UserID: userID, Count: ms.Count, CreatedAt: ms.CreatedAt})
 	return ms, nil
 }
 
 func (m *usecase) RemoveStamps(ctx context.Context, id, stampID, requesterID uuid.UUID, userIDs []uuid.UUID) error {
-	// メッセージ取得
-	msg, err := m.Get(ctx, id)
+	var stamps []model.MessageStamp
+	err := m.withMessage(ctx, id, func(ctx context.Context, msg *model.Message) error {
+		if len(userIDs) == 0 {
+			userIDs = []uuid.UUID{requesterID}
+		}
+
+		hasOtherUser := false
+		for _, userID := range userIDs {
+			if userID != requesterID {
+				hasOtherUser = true
+				break
+			}
+		}
+
+		// 他のユーザーのスタンプを削除できるのは、Botかつ自分のメッセージのみ
+		// TODO: IsBot() ではなく Bot Scope (RBAC) の権限で判定できるようにする
+		if hasOtherUser {
+			user, err := m.repo.GetUser(ctx, requesterID, false)
+			if err != nil {
+				return fmt.Errorf("failed to GetUser: %w", err)
+			}
+			if !user.IsBot() || msg.UserID != requesterID {
+				return ErrForbiddenRemoveStamp
+			}
+		}
+
+		var err error
+		stamps, err = m.repo.RemoveStampsFromMessage(ctx, id, stampID, userIDs)
+		if err != nil {
+			return fmt.Errorf("failed to RemoveStampsFromMessage: %w", err)
+		}
+		return nil
+	})
 	if err != nil {
 		return err
 	}
-
-	// チャンネルがアーカイブされているかどうか確認
-	if archived, err := m.CM.IsArchivedChannel(ctx, msg.ChannelID); err != nil {
-		return err
-	} else if archived {
-		return ErrChannelArchived
+	for _, stamp := range stamps {
+		event.Publish(m.hub, event.MessageUnstampedPayload{MessageID: id, StampID: stamp.StampID, UserID: stamp.UserID})
 	}
-
-	if len(userIDs) == 0 {
-		userIDs = []uuid.UUID{requesterID}
-	}
-
-	hasOtherUser := false
-	for _, userID := range userIDs {
-		if userID != requesterID {
-			hasOtherUser = true
-			break
-		}
-	}
-
-	// 他のユーザーのスタンプを削除できるのは、Botかつ自分のメッセージのみ
-	// TODO: IsBot() ではなく Bot Scope (RBAC) の権限で判定できるようにする
-	if hasOtherUser {
-		user, err := m.R.GetUser(ctx, requesterID, false)
-		if err != nil {
-			return fmt.Errorf("failed to GetUser: %w", err)
-		}
-		if !user.IsBot() || msg.UserID != requesterID {
-			return ErrForbiddenRemoveStamp
-		}
-	}
-
-	// スタンプを消す
-	if err := m.R.RemoveStampsFromMessage(ctx, id, stampID, userIDs); err != nil {
-		return fmt.Errorf("failed to RemoveStampsFromMessage: %w", err)
-	}
-
-	// キャッシュ削除
-	m.cache.Forget(id)
-
 	return nil
 }
 
