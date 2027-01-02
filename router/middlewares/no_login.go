@@ -3,25 +3,26 @@ package middlewares
 import (
 	"github.com/labstack/echo/v5"
 
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/extension/herror"
 	"github.com/traPtitech/traQ/router/session"
+	sessionservice "github.com/traPtitech/traQ/service/session"
+	userservice "github.com/traPtitech/traQ/service/user"
 )
 
 // NoLogin セッションが既に存在するリクエストを拒否するミドルウェア
-func NoLogin(sessStore session.Store, repo repository.Repository) echo.MiddlewareFunc {
+func NoLogin(sessions *sessionservice.Usecase, users *userservice.Usecase) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
 			if len(c.Request().Header.Get(echo.HeaderAuthorization)) > 0 {
 				return herror.BadRequest("Authorization Header must not be set. Please logout once.")
 			}
 
-			sess, err := sessStore.GetSession(c)
+			sess, err := session.Get(c, sessions)
 			if err != nil {
 				return herror.InternalServerError(err)
 			}
 			if sess != nil && sess.LoggedIn() {
-				user, err := repo.GetUser(c.Request().Context(), sess.UserID(), false)
+				user, err := users.Get(c.Request().Context(), sess.UserID())
 				if err != nil {
 					return herror.InternalServerError(err)
 				}

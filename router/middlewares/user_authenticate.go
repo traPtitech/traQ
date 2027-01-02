@@ -6,17 +6,19 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/labstack/echo/v5"
 
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/consts"
 	"github.com/traPtitech/traQ/router/extension/ctxkey"
 	"github.com/traPtitech/traQ/router/extension/herror"
 	"github.com/traPtitech/traQ/router/session"
+	"github.com/traPtitech/traQ/service/oauth2"
+	sessionservice "github.com/traPtitech/traQ/service/session"
+	userservice "github.com/traPtitech/traQ/service/user"
 )
 
 const authScheme = "Bearer"
 
 // UserAuthenticate リクエスト認証ミドルウェア
-func UserAuthenticate(repo repository.Repository, sessStore session.Store) echo.MiddlewareFunc {
+func UserAuthenticate(users *userservice.Usecase, tokens *oauth2.Usecase, sessions *sessionservice.Usecase) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
 			var uid uuid.UUID
@@ -31,19 +33,14 @@ func UserAuthenticate(repo repository.Repository, sessStore session.Store) echo.
 				}
 
 				// OAuth2 Token検証
-				token, err := repo.GetTokenByAccess(c.Request().Context(), ah[l+1:])
+				token, err := tokens.AuthenticateAccessToken(c.Request().Context(), ah[l+1:])
 				if err != nil {
 					switch err {
-					case repository.ErrNotFound:
+					case oauth2.ErrNotFound:
 						return herror.Unauthorized("invalid token")
 					default:
 						return herror.InternalServerError(err)
 					}
-				}
-
-				// tokenの有効期限の検証
-				if token.IsExpired() {
-					return herror.Unauthorized("invalid token")
 				}
 
 				c.Set(consts.KeyOAuth2AccessScopes, token.Scopes)
@@ -56,7 +53,7 @@ func UserAuthenticate(repo repository.Repository, sessStore session.Store) echo.
 				uid = token.UserID
 			} else {
 				// Authorizationヘッダーがないためセッションを確認する
-				sess, err := sessStore.GetSession(c)
+				sess, err := session.Get(c, sessions)
 				if err != nil {
 					return herror.InternalServerError(err)
 				}
@@ -68,7 +65,7 @@ func UserAuthenticate(repo repository.Repository, sessStore session.Store) echo.
 			}
 
 			// ユーザー取得
-			user, err := repo.GetUser(c.Request().Context(), uid, true)
+			user, err := users.GetWithProfile(c.Request().Context(), uid)
 			if err != nil {
 				return herror.InternalServerError(err)
 			}

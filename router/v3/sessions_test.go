@@ -11,9 +11,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/traPtitech/traQ/model"
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/session"
 	"github.com/traPtitech/traQ/service/rbac/role"
+	sessionservice "github.com/traPtitech/traQ/service/session"
+	userservice "github.com/traPtitech/traQ/service/user"
+	"github.com/traPtitech/traQ/testutils/testdb"
 	"github.com/traPtitech/traQ/utils/optional"
 	"github.com/traPtitech/traQ/utils/random"
 )
@@ -64,7 +66,7 @@ func TestHandlers_Login(t *testing.T) {
 
 	path := "/api/v3/login"
 	env := Setup(t, common1)
-	user, err := env.Repository.CreateUser(context.TODO(), repository.CreateUserArgs{
+	user, err := env.Users.Create(context.TODO(), userservice.CreateArgs{
 		Name:        random.AlphaNumeric(20),
 		DisplayName: "po",
 		Role:        role.User,
@@ -72,7 +74,7 @@ func TestHandlers_Login(t *testing.T) {
 		Password:    "testTestTest",
 	})
 	require.NoError(t, err)
-	deactivated, err := env.Repository.CreateUser(context.TODO(), repository.CreateUserArgs{
+	deactivated, err := env.Users.Create(context.TODO(), userservice.CreateArgs{
 		Name:        random.AlphaNumeric(20),
 		DisplayName: "po",
 		Role:        role.User,
@@ -80,11 +82,11 @@ func TestHandlers_Login(t *testing.T) {
 		Password:    "testTestTest",
 	})
 	require.NoError(t, err)
-	err = env.Repository.UpdateUser(context.TODO(), deactivated.GetID(), repository.UpdateUserArgs{
+	err = env.Users.Update(context.TODO(), deactivated.GetID(), userservice.UpdateArgs{
 		UserState: optional.From(model.UserAccountStatusDeactivated),
 	})
 	require.NoError(t, err)
-	suspended, err := env.Repository.CreateUser(context.TODO(), repository.CreateUserArgs{
+	suspended, err := env.Users.Create(context.TODO(), userservice.CreateArgs{
 		Name:        random.AlphaNumeric(20),
 		DisplayName: "po",
 		Role:        role.User,
@@ -92,7 +94,7 @@ func TestHandlers_Login(t *testing.T) {
 		Password:    "testTestTest",
 	})
 	require.NoError(t, err)
-	err = env.Repository.UpdateUser(context.TODO(), suspended.GetID(), repository.UpdateUserArgs{
+	err = env.Users.Update(context.TODO(), suspended.GetID(), userservice.UpdateArgs{
 		UserState: optional.From(model.UserAccountStatusSuspended),
 	})
 	require.NoError(t, err)
@@ -235,7 +237,7 @@ func TestHandlers_Logout(t *testing.T) {
 		c.Name().IsEqual(session.CookieName)
 		c.Value().IsEmpty()
 
-		sess, err := env.SessStore.GetSessionsByUserID(context.TODO(), user3.GetID())
+		sess, err := env.Sessions.GetSessionsByUserID(context.TODO(), user3.GetID())
 		require.NoError(t, err)
 		assert.Len(t, sess, 0)
 	})
@@ -283,10 +285,10 @@ func TestHandlers_RevokeMySession(t *testing.T) {
 	user := env.CreateUser(t, rand)
 	s := env.S(t, user.GetID())
 	s2 := env.S(t, user.GetID())
-	sess2, err := env.SessStore.GetSessionByToken(context.TODO(), s2)
+	sess2, err := env.Sessions.GetSessionByToken(context.TODO(), s2)
 	require.NoError(t, err)
 	s3 := env.S(t, user.GetID())
-	sess3, err := env.SessStore.GetSessionByToken(context.TODO(), s3)
+	sess3, err := env.Sessions.GetSessionByToken(context.TODO(), s3)
 	require.NoError(t, err)
 
 	t.Run("not logged in", func(t *testing.T) {
@@ -314,8 +316,8 @@ func TestHandlers_RevokeMySession(t *testing.T) {
 			Expect().
 			Status(http.StatusNoContent)
 
-		_, err := env.SessStore.GetSessionByToken(context.TODO(), s2)
-		assert.ErrorIs(t, err, session.ErrSessionNotFound)
+		_, err := env.Sessions.GetSessionByToken(context.TODO(), s2)
+		assert.ErrorIs(t, err, sessionservice.ErrSessionNotFound)
 
 		// already deleted
 		e.DELETE(path, sess2.RefID()).
@@ -323,8 +325,8 @@ func TestHandlers_RevokeMySession(t *testing.T) {
 			Expect().
 			Status(http.StatusNoContent)
 
-		_, err = env.SessStore.GetSessionByToken(context.TODO(), s2)
-		assert.ErrorIs(t, err, session.ErrSessionNotFound)
+		_, err = env.Sessions.GetSessionByToken(context.TODO(), s2)
+		assert.ErrorIs(t, err, sessionservice.ErrSessionNotFound)
 	})
 }
 
@@ -415,7 +417,7 @@ func TestHandlers_RevokeMyToken(t *testing.T) {
 			Status(http.StatusNoContent)
 
 		_, err := env.Repository.GetTokenByID(context.TODO(), tok.ID)
-		assert.ErrorIs(t, err, repository.ErrNotFound)
+		testdb.AssertNotFound(t, err)
 	})
 }
 
@@ -436,7 +438,7 @@ func TestHandlers_GetMyExternalAccounts(t *testing.T) {
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
 
-		user, err := env.Repository.CreateUser(context.TODO(), repository.CreateUserArgs{
+		user, err := env.Users.Create(context.TODO(), userservice.CreateArgs{
 			Name:        random.AlphaNumeric(20),
 			DisplayName: "po",
 			Role:        role.User,
@@ -444,7 +446,7 @@ func TestHandlers_GetMyExternalAccounts(t *testing.T) {
 			Password:    "!test_test@test-",
 		})
 		require.NoError(t, err)
-		err = env.Repository.LinkExternalUserAccount(context.TODO(), user.GetID(), repository.LinkExternalUserAccountArgs{
+		err = env.Users.LinkAccount(context.TODO(), user.GetID(), userservice.LinkAccountArgs{
 			ProviderName: "traq",
 			ExternalID:   "sappi_red",
 			Extra:        map[string]interface{}{},
@@ -471,7 +473,7 @@ func TestHandlers_GetMyExternalAccounts(t *testing.T) {
 	t.Run("success with external name", func(t *testing.T) {
 		t.Parallel()
 
-		user, err := env.Repository.CreateUser(context.TODO(), repository.CreateUserArgs{
+		user, err := env.Users.Create(context.TODO(), userservice.CreateArgs{
 			Name:        random.AlphaNumeric(20),
 			DisplayName: "po",
 			Role:        role.User,
@@ -479,7 +481,7 @@ func TestHandlers_GetMyExternalAccounts(t *testing.T) {
 			Password:    "!test_test@test-",
 		})
 		require.NoError(t, err)
-		err = env.Repository.LinkExternalUserAccount(context.TODO(), user.GetID(), repository.LinkExternalUserAccountArgs{
+		err = env.Users.LinkAccount(context.TODO(), user.GetID(), userservice.LinkAccountArgs{
 			ProviderName: "traq",
 			ExternalID:   "motoki317",
 			Extra: map[string]interface{}{
@@ -526,7 +528,7 @@ func TestHandlers_LinkExternalAccount(t *testing.T) {
 	t.Run("already linked", func(t *testing.T) {
 		t.Parallel()
 
-		user, err := env.Repository.CreateUser(context.TODO(), repository.CreateUserArgs{
+		user, err := env.Users.Create(context.TODO(), userservice.CreateArgs{
 			Name:        random.AlphaNumeric(20),
 			DisplayName: "po",
 			Role:        role.User,
@@ -534,7 +536,7 @@ func TestHandlers_LinkExternalAccount(t *testing.T) {
 			Password:    "!test_test@test-",
 		})
 		require.NoError(t, err)
-		err = env.Repository.LinkExternalUserAccount(context.TODO(), user.GetID(), repository.LinkExternalUserAccountArgs{
+		err = env.Users.LinkAccount(context.TODO(), user.GetID(), userservice.LinkAccountArgs{
 			ProviderName: "traq",
 			ExternalID:   "takashi_trap",
 			Extra:        map[string]interface{}{},
@@ -578,7 +580,7 @@ func TestHandlers_UnlinkExternalAccount(t *testing.T) {
 	path := "/api/v3/users/me/ex-accounts/unlink"
 	env := Setup(t, common1)
 
-	user, err := env.Repository.CreateUser(context.TODO(), repository.CreateUserArgs{
+	user, err := env.Users.Create(context.TODO(), userservice.CreateArgs{
 		Name:        random.AlphaNumeric(20),
 		DisplayName: "po",
 		Role:        role.User,
@@ -586,7 +588,7 @@ func TestHandlers_UnlinkExternalAccount(t *testing.T) {
 		Password:    "!test_test@test-",
 	})
 	require.NoError(t, err)
-	err = env.Repository.LinkExternalUserAccount(context.TODO(), user.GetID(), repository.LinkExternalUserAccountArgs{
+	err = env.Users.LinkAccount(context.TODO(), user.GetID(), userservice.LinkAccountArgs{
 		ProviderName: "traq",
 		ExternalID:   "xxpoxx",
 		Extra:        map[string]interface{}{},
