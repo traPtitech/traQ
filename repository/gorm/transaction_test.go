@@ -412,6 +412,41 @@ func TestThreadInitialSubscriptionAfterConcurrentDefault(t *testing.T) {
 	assert.Contains(t, users, uid)
 }
 
+func TestConcurrentPinsAtLimit(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r := isolatedEvents(t)
+	uid := mustMakeUser(t, r, rand, false).GetID()
+	ch := mustMakeChannel(t, r, rand)
+	for range message.PinLimit - 1 {
+		mustMakePin(t, r, mustMakeMessage(t, r, uid, ch.ID).ID, uid)
+	}
+	gate := afterMessageLock{r, make(chan struct{}), make(chan struct{})}
+	mm := message.NewUsecase(gate, NewTxManager(r.db), zap.NewNop(), r.hub)
+	done := make(chan error, 2)
+	for range 2 {
+		msg := mustMakeMessage(t, r, uid, ch.ID)
+		go func() {
+			_, err := mm.Pin(ctx, msg.ID, uid)
+			done <- err
+		}()
+	}
+	for range 2 {
+		select {
+		case <-gate.locked:
+		case err := <-done:
+			close(gate.resume)
+			t.Fatalf("pin returned before locking the message: %v", err)
+		}
+	}
+	close(gate.resume)
+	assert.ElementsMatch(t, []error{nil, message.ErrPinLimitExceeded}, []error{<-done, <-done})
+	mm.Wait()
+	pins, err := r.GetPinnedMessageByChannelID(ctx, ch.ID)
+	require.NoError(t, err)
+	assert.Equal(t, message.PinLimit, len(pins))
+}
+
 func TestTransactionRejectsForeignAndExpiredContexts(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -486,6 +521,10 @@ func TestChannelAndMessageWritesRequireTransaction(t *testing.T) {
 	_, err = r.UpdateMessage(ctx, id, "invalid")
 	check(err)
 	_, err = r.DeleteMessage(ctx, id)
+	check(err)
+	_, err = r.PinMessage(ctx, id, id)
+	check(err)
+	_, err = r.UnpinMessage(ctx, id)
 	check(err)
 	_, err = r.ReadChannel(ctx, repository.ReadChannelQuery{UserID: id, ChannelID: id})
 	check(err)

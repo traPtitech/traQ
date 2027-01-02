@@ -288,92 +288,69 @@ func (m *usecase) Delete(ctx context.Context, id uuid.UUID) error {
 	return nil
 }
 
-func (m *usecase) Pin(ctx context.Context, id uuid.UUID, userID uuid.UUID) (*model.Pin, error) {
-	// メッセージ取得
-	msg, err := m.Get(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-
-	// すでにピンされているか
-	if msg.Pin != nil {
-		return nil, ErrAlreadyExists
-	}
-
-	// チャンネルがアーカイブされているかどうか確認
-	if archived, err := m.CM.IsArchivedChannel(ctx, msg.ChannelID); err != nil {
-		return nil, err
-	} else if archived {
-		return nil, ErrChannelArchived
-	}
-
-	// チャンネルに上限数以上のメッセージがピン留めされていないか確認
-	pins, err := m.R.GetPinnedMessageByChannelID(ctx, msg.ChannelID)
-	if err != nil {
-		return nil, err
-	}
-	if len(pins) >= PinLimit {
-		return nil, ErrPinLimitExceeded
-	}
-
-	// ピン
-	pin, err := m.R.PinMessage(ctx, id, userID)
-	if err != nil {
-		switch err {
-		case repository.ErrNotFound:
-			return nil, ErrNotFound
-		case repository.ErrAlreadyExists:
-			return nil, ErrAlreadyExists
-		default:
-			return nil, fmt.Errorf("failed to PinMessage: %w", err)
+// Pin changes on different messages must share a lock before reading the
+// pin set. A locking JOIN over messages would invert the message lock order.
+func (m *usecase) changePin(ctx context.Context, id, userID uuid.UUID, add bool) (*model.Pin, error) {
+	var pin *model.Pin
+	err := m.tx.WithinTransaction(ctx, func(ctx context.Context) error {
+		msg, err := getMessage(ctx, id, m.repo.GetMessageForUpdate)
+		if err != nil {
+			return err
 		}
+		ch, err := m.repo.GetChannelForUpdate(ctx, msg.ChannelID)
+		if err != nil {
+			return channelLookupError(err)
+		}
+		ids, err := m.repo.GetPinnedMessageIDs(ctx, ch.ID)
+		if err != nil {
+			return err
+		}
+		pinned := slices.Contains(ids, id)
+		if add && pinned {
+			return ErrAlreadyExists
+		}
+		if !add && !pinned {
+			return ErrNotFound
+		}
+		if ch.IsArchived() {
+			return ErrChannelArchived
+		}
+		if !add {
+			pin, err = m.repo.UnpinMessage(ctx, id)
+			return messageWriteError("UnpinMessage", err)
+		}
+		if len(ids) >= PinLimit {
+			return ErrPinLimitExceeded
+		}
+		pin, err = m.repo.PinMessage(ctx, id, userID)
+		if errors.Is(err, repository.ErrAlreadyExists) {
+			return ErrAlreadyExists
+		}
+		return messageWriteError("PinMessage", err)
+	})
+	if err != nil {
+		return nil, err
 	}
-	m.cache.Forget(id)
-
-	// ロギング
-	m.recordChannelEvent(pin.Message.ChannelID, model.ChannelEventPinAdded, model.ChannelEventDetail{
-		"userId":    userID,
-		"messageId": pin.MessageID,
-	}, pin.CreatedAt)
 	return pin, nil
 }
 
-func (m *usecase) Unpin(ctx context.Context, id uuid.UUID, userID uuid.UUID) error {
-	// メッセージ取得
-	msg, err := m.Get(ctx, id)
+func (m *usecase) Pin(ctx context.Context, id, userID uuid.UUID) (*model.Pin, error) {
+	pin, err := m.changePin(ctx, id, userID, true)
+	if err != nil {
+		return nil, err
+	}
+	event.Publish(m.hub, event.MessagePinnedPayload{MessageID: id, ChannelID: pin.Message.ChannelID})
+	m.recordChannelEvent(pin.Message.ChannelID, model.ChannelEventPinAdded, model.ChannelEventDetail{"userId": userID, "messageId": pin.MessageID}, pin.CreatedAt)
+	return pin, nil
+}
+
+func (m *usecase) Unpin(ctx context.Context, id, userID uuid.UUID) error {
+	pin, err := m.changePin(ctx, id, userID, false)
 	if err != nil {
 		return err
 	}
-
-	// ピンがあるかどうか
-	if msg.Pin == nil {
-		return ErrNotFound
-	}
-
-	// チャンネルがアーカイブされているかどうか確認
-	if archived, err := m.CM.IsArchivedChannel(ctx, msg.ChannelID); err != nil {
-		return err
-	} else if archived {
-		return ErrChannelArchived
-	}
-
-	// ピン外し
-	pin, err := m.R.UnpinMessage(ctx, id)
-	if err != nil {
-		switch err {
-		case repository.ErrNotFound:
-			return ErrNotFound
-		default:
-			return fmt.Errorf("failed to UnpinMessage: %w", err)
-		}
-	}
-	m.cache.Forget(id)
-
-	// ロギング
-	m.recordChannelEvent(pin.Message.ChannelID, model.ChannelEventPinRemoved, model.ChannelEventDetail{
-		"userId":    userID,
-		"messageId": pin.MessageID,
-	}, time.Now())
+	event.Publish(m.hub, event.MessageUnpinnedPayload{MessageID: id, ChannelID: pin.Message.ChannelID})
+	m.recordChannelEvent(pin.Message.ChannelID, model.ChannelEventPinRemoved, model.ChannelEventDetail{"userId": userID, "messageId": pin.MessageID}, time.Now())
 	return nil
 }
 

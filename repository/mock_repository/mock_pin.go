@@ -51,6 +51,21 @@ func (mr *MockPinRepositoryMockRecorder) GetPinnedMessageByChannelID(ctx, channe
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetPinnedMessageByChannelID", reflect.TypeOf((*MockPinRepository)(nil).GetPinnedMessageByChannelID), ctx, channelID)
 }
 
+// GetPinnedMessageIDs mocks base method.
+func (m *MockPinRepository) GetPinnedMessageIDs(ctx context.Context, channelID uuid.UUID) ([]uuid.UUID, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetPinnedMessageIDs", ctx, channelID)
+	ret0, _ := ret[0].([]uuid.UUID)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetPinnedMessageIDs indicates an expected call of GetPinnedMessageIDs.
+func (mr *MockPinRepositoryMockRecorder) GetPinnedMessageIDs(ctx, channelID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetPinnedMessageIDs", reflect.TypeOf((*MockPinRepository)(nil).GetPinnedMessageIDs), ctx, channelID)
+}
+
 // PinMessage mocks base method.
 func (m *MockPinRepository) PinMessage(ctx context.Context, messageID, userID uuid.UUID) (*model.Pin, error) {
 	m.ctrl.T.Helper()

@@ -796,12 +796,17 @@ func TestUsecaseErrorCompatibility(t *testing.T) {
 	repo.MockMessageRepository.EXPECT().GetMessageByID(ctx, mid).Return(nil, missing)
 	_, err = m.Get(ctx, mid)
 	assert.ErrorIs(t, err, ErrNotFound)
-	repo.MockMessageRepository.EXPECT().GetMessageForUpdate(ctx, mid).Return(&model.Message{ID: mid, ChannelID: cid}, nil).Times(2)
+	repo.MockMessageRepository.EXPECT().GetMessageForUpdate(ctx, mid).Return(&model.Message{ID: mid, ChannelID: cid}, nil).Times(3)
 	repo.MockChannelRepository.EXPECT().GetChannelForShare(ctx, cid).Return(&model.Channel{ID: cid, IsVisible: true}, nil).Times(2)
 	repo.MockMessageRepository.EXPECT().UpdateMessage(ctx, mid, "edited").Return(nil, missing)
 	assert.ErrorIs(t, m.Edit(ctx, mid, "edited"), ErrNotFound)
 	repo.MockMessageRepository.EXPECT().DeleteMessage(ctx, mid).Return(nil, missing)
 	assert.ErrorIs(t, m.Delete(ctx, mid), ErrNotFound)
+	repo.MockChannelRepository.EXPECT().GetChannelForUpdate(ctx, cid).Return(&model.Channel{ID: cid, IsVisible: true}, nil)
+	repo.MockPinRepository.EXPECT().GetPinnedMessageIDs(ctx, cid).Return(nil, nil)
+	repo.MockPinRepository.EXPECT().PinMessage(ctx, mid, uid).Return(nil, fmt.Errorf("insert: %w", repository.ErrAlreadyExists))
+	_, err = m.Pin(ctx, mid, uid)
+	assert.ErrorIs(t, err, ErrAlreadyExists)
 }
 
 func TestCreatedMessageOwnership(t *testing.T) {
