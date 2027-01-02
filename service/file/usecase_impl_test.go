@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"image"
 	"image/png"
 	"io"
 	"testing"
@@ -21,6 +22,7 @@ import (
 	"github.com/traPtitech/traQ/repository/mock_repository"
 	"github.com/traPtitech/traQ/service/imaging"
 	"github.com/traPtitech/traQ/service/imaging/mock_imaging"
+	"github.com/traPtitech/traQ/testutils"
 	imaging2 "github.com/traPtitech/traQ/utils/imaging"
 	"github.com/traPtitech/traQ/utils/optional"
 	"github.com/traPtitech/traQ/utils/storage"
@@ -32,6 +34,7 @@ var errMock = errors.New("mock error")
 func initFM(_ *testing.T, repo repository.FileRepository, fs storage.FileStorage, ip imaging.Processor) *usecaseImpl {
 	return &usecaseImpl{
 		repo: repo,
+		tx:   &testutils.TransactionManager{},
 		fs:   fs,
 		ip:   ip,
 		l:    zap.NewNop(),
@@ -514,7 +517,7 @@ func TestUsecaseImpl_List(t *testing.T) {
 			Return([]*model.FileMeta{meta, meta, meta}, true, nil).
 			Times(1)
 
-		res, more, err := fm.List(context.TODO(), repository.FilesQuery{})
+		res, more, err := fm.List(context.TODO(), ListQuery{})
 		if assert.NoError(t, err) {
 			assert.True(t, more)
 			assert.Len(t, res, 3)
@@ -532,7 +535,7 @@ func TestUsecaseImpl_List(t *testing.T) {
 			Return(nil, false, errMock).
 			Times(1)
 
-		arr, more, err := fm.List(context.TODO(), repository.FilesQuery{})
+		arr, more, err := fm.List(context.TODO(), ListQuery{})
 		if assert.Error(t, err) {
 			assert.Nil(t, arr)
 			assert.False(t, more)
@@ -741,4 +744,76 @@ func TestUsecaseImpl_Accessible(t *testing.T) {
 			assert.False(t, ok)
 		}
 	})
+}
+
+func TestSaveCommitFailureCleansStorage(t *testing.T) {
+	t.Parallel()
+	repo := mock_repository.NewMockFileRepository(gomock.NewController(t))
+	fs := storage.NewInMemoryFileStorage()
+	fm := initFM(t, repo, fs, nil)
+	fm.tx = &testutils.TransactionManager{CommitErr: errMock}
+	var key string
+	repo.EXPECT().SaveFileMeta(gomock.Any(), gomock.Any(), gomock.Any()).
+		Do(func(_ context.Context, meta *model.FileMeta, _ []*model.FileACLEntry) {
+			key = meta.ID.String()
+			src, err := fs.OpenFileByKey(key, meta.Type)
+			require.NoError(t, err)
+			require.NoError(t, src.Close())
+		})
+	f, err := fm.Save(t.Context(), SaveArgs{
+		FileName: "test.txt", FileSize: 1, FileType: model.FileTypeUserFile, Src: bytes.NewBufferString("a"),
+		Thumbnail: image.NewRGBA(image.Rect(0, 0, 1, 1)),
+	})
+	require.ErrorIs(t, err, errMock)
+	require.Nil(t, f)
+	_, err = fs.OpenFileByKey(key, model.FileTypeUserFile)
+	require.ErrorIs(t, err, storage.ErrFileNotFound)
+	_, err = fs.OpenFileByKey(key+"-thumb", model.FileTypeThumbnail)
+	require.ErrorIs(t, err, storage.ErrFileNotFound)
+}
+
+func TestDeleteStorageAfterCommit(t *testing.T) {
+	t.Parallel()
+	repo := mock_repository.NewMockFileRepository(gomock.NewController(t))
+	fs := storage.NewInMemoryFileStorage()
+	fm := initFM(t, repo, fs, nil)
+	meta := &model.FileMeta{ID: uuid.Must(uuid.NewV7()), Type: model.FileTypeUserFile}
+	repo.EXPECT().GetFileMeta(gomock.Any(), meta.ID).Return(meta, nil).Times(2)
+	repo.EXPECT().DeleteFileMeta(gomock.Any(), meta.ID).Times(2)
+	require.NoError(t, fs.SaveByKey(bytes.NewBufferString("a"), meta.ID.String(), "", "", meta.Type))
+	f := fm.makeFileMeta(meta)
+	checkExists := func() {
+		t.Helper()
+		src, err := f.Open()
+		require.NoError(t, err)
+		require.NoError(t, src.Close())
+	}
+	for _, outerErr := range []error{errMock, nil} {
+		fm.tx = &testutils.TransactionManager{CommitErr: outerErr}
+		err := fm.Delete(t.Context(), meta.ID)
+		require.ErrorIs(t, err, outerErr)
+		if outerErr != nil {
+			checkExists()
+		}
+	}
+	_, err := f.Open()
+	require.ErrorIs(t, err, storage.ErrFileNotFound)
+}
+
+func TestOpenMissingThumbnail(t *testing.T) {
+	t.Parallel()
+	repo := mock_repository.NewMockFileRepository(gomock.NewController(t))
+	fm := initFM(t, repo, storage.NewInMemoryFileStorage(), nil)
+	id := uuid.Must(uuid.NewV7())
+	f := fm.makeFileMeta(&model.FileMeta{
+		ID: id, Thumbnails: []model.FileThumbnail{{Type: model.ThumbnailTypeImage}},
+	})
+	_, _, err := fm.OpenThumbnail(t.Context(), f, model.ThumbnailTypeWaveform)
+	require.ErrorIs(t, err, ErrNotFound)
+	repo.EXPECT().DeleteFileThumbnail(gomock.Any(), id, model.ThumbnailTypeImage).Return(errMock)
+	_, _, err = fm.OpenThumbnail(t.Context(), f, model.ThumbnailTypeImage)
+	require.ErrorIs(t, err, errMock)
+	repo.EXPECT().DeleteFileThumbnail(gomock.Any(), id, model.ThumbnailTypeImage).Return(nil)
+	_, _, err = fm.OpenThumbnail(t.Context(), f, model.ThumbnailTypeImage)
+	require.ErrorIs(t, err, ErrNotFound)
 }

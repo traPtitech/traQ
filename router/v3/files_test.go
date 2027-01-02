@@ -21,6 +21,7 @@ import (
 
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/router/session"
+	channelsvc "github.com/traPtitech/traQ/service/channel"
 	file2 "github.com/traPtitech/traQ/service/file"
 	"github.com/traPtitech/traQ/utils/optional"
 )
@@ -223,7 +224,7 @@ func TestHandlers_PostFile(t *testing.T) {
 	dm1 := env.CreateDMChannel(t, user.GetID(), user2.GetID())
 	dm2 := env.CreateDMChannel(t, user2.GetID(), user3.GetID())
 	archived := env.CreateChannel(t, rand)
-	require.NoError(t, env.CM.ArchiveChannel(context.TODO(), archived.ID, user.GetID()))
+	require.NoError(t, env.CM.UpdateChannel(context.TODO(), archived.ID, channelsvc.UpdateChannelArgs{Visibility: optional.From(false), UpdaterID: user.GetID()}))
 	s := env.S(t, user.GetID())
 
 	buf := []byte("test file")

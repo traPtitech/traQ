@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/md5"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"image/png"
 	"io"
@@ -20,6 +21,7 @@ import (
 
 type usecaseImpl struct {
 	repo repository.FileRepository
+	tx   repository.TxManager
 	fs   storage.FileStorage
 	ip   imaging.Processor
 	l    *zap.Logger
@@ -38,13 +40,14 @@ func makeSureSeekable(r io.Reader) (io.ReadSeeker, error) {
 	return bytes.NewReader(b), nil
 }
 
-func NewUsecase(repo repository.FileRepository, fs storage.FileStorage, ip imaging.Processor, l *zap.Logger) (Usecase, error) {
+func NewUsecase(repo repository.FileRepository, tx repository.TxManager, fs storage.FileStorage, ip imaging.Processor, l *zap.Logger) Usecase {
 	return &usecaseImpl{
 		repo: repo,
+		tx:   tx,
 		fs:   fs,
 		ip:   ip,
-		l:    l.Named("file_manager"),
-	}, nil
+		l:    l.Named("file_usecase"),
+	}
 }
 
 func (m *usecaseImpl) canGenerateThumbnail(mimeType string) bool {
@@ -66,6 +69,9 @@ func (m *usecaseImpl) canGenerateWaveform(mimeType string) bool {
 }
 
 func (m *usecaseImpl) Save(ctx context.Context, args SaveArgs) (model.File, error) {
+	if m.tx.InTransaction(ctx) {
+		return nil, repository.ErrNestedTx
+	}
 	if err := args.Validate(); err != nil {
 		return nil, err
 	}
@@ -204,7 +210,9 @@ func (m *usecaseImpl) Save(ctx context.Context, args SaveArgs) (model.File, erro
 		})
 	}
 
-	err := m.repo.SaveFileMeta(ctx, f, acl)
+	err := m.tx.WithinTransaction(ctx, func(ctx context.Context) error {
+		return m.repo.SaveFileMeta(ctx, f, acl)
+	})
 	if err != nil {
 		if err := m.fs.DeleteByKey(f.ID.String(), f.Type); err != nil {
 			m.l.Warn("failed to delete file from storage during rollback", zap.Error(err), zap.Stringer("fid", f.ID))
@@ -222,7 +230,7 @@ func (m *usecaseImpl) Save(ctx context.Context, args SaveArgs) (model.File, erro
 func (m *usecaseImpl) Get(ctx context.Context, id uuid.UUID) (model.File, error) {
 	meta, err := m.repo.GetFileMeta(ctx, id)
 	if err != nil {
-		if err == repository.ErrNotFound {
+		if errors.Is(err, repository.ErrNotFound) {
 			return nil, ErrNotFound
 		}
 		return nil, fmt.Errorf("failed to GetFileMeta: %w", err)
@@ -230,26 +238,59 @@ func (m *usecaseImpl) Get(ctx context.Context, id uuid.UUID) (model.File, error)
 	return m.makeFileMeta(meta), nil
 }
 
-func (m *usecaseImpl) List(ctx context.Context, q repository.FilesQuery) ([]model.File, bool, error) {
-	r, more, err := m.repo.GetFileMetas(ctx, q)
+func (m *usecaseImpl) List(ctx context.Context, q ListQuery) ([]model.File, bool, error) {
+	r, more, err := m.repo.GetFileMetas(ctx, repository.FilesQuery(q))
 	if err != nil {
 		return nil, false, fmt.Errorf("failed to GetFileMetas: %w", err)
 	}
 	return m.makeFileMetas(r), more, nil
 }
 
-func (m *usecaseImpl) Delete(ctx context.Context, id uuid.UUID) error {
-	meta, err := m.repo.GetFileMeta(ctx, id)
-	if err != nil {
-		if err == repository.ErrNotFound {
-			return ErrNotFound
+func (m *usecaseImpl) OpenThumbnail(ctx context.Context, meta model.File, thumbnailType model.ThumbnailType) (io.ReadSeekCloser, string, error) {
+	ok, thumb := meta.GetThumbnail(thumbnailType)
+	if !ok {
+		return nil, "", ErrNotFound
+	}
+	src, err := meta.OpenThumbnail(thumbnailType)
+	if errors.Is(err, storage.ErrFileNotFound) {
+		if err := m.tx.WithinTransaction(ctx, func(ctx context.Context) error { return m.repo.DeleteFileThumbnail(ctx, meta.GetID(), thumbnailType) }); err != nil {
+			m.l.Warn("failed to delete thumbnail from database", zap.Error(err))
+			return nil, "", err
 		}
-		return fmt.Errorf("failed to GetFileMeta: %w", err)
+		m.l.Info("removed non-existent thumbnail from database", zap.Stringer("fileID", meta.GetID()), zap.Stringer("thumbnailType", thumbnailType))
+		return nil, "", ErrNotFound
 	}
+	if err != nil {
+		return nil, "", err
+	}
+	return src, thumb.Mime, nil
+}
 
-	if err := m.repo.DeleteFileMeta(ctx, id); err != nil {
-		return fmt.Errorf("failed to DeleteFileMeta: %w", err)
+func (m *usecaseImpl) Delete(ctx context.Context, id uuid.UUID) error {
+	var meta *model.FileMeta
+	err := m.tx.WithinTransaction(ctx, func(ctx context.Context) error {
+		var err error
+		meta, err = m.repo.GetFileMeta(ctx, id)
+		if err != nil {
+			if errors.Is(err, repository.ErrNotFound) {
+				return ErrNotFound
+			}
+			return fmt.Errorf("failed to GetFileMeta: %w", err)
+		}
+
+		if err := m.repo.DeleteFileMeta(ctx, id); err != nil {
+			return fmt.Errorf("failed to DeleteFileMeta: %w", err)
+		}
+
+		return nil
+	})
+	if err == nil {
+		m.deleteFromStorage(meta)
 	}
+	return err
+}
+
+func (m *usecaseImpl) deleteFromStorage(meta *model.FileMeta) {
 	if err := m.fs.DeleteByKey(meta.ID.String(), meta.Type); err != nil {
 		m.l.Warn("failed to delete file from storage", zap.Error(err), zap.Stringer("fid", meta.ID))
 	}
@@ -258,7 +299,6 @@ func (m *usecaseImpl) Delete(ctx context.Context, id uuid.UUID) error {
 			m.l.Warn("failed to delete thumbnail from storage", zap.Error(err), zap.Stringer("fid", meta.ID))
 		}
 	}
-	return nil
 }
 
 func (m *usecaseImpl) Accessible(ctx context.Context, fileID, userID uuid.UUID) (bool, error) {

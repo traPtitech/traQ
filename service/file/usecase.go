@@ -7,13 +7,13 @@ import (
 	"io"
 	"mime"
 	"path/filepath"
+	"time"
 
 	vd "github.com/go-ozzo/ozzo-validation/v4"
 	"github.com/go-ozzo/ozzo-validation/v4/is"
 	"github.com/gofrs/uuid"
 
 	"github.com/traPtitech/traQ/model"
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/utils/optional"
 	"github.com/traPtitech/traQ/utils/validator"
 )
@@ -21,6 +21,19 @@ import (
 var (
 	ErrNotFound = errors.New("not found")
 )
+
+// ListQuery ファイル一覧の絞り込み条件
+type ListQuery struct {
+	UploaderID optional.Of[uuid.UUID]
+	ChannelID  optional.Of[uuid.UUID]
+	Since      optional.Of[time.Time]
+	Until      optional.Of[time.Time]
+	Inclusive  bool
+	Limit      int
+	Offset     int
+	Asc        bool
+	Type       model.FileType
+}
 
 type SaveArgs struct {
 	FileName  string
@@ -72,7 +85,7 @@ func (args *SaveArgs) ACLAllow(userID uuid.UUID) {
 }
 
 type Usecase interface {
-	// Save ファイルを保存します
+	// Save ファイルを保存します。ストレージを操作するためトランザクション外から呼び出します。
 	// サムネイルが生成可能な場合はサムネイルを生成し同時に保存します
 	//
 	// 成功した場合、ファイルとnilを返します。
@@ -84,8 +97,10 @@ type Usecase interface {
 	// List ファイルの一覧を取得します
 	//
 	// 成功した場合、ファイルの一覧を返します。負のoffset, limitは無視されます。
-	// 指定した範囲内にlimitを超えてメッセージが存在していた場合、trueを返します。
-	List(ctx context.Context, q repository.FilesQuery) ([]model.File, bool, error)
+	// 指定した範囲内にlimitを超えてファイルが存在していた場合、trueを返します。
+	List(ctx context.Context, q ListQuery) ([]model.File, bool, error)
+	// OpenThumbnail サムネイルを開き、実体がなければ古いメタ情報を削除して ErrNotFound を返します。
+	OpenThumbnail(ctx context.Context, meta model.File, thumbnailType model.ThumbnailType) (io.ReadSeekCloser, string, error)
 	// Delete ファイルを削除します
 	//
 	// 成功した場合、nilを返します。

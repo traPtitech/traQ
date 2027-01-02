@@ -11,7 +11,6 @@ import (
 	"github.com/labstack/echo/v5"
 
 	"github.com/traPtitech/traQ/model"
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/consts"
 	"github.com/traPtitech/traQ/router/extension/herror"
 	"github.com/traPtitech/traQ/router/utils"
@@ -49,7 +48,7 @@ func (h *Handlers) GetFiles(c *echo.Context) error {
 		return err
 	}
 
-	q := repository.FilesQuery{
+	q := file.ListQuery{
 		Since:     req.Since,
 		Until:     req.Until,
 		Inclusive: req.Inclusive,
@@ -146,7 +145,7 @@ func (h *Handlers) GetFileMeta(c *echo.Context) error {
 
 // GetThumbnailImage GET /files/:fileID/thumbnail
 func (h *Handlers) GetThumbnailImage(c *echo.Context) error {
-	return utils.ServeFileThumbnail(c, getParamFile(c), h.Repo, h.Logger)
+	return utils.ServeFileThumbnail(c, getParamFile(c), h.FileUsecase)
 }
 
 // GetFile GET /files/:fileID

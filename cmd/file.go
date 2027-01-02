@@ -12,10 +12,10 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/traPtitech/traQ/model"
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/repository/gorm"
 	"github.com/traPtitech/traQ/service/file"
 	"github.com/traPtitech/traQ/service/imaging"
+	"github.com/traPtitech/traQ/service/usergroup"
 	"github.com/traPtitech/traQ/utils/optional"
 )
 
@@ -69,16 +69,13 @@ func filePruneCommand() *cobra.Command {
 			}
 
 			// Repository
-			repo, _, err := gorm.NewGormRepository(db, hub.New(), logger, false)
+			repo, _, err := gorm.NewGormRepository(db, logger, false)
 			if err != nil {
 				logger.Fatal("failed to initialize repository", zap.Error(err))
 			}
 
 			// FileUsecase
-			fm, err := file.NewUsecase(repo, fs, imaging.NewProcessor(provideImageProcessorConfig(&c)), logger)
-			if err != nil {
-				logger.Fatal("failed to initialize file manager", zap.Error(err))
-			}
+			fm := file.NewUsecase(repo, gorm.NewTxManager(db), fs, imaging.NewProcessor(provideImageProcessorConfig(&c)), logger)
 
 			// 未使用アイコン・スタンプ画像ファイル列挙
 			var (
@@ -368,7 +365,9 @@ func genGroupImages() *cobra.Command {
 			}
 
 			// Repository
-			repo, _, err := gorm.NewGormRepository(db, hub.New(), logger, false)
+			h := hub.New()
+			defer h.Close()
+			repo, _, err := gorm.NewGormRepository(db, logger, false)
 			if err != nil {
 				logger.Fatal("failed to initialize repository", zap.Error(err))
 			}
@@ -377,13 +376,11 @@ func genGroupImages() *cobra.Command {
 			ip := imaging.NewProcessor(provideImageProcessorConfig(&c))
 
 			// FileUsecase
-			fm, err := file.NewUsecase(repo, fs, ip, logger)
-			if err != nil {
-				logger.Fatal("failed to initialize file manager", zap.Error(err))
-			}
+			fm := file.NewUsecase(repo, gorm.NewTxManager(db), fs, ip, logger)
 
-			var groups []*model.UserGroup
-			if err := db.Model(&model.UserGroup{}).Where("icon IS NULL").Scan(&groups).Error; err != nil {
+			groupService := usergroup.NewUsecase(repo, gorm.NewTxManager(db), h)
+			groups, err := groupService.ListWithoutIcon(context.Background())
+			if err != nil {
 				logger.Fatal("failed to get groups", zap.Error(err))
 			}
 
@@ -394,7 +391,7 @@ func genGroupImages() *cobra.Command {
 				if err != nil {
 					logger.Fatal("failed to generate image", zap.Stringer("gid", group.ID), zap.String("group", group.Name), zap.Error(err))
 				}
-				if err := repo.UpdateUserGroup(context.Background(), group.ID, repository.UpdateUserGroupArgs{Icon: optional.From(iconFileID)}); err != nil {
+				if err := groupService.Update(context.Background(), group.ID, usergroup.UpdateArgs{Icon: optional.From(iconFileID)}); err != nil {
 					logger.Fatal("failed to update user group", zap.Stringer("gid", group.ID), zap.String("group", group.Name), zap.Error(err))
 				}
 			}
