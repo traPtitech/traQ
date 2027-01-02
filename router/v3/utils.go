@@ -140,10 +140,6 @@ type MessagesQuery struct {
 	Order     string                 `query:"order"`
 }
 
-func (q *MessagesQuery) bind(c *echo.Context) error {
-	return bindAndValidate(c, q)
-}
-
 func (q *MessagesQuery) Validate() error {
 	if q.Limit == 0 {
 		q.Limit = 20
@@ -154,8 +150,8 @@ func (q *MessagesQuery) Validate() error {
 	)
 }
 
-func (q *MessagesQuery) convert() message.TimelineQuery {
-	return message.TimelineQuery{
+func (q *MessagesQuery) options() message.ListOptions {
+	return message.ListOptions{
 		Since:     q.Since,
 		Until:     q.Until,
 		Inclusive: q.Inclusive,
@@ -165,24 +161,7 @@ func (q *MessagesQuery) convert() message.TimelineQuery {
 	}
 }
 
-func (q *MessagesQuery) convertC(cid uuid.UUID) message.TimelineQuery {
-	r := q.convert()
-	r.Channel = cid
-	return r
-}
-
-func (q *MessagesQuery) convertU(uid uuid.UUID) message.TimelineQuery {
-	r := q.convert()
-	r.User = uid
-	return r
-}
-
-func serveMessages(c *echo.Context, mm message.Manager, query message.TimelineQuery) error {
-	ctx := c.Request().Context()
-	timeline, err := mm.GetTimeline(ctx, query)
-	if err != nil {
-		return herror.InternalServerError(err)
-	}
-	c.Response().Header().Set(consts.HeaderMore, strconv.FormatBool(timeline.HasMore()))
-	return c.JSON(http.StatusOK, timeline.Records())
+func writeMessages(c *echo.Context, result message.ListResult) error {
+	c.Response().Header().Set(consts.HeaderMore, strconv.FormatBool(result.HasMore))
+	return c.JSON(http.StatusOK, formatMessages(result.Messages))
 }

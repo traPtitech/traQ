@@ -83,8 +83,12 @@ func TestHandlers_GetActivityTimeline(t *testing.T) {
 	m2 := env.CreateMessage(t, user.GetID(), ch1.ID, "m2")
 	m3 := env.CreateMessage(t, user.GetID(), ch2.ID, "m3")
 
+	dm := env.CreateDMChannel(t, user.GetID(), env.CreateUser(t, rand).GetID())
+	env.CreateMessage(t, user.GetID(), dm.ID, "private")
+
 	timelineMessageEquals := func(t *testing.T, expect message.Message, actual *httpexpect.Object) {
 		t.Helper()
+		actual.Keys().ContainsOnly("id", "userId", "channelId", "content", "createdAt", "updatedAt")
 		actual.Value("id").String().IsEqual(expect.GetID().String())
 		actual.Value("userId").String().IsEqual(expect.GetUserID().String())
 		actual.Value("channelId").String().IsEqual(expect.GetChannelID().String())

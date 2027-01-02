@@ -452,13 +452,11 @@ func TestHandlers_PostWebhook(t *testing.T) {
 			Expect().
 			Status(http.StatusNoContent)
 
-		tl, err := env.MM.GetTimeline(context.TODO(), message.TimelineQuery{Channel: ch2.ID})
+		result, err := env.MM.ListByChannel(t.Context(), ch2.ID, message.ListOptions{})
 		require.NoError(t, err)
-		if assert.Len(t, tl.Records(), 1) {
-			m := tl.Records()[0]
-			assert.EqualValues(t, wh.GetBotUserID(), m.GetUserID())
-			assert.EqualValues(t, "xxpoxx", m.GetText())
-		}
+		require.Len(t, result.Messages, 1)
+		assert.Equal(t, wh.GetBotUserID(), result.Messages[0].UserID)
+		assert.Equal(t, "xxpoxx", result.Messages[0].Text)
 	})
 
 	t.Run("success", func(t *testing.T) {
@@ -471,13 +469,11 @@ func TestHandlers_PostWebhook(t *testing.T) {
 			Expect().
 			Status(http.StatusNoContent)
 
-		tl, err := env.MM.GetTimeline(context.TODO(), message.TimelineQuery{Channel: ch.ID})
+		result, err := env.MM.ListByChannel(t.Context(), ch.ID, message.ListOptions{})
 		require.NoError(t, err)
-		if assert.Len(t, tl.Records(), 1) {
-			m := tl.Records()[0]
-			assert.EqualValues(t, wh.GetBotUserID(), m.GetUserID())
-			assert.EqualValues(t, "test", m.GetText())
-		}
+		require.Len(t, result.Messages, 1)
+		assert.Equal(t, wh.GetBotUserID(), result.Messages[0].UserID)
+		assert.Equal(t, "test", result.Messages[0].Text)
 	})
 }
 
@@ -531,6 +527,7 @@ func TestHandlers_GetWebhookMessages(t *testing.T) {
 	user := env.CreateUser(t, rand)
 	ch := env.CreateChannel(t, rand)
 	wh := env.CreateWebhook(t, rand, user.GetID(), ch.ID)
+	env.CreateMessage(t, user.GetID(), ch.ID, "other author")
 	m := env.CreateMessage(t, wh.GetBotUserID(), ch.ID, "test")
 	s := env.S(t, user.GetID())
 
@@ -564,13 +561,13 @@ func TestHandlers_GetWebhookMessages(t *testing.T) {
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
 		e := env.R(t)
-		obj := e.GET(path, wh.GetID()).
+		res := e.GET(path, wh.GetID()).
 			WithCookie(session.CookieName, s).
 			Expect().
-			Status(http.StatusOK).
-			JSON().
-			Array()
+			Status(http.StatusOK)
 
+		res.Header("X-TRAQ-More").IsEqual("false")
+		obj := res.JSON().Array()
 		obj.Length().IsEqual(1)
 		messageEquals(t, m, obj.Value(0).Object())
 	})

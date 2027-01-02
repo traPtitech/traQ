@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/traPtitech/traQ/model"
+	"github.com/traPtitech/traQ/utils"
 	"github.com/traPtitech/traQ/utils/optional"
 
 	"github.com/gofrs/uuid"
@@ -316,34 +317,47 @@ func formatBotEventLogs(logs []*model.BotEventLog) []*botEventLogResponse {
 	return res
 }
 
-type Message struct {
-	ID        uuid.UUID              `json:"id"`
-	UserID    uuid.UUID              `json:"userId"`
-	ChannelID uuid.UUID              `json:"channelId"`
-	Content   string                 `json:"content"`
-	CreatedAt time.Time              `json:"createdAt"`
-	UpdatedAt time.Time              `json:"updatedAt"`
-	Pinned    bool                   `json:"pinned"`
-	Stamps    []model.MessageStamp   `json:"stamps"`
-	ThreadID  optional.Of[uuid.UUID] `json:"threadId"` // TODO
+type messageSummary struct {
+	ID        uuid.UUID `json:"id"`
+	UserID    uuid.UUID `json:"userId"`
+	ChannelID uuid.UUID `json:"channelId"`
+	Content   string    `json:"content"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
 }
 
-func formatMessage(m *model.Message) *Message {
-	thread := m.Thread
-	threadID := optional.Of[uuid.UUID]{}
-	if thread != nil {
-		threadID = optional.From(thread.ChannelID)
-	}
-	return &Message{
+func formatMessageSummary(m *model.Message) messageSummary {
+	return messageSummary{
 		ID:        m.ID,
 		UserID:    m.UserID,
 		ChannelID: m.ChannelID,
 		Content:   m.Text,
 		CreatedAt: m.CreatedAt,
 		UpdatedAt: m.UpdatedAt,
-		Pinned:    m.Pin != nil,
-		Stamps:    m.Stamps,
-		ThreadID:  threadID,
+	}
+}
+
+type Message struct {
+	messageSummary
+	Pinned   bool                   `json:"pinned"`
+	Stamps   []model.MessageStamp   `json:"stamps"`
+	ThreadID optional.Of[uuid.UUID] `json:"threadId"`
+}
+
+func formatMessage(m *model.Message) *Message {
+	stamps := m.Stamps
+	if stamps == nil {
+		stamps = []model.MessageStamp{}
+	}
+	var threadID optional.Of[uuid.UUID]
+	if m.Thread != nil {
+		threadID = optional.From(m.Thread.ChannelID)
+	}
+	return &Message{
+		messageSummary: formatMessageSummary(m),
+		Pinned:         m.Pin != nil,
+		Stamps:         stamps,
+		ThreadID:       threadID,
 	}
 }
 
@@ -673,4 +687,8 @@ func formatStampPalettes(cfs []*model.StampPalette) []*StampPalette {
 	}
 	sort.Slice(res, func(i, j int) bool { return res[i].ID.String() < res[j].ID.String() })
 	return res
+}
+
+func formatMessages(messages []*model.Message) []*Message {
+	return utils.Map(messages, formatMessage)
 }

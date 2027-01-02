@@ -97,33 +97,68 @@ func (m *manager) GetIn(ctx context.Context, ids []uuid.UUID, accessibleTo optio
 	return result, nil
 }
 
-func (m *manager) GetTimeline(ctx context.Context, query TimelineQuery) (Timeline, error) {
-	q := repository.MessagesQuery{
-		User:                     query.User,
-		Channel:                  query.Channel,
-		ChannelsSubscribedByUser: query.ChannelsSubscribedByUser,
-		Since:                    query.Since,
-		Until:                    query.Until,
-		Inclusive:                query.Inclusive,
-		Limit:                    query.Limit,
-		Offset:                   query.Offset,
-		Asc:                      query.Asc,
-		ExcludeDMs:               query.ExcludeDMs,
-		DisablePreload:           query.DisablePreload,
+func (o ListOptions) query() repository.MessagesQuery {
+	return repository.MessagesQuery{
+		Since:     o.Since,
+		Until:     o.Until,
+		Inclusive: o.Inclusive,
+		Limit:     o.Limit,
+		Offset:    o.Offset,
+		Asc:       o.Asc,
 	}
+}
+
+func (m *manager) list(ctx context.Context, q repository.MessagesQuery) (ListResult, error) {
 	messages, more, err := m.R.GetMessages(ctx, q)
 	if err != nil {
-		return nil, fmt.Errorf("failed to GetMessages: %w", err)
+		return ListResult{}, err
+	}
+	return ListResult{Messages: messages, HasMore: more}, nil
+}
+
+func (m *manager) ListByChannel(ctx context.Context, channelID uuid.UUID, opts ListOptions) (ListResult, error) {
+	if channelID == uuid.Nil {
+		return ListResult{}, ErrNotFound
+	}
+	q := opts.query()
+	q.Channel = channelID
+	return m.list(ctx, q)
+}
+
+func (m *manager) ListByWebhook(ctx context.Context, webhook model.Webhook, opts ListOptions) (ListResult, error) {
+	if webhook == nil || webhook.GetBotUserID() == uuid.Nil {
+		return ListResult{}, ErrNotFound
+	}
+	q := opts.query()
+	q.User = webhook.GetBotUserID()
+	return m.list(ctx, q)
+}
+
+const activityRange = 7 * 24 * time.Hour
+
+func (m *manager) ListActivity(ctx context.Context, userID uuid.UUID, opts ActivityOptions) ([]*model.Message, error) {
+	if !opts.All && userID == uuid.Nil {
+		return nil, ErrNotFound
+	}
+	since := optional.From(time.Now().Add(-activityRange))
+	subscribedBy := optional.New(userID, !opts.All)
+
+	if opts.PerChannel {
+		return m.R.GetChannelLatestMessages(ctx, repository.ChannelLatestMessagesQuery{
+			Limit:            opts.Limit,
+			Since:            since,
+			SubscribedByUser: subscribedBy,
+		})
 	}
 
-	return &timeline{
-		query:       query,
-		records:     messages,
-		more:        more,
-		preloaded:   !q.DisablePreload,
-		retrievedAt: time.Now(),
-		man:         m,
-	}, nil
+	messages, _, err := m.R.GetMessages(ctx, repository.MessagesQuery{
+		Limit:                    opts.Limit,
+		Since:                    since,
+		ChannelsSubscribedByUser: subscribedBy.ValueOrZero(),
+		ExcludeDMs:               true,
+		DisablePreload:           true,
+	})
+	return messages, err
 }
 
 func (m *manager) CreateDM(ctx context.Context, from, to uuid.UUID, content string) (Message, error) {

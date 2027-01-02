@@ -8,6 +8,7 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/golang/mock/gomock"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 
 	"github.com/traPtitech/traQ/model"
@@ -125,6 +126,42 @@ func TestManager_GetIn(t *testing.T) {
 		assert.Equal(t, first.ID, messages[0].GetID())
 		assert.Equal(t, second.ID, messages[1].GetID())
 	}
+}
+
+func TestManager_ListResult(t *testing.T) {
+	t.Parallel()
+	m, _, repo, _ := setupM(gomock.NewController(t))
+	channelID := uuid.NewV3(uuid.Nil, "channel")
+	webhook := &model.WebhookBot{BotUserID: uuid.NewV3(uuid.Nil, "webhook")}
+	messages := []*model.Message{{ChannelID: channelID, UserID: webhook.BotUserID}}
+	opts := ListOptions{Limit: 1}
+
+	repo.MockMessageRepository.EXPECT().
+		GetMessages(gomock.Any(), repository.MessagesQuery{Channel: channelID, Limit: 1}).
+		Return(messages, true, nil)
+	result, err := m.ListByChannel(t.Context(), channelID, opts)
+	require.NoError(t, err)
+	assert.Equal(t, ListResult{Messages: messages, HasMore: true}, result)
+
+	repo.MockMessageRepository.EXPECT().
+		GetMessages(gomock.Any(), repository.MessagesQuery{User: webhook.BotUserID, Limit: 1}).
+		Return(messages, false, nil)
+	result, err = m.ListByWebhook(t.Context(), webhook, opts)
+	require.NoError(t, err)
+	assert.Equal(t, ListResult{Messages: messages, HasMore: false}, result)
+}
+
+func TestManager_ListRequiresScope(t *testing.T) {
+	t.Parallel()
+	m, _, _, _ := setupM(gomock.NewController(t))
+
+	// repository では空の ID が絞り込みなしを意味するため、取得前に拒否する。
+	_, err := m.ListByChannel(t.Context(), uuid.Nil, ListOptions{})
+	assert.ErrorIs(t, err, ErrNotFound)
+	_, err = m.ListByWebhook(t.Context(), &model.WebhookBot{}, ListOptions{})
+	assert.ErrorIs(t, err, ErrNotFound)
+	_, err = m.ListActivity(t.Context(), uuid.Nil, ActivityOptions{})
+	assert.ErrorIs(t, err, ErrNotFound)
 }
 
 func TestManager_Create(t *testing.T) {

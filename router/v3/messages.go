@@ -454,14 +454,19 @@ func (h *Handlers) GetMessageClips(c *echo.Context) error {
 
 // GetMessages GET /channels/:channelID/messages
 func (h *Handlers) GetMessages(c *echo.Context) error {
+	ctx := c.Request().Context()
 	channelID := getParamAsUUID(c, consts.ParamChannelID)
 
 	var req MessagesQuery
-	if err := req.bind(c); err != nil {
+	if err := bindAndValidate(c, &req); err != nil {
 		return err
 	}
 
-	return serveMessages(c, h.MessageManager, req.convertC(channelID))
+	result, err := h.MessageManager.ListByChannel(ctx, channelID, req.options())
+	if err != nil {
+		return herror.InternalServerError(err)
+	}
+	return writeMessages(c, result)
 }
 
 // PostMessage POST /channels/:channelID/messages
@@ -504,7 +509,7 @@ func (h *Handlers) GetDirectMessages(c *echo.Context) error {
 	targetID := getParamAsUUID(c, consts.ParamUserID)
 
 	var req MessagesQuery
-	if err := req.bind(c); err != nil {
+	if err := bindAndValidate(c, &req); err != nil {
 		return err
 	}
 
@@ -514,7 +519,11 @@ func (h *Handlers) GetDirectMessages(c *echo.Context) error {
 		return herror.InternalServerError(err)
 	}
 
-	return serveMessages(c, h.MessageManager, req.convertC(ch.ID))
+	result, err := h.MessageManager.ListByChannel(ctx, ch.ID, req.options())
+	if err != nil {
+		return herror.InternalServerError(err)
+	}
+	return writeMessages(c, result)
 }
 
 // PostDirectMessage POST /users/:userId/messages
