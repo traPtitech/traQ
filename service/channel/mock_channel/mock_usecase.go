@@ -574,15 +574,3 @@ func (mr *MockUsecaseMockRecorder) UpdateThread(ctx, id, args interface{}) *gomo
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateThread", reflect.TypeOf((*MockUsecase)(nil).UpdateThread), ctx, id, args)
 }
-
-// Wait mocks base method.
-func (m *MockUsecase) Wait() {
-	m.ctrl.T.Helper()
-	m.ctrl.Call(m, "Wait")
-}
-
-// Wait indicates an expected call of Wait.
-func (mr *MockUsecaseMockRecorder) Wait() *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Wait", reflect.TypeOf((*MockUsecase)(nil).Wait))
-}

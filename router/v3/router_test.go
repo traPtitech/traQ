@@ -78,7 +78,7 @@ func TestMain(m *testing.M) {
 		if err != nil {
 			panic(err)
 		}
-		env.MM = message.NewUsecase(repo, tx, l, env.Hub)
+		env.MM = message.NewUsecase(repo, tx, env.Hub)
 		env.StampPaletteUsecase = stamppalette.NewUsecase(repo, tx, env.Hub)
 		env.StampUsecase = stamp.NewUsecase(repo, tx, env.Hub)
 		env.ClipUsecase = clip.NewUsecase(repo, tx, env.Hub)
@@ -150,8 +150,6 @@ func TestMain(m *testing.M) {
 	// 後始末
 	for _, env := range envs {
 		env.Server.Close()
-		env.CM.Wait()
-		env.MM.Wait()
 		env.Close()
 	}
 	os.Exit(code)

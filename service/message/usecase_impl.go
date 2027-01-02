@@ -6,13 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/leandro-lugaresi/hub"
 	"github.com/samber/lo"
-	"go.uber.org/zap"
 
 	"github.com/traPtitech/traQ/event"
 	"github.com/traPtitech/traQ/model"
@@ -25,15 +23,13 @@ import (
 const PinLimit = 100 // ピン留めの上限数
 
 type usecase struct {
-	tx      repository.TxManager
-	hub     *hub.Hub
-	repo    repository.Repository
-	logger  *zap.Logger
-	history sync.WaitGroup
+	tx   repository.TxManager
+	hub  *hub.Hub
+	repo repository.Repository
 }
 
-func NewUsecase(repo repository.Repository, tx repository.TxManager, logger *zap.Logger, h *hub.Hub) Usecase {
-	return &usecase{repo: repo, tx: tx, logger: logger.Named("message_usecase"), hub: h}
+func NewUsecase(repo repository.Repository, tx repository.TxManager, h *hub.Hub) Usecase {
+	return &usecase{repo: repo, tx: tx, hub: h}
 }
 
 func (m *usecase) Get(ctx context.Context, id uuid.UUID) (*model.Message, error) {
@@ -315,18 +311,30 @@ func (m *usecase) changePin(ctx context.Context, id, userID uuid.UUID, add bool)
 		if ch.IsArchived() {
 			return ErrChannelArchived
 		}
-		if !add {
+		kind := model.ChannelEventPinRemoved
+		if add {
+			if len(ids) >= PinLimit {
+				return ErrPinLimitExceeded
+			}
+			pin, err = m.repo.PinMessage(ctx, id, userID)
+			if errors.Is(err, repository.ErrAlreadyExists) {
+				return ErrAlreadyExists
+			}
+			if err != nil {
+				return messageWriteError("PinMessage", err)
+			}
+			kind = model.ChannelEventPinAdded
+		} else {
 			pin, err = m.repo.UnpinMessage(ctx, id)
-			return messageWriteError("UnpinMessage", err)
+			if err != nil {
+				return messageWriteError("UnpinMessage", err)
+			}
 		}
-		if len(ids) >= PinLimit {
-			return ErrPinLimitExceeded
-		}
-		pin, err = m.repo.PinMessage(ctx, id, userID)
-		if errors.Is(err, repository.ErrAlreadyExists) {
-			return ErrAlreadyExists
-		}
-		return messageWriteError("PinMessage", err)
+		return m.repo.RecordChannelEvents(ctx, []repository.ChannelEventInput{{
+			ChannelID: msg.ChannelID,
+			EventType: kind,
+			Detail:    model.ChannelEventDetail{"userId": userID, "messageId": id},
+		}})
 	})
 	if err != nil {
 		return nil, err
@@ -340,7 +348,6 @@ func (m *usecase) Pin(ctx context.Context, id, userID uuid.UUID) (*model.Pin, er
 		return nil, err
 	}
 	event.Publish(m.hub, event.MessagePinnedPayload{MessageID: id, ChannelID: pin.Message.ChannelID})
-	m.recordChannelEvent(pin.Message.ChannelID, model.ChannelEventPinAdded, model.ChannelEventDetail{"userId": userID, "messageId": pin.MessageID}, pin.CreatedAt)
 	return pin, nil
 }
 
@@ -350,7 +357,6 @@ func (m *usecase) Unpin(ctx context.Context, id, userID uuid.UUID) error {
 		return err
 	}
 	event.Publish(m.hub, event.MessageUnpinnedPayload{MessageID: id, ChannelID: pin.Message.ChannelID})
-	m.recordChannelEvent(pin.Message.ChannelID, model.ChannelEventPinRemoved, model.ChannelEventDetail{"userId": userID, "messageId": pin.MessageID}, time.Now())
 	return nil
 }
 
@@ -412,24 +418,6 @@ func (m *usecase) RemoveStamps(ctx context.Context, id, stampID, requesterID uui
 		event.Publish(m.hub, event.MessageUnstampedPayload{MessageID: id, StampID: stamp.StampID, UserID: stamp.UserID})
 	}
 	return nil
-}
-
-func (m *usecase) Wait() {
-	m.history.Wait()
-}
-
-func (m *usecase) recordChannelEvent(channelID uuid.UUID, eventType model.ChannelEventType, detail model.ChannelEventDetail, datetime time.Time) {
-	m.history.Add(1)
-	go func() {
-		defer m.history.Done()
-
-		err := m.tx.WithinTransaction(context.Background(), func(ctx context.Context) error {
-			return m.repo.RecordChannelEvent(ctx, channelID, eventType, detail, datetime)
-		})
-		if err != nil {
-			m.logger.Warn("failed to record channel event", zap.Error(err), zap.Stringer("channelID", channelID), zap.Stringer("type", eventType), zap.Any("detail", detail), zap.Time("datetime", datetime))
-		}
-	}()
 }
 
 func (m *usecase) SetMessageUnreads(ctx context.Context, targets map[uuid.UUID]bool, messageID uuid.UUID) error {

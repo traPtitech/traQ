@@ -122,7 +122,4 @@ type Usecase interface {
 	// スタンプを削除する権限がない場合は、ErrForbiddenRemoveStampを返します。
 	// DBによるエラーを返すことがあります。
 	RemoveStamps(ctx context.Context, id, stampID, requesterID uuid.UUID, userIDs []uuid.UUID) error
-
-	// Wait はチャンネル履歴の記録完了を待ちます。
-	Wait()
 }

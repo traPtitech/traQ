@@ -327,7 +327,7 @@ func startService(deps notificationDeps) (*hub.Hub, *recordingWriter) {
 		cm = deps.cm
 	}
 	if deps.mm == nil {
-		deps.mm = msvc.NewUsecase(deps.repo, testutils.TestTxManager{}, zap.NewNop(), h)
+		deps.mm = msvc.NewUsecase(deps.repo, testutils.TestTxManager{}, h)
 	}
 	newService(deps.repo, nil, cm, deps.mm, nil, h, zap.NewNop(), fcmClient, writer, deps.vm, testOrigin)
 	return h, writer
@@ -1299,7 +1299,7 @@ func TestMessageCreatedThread(t *testing.T) {
 			vm.SetViewer("viewing", "viewing", userID, thread, viewer.StateMonitoring)
 		}
 		push := &captureFCM{}
-		mm := msvc.NewUsecase(repo, testutils.TestTxManager{}, zap.NewNop(), h)
+		mm := msvc.NewUsecase(repo, testutils.TestTxManager{}, h)
 		ns := &Service{repo: repo, mm: mm, cm: cm, logger: zap.NewNop(), fcm: push, vm: vm, messageWriter: &recordingWriter{}}
 
 		ev := messageCreatedEvent(m, &message.ParseResult{})
@@ -1387,7 +1387,7 @@ func TestMessageCreatedThreadParentNotification(t *testing.T) {
 		t.Cleanup(h.Close)
 		vm := viewer.NewManager(h)
 		push := &captureFCM{}
-		mm := msvc.NewUsecase(repo, testutils.TestTxManager{}, zap.NewNop(), h)
+		mm := msvc.NewUsecase(repo, testutils.TestTxManager{}, h)
 		ns := &Service{repo: repo, mm: mm, cm: cm, logger: zap.NewNop(), fcm: push, vm: vm, messageWriter: &recordingWriter{}}
 		ev := messageCreatedEvent(m, &message.ParseResult{})
 		ev.Fields["thread"] = &model.Thread{ChannelID: thread, Channel: ch, MessageID: parentMessageID}

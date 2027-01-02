@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gofrs/uuid"
@@ -440,16 +441,15 @@ func TestUsecase_CreatePublicChannel(t *testing.T) {
 
 						if c.Parent != uuid.Nil {
 							repo.EXPECT().
-								RecordChannelEvent(gomock.Any(), c.Parent, model.ChannelEventChildCreated, gomock.Eq(model.ChannelEventDetail{
+								RecordChannelEvents(gomock.Any(), []repository.ChannelEventInput{{ChannelID: c.Parent, EventType: model.ChannelEventChildCreated, Detail: model.ChannelEventDetail{
 									"userId":    c.Creator,
 									"channelId": cid,
-								}), createdAt).
+								}}}).
 								Return(nil).
 								Times(1)
 						}
 
 						ch, err := cm.CreatePublicChannel(context.TODO(), c.Name, c.Parent, c.Creator)
-						cm.Wait()
 						if assert.NoError(t, err) {
 							assert.Equal(t, expected, ch)
 							assert.True(t, cm.tree.contains(cid))
@@ -931,12 +931,13 @@ func TestUsecase_CreateThreadChannel(t *testing.T) {
 					Return(&repository.CreatedThread{Thread: &model.Thread{ChannelID: created.ID, MessageID: mid, Channel: created}, Parent: updatedParent}, nil)
 
 				channels.EXPECT().
-					RecordChannelEvent(gomock.Any(), cA, model.ChannelEventChildCreated,
-						model.ChannelEventDetail{"userId": uid, "channelId": created.ID}, created.CreatedAt).
+					RecordChannelEvents(gomock.Any(), []repository.ChannelEventInput{{
+						ChannelID: cA, EventType: model.ChannelEventChildCreated,
+						Detail: model.ChannelEventDetail{"userId": uid, "channelId": created.ID},
+					}}).
 					Return(nil)
 
 				th, err := cm.CreateThreadChannel(ctx, "thread", mid, uid)
-				cm.Wait()
 				require.NoError(t, err)
 				require.NotNil(t, th)
 				assert.Equal(t, created.ID, th.ChannelID)
@@ -1007,7 +1008,7 @@ func TestUsecase_CreateThreadChannelArchiveFirst(t *testing.T) {
 		})
 
 	channels.EXPECT().
-		RecordChannelEvent(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+		RecordChannelEvents(gomock.Any(), gomock.Any()).
 		Return(nil).AnyTimes()
 
 	wait := func(signal <-chan struct{}) {
@@ -1051,7 +1052,6 @@ func TestUsecase_CreateThreadChannelArchiveFirst(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("archiving did not finish")
 	}
-	cm.Wait()
 	assertCachedThreadCounts(t, cm.tree, cA, 0, 0)
 }
 
@@ -1109,7 +1109,7 @@ func TestUsecase_CreateThreadChannelCreateFirst(t *testing.T) {
 		})
 
 	channels.EXPECT().
-		RecordChannelEvent(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+		RecordChannelEvents(gomock.Any(), gomock.Any()).
 		Return(nil).AnyTimes()
 
 	channels.EXPECT().GetThread(gomock.Any(), threadID).Return(&model.Thread{ChannelID: threadID}, nil)
@@ -1171,7 +1171,6 @@ func TestUsecase_CreateThreadChannelCreateFirst(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("archiving did not finish")
 	}
-	cm.Wait()
 	assertCachedThreadCounts(t, cm.tree, cA, 0, 1)
 }
 
@@ -1481,72 +1480,60 @@ func TestUsecase_UpdateChannel(t *testing.T) {
 						newChan := *ch
 						newChan.UpdaterID = args.UpdaterID
 						newChan.UpdatedAt = time.Now()
+						var history []repository.ChannelEventInput
 
 						// トピックが同じだった場合、トピックの引数自体を無効化
 						if ch.Topic == args.Topic.V {
 							args.Topic = optional.New("", false)
 						}
 						if args.Topic.Valid {
-							repo.EXPECT().
-								RecordChannelEvent(gomock.Any(), c.ID, model.ChannelEventTopicChanged, model.ChannelEventDetail{
-									"userId": args.UpdaterID,
-									"before": ch.Topic,
-									"after":  args.Topic.V,
-								}, gomock.Any()).
-								Return(nil).
-								Times(1)
+							history = append(history, repository.ChannelEventInput{ChannelID: c.ID, EventType: model.ChannelEventTopicChanged, Detail: model.ChannelEventDetail{
+								"userId": args.UpdaterID,
+								"before": ch.Topic,
+								"after":  args.Topic.V,
+							}})
 							newChan.Topic = args.Topic.V
 						}
 						if args.Visibility.Valid && ch.IsVisible != args.Visibility.V {
-							repo.EXPECT().
-								RecordChannelEvent(gomock.Any(), c.ID, model.ChannelEventVisibilityChanged, model.ChannelEventDetail{
-									"userId":     args.UpdaterID,
-									"visibility": args.Visibility.V,
-								}, gomock.Any()).
-								Return(nil).
-								Times(1)
+							history = append(history, repository.ChannelEventInput{ChannelID: c.ID, EventType: model.ChannelEventVisibilityChanged, Detail: model.ChannelEventDetail{
+								"userId":     args.UpdaterID,
+								"visibility": args.Visibility.V,
+							}})
 							newChan.IsVisible = args.Visibility.V
 						}
 						if args.ForcedNotification.Valid && ch.IsForced != args.ForcedNotification.V {
-							repo.EXPECT().
-								RecordChannelEvent(gomock.Any(), c.ID, model.ChannelEventForcedNotificationChanged, model.ChannelEventDetail{
-									"userId": args.UpdaterID,
-									"force":  args.ForcedNotification.V,
-								}, gomock.Any()).
-								Return(nil).
-								Times(1)
+							history = append(history, repository.ChannelEventInput{ChannelID: c.ID, EventType: model.ChannelEventForcedNotificationChanged, Detail: model.ChannelEventDetail{
+								"userId": args.UpdaterID,
+								"force":  args.ForcedNotification.V,
+							}})
 							newChan.IsForced = args.ForcedNotification.V
 						}
 						if args.Name.Valid {
-							repo.EXPECT().
-								RecordChannelEvent(gomock.Any(), c.ID, model.ChannelEventNameChanged, model.ChannelEventDetail{
-									"userId": args.UpdaterID,
-									"before": ch.Name,
-									"after":  args.Name.V,
-								}, gomock.Any()).
-								Return(nil).
-								Times(1)
+							history = append(history, repository.ChannelEventInput{ChannelID: c.ID, EventType: model.ChannelEventNameChanged, Detail: model.ChannelEventDetail{
+								"userId": args.UpdaterID,
+								"before": ch.Name,
+								"after":  args.Name.V,
+							}})
 							newChan.Name = args.Name.V
 						}
 						if args.Parent.Valid {
-							repo.EXPECT().
-								RecordChannelEvent(gomock.Any(), c.ID, model.ChannelEventParentChanged, model.ChannelEventDetail{
-									"userId": args.UpdaterID,
-									"before": ch.ParentID,
-									"after":  args.Parent.V,
-								}, gomock.Any()).
-								Return(nil).
-								Times(1)
+							history = append(history, repository.ChannelEventInput{ChannelID: c.ID, EventType: model.ChannelEventParentChanged, Detail: model.ChannelEventDetail{
+								"userId": args.UpdaterID,
+								"before": ch.ParentID,
+								"after":  args.Parent.V,
+							}})
 							newChan.ParentID = args.Parent.V
 						}
 
+						if len(history) > 0 {
+							repo.EXPECT().RecordChannelEvents(gomock.Any(), gomock.InAnyOrder(history)).Return(nil)
+						}
 						repo.EXPECT().
 							UpdateChannel(gomock.Any(), c.ID, repository.UpdateChannelArgs(args)).
 							Return(&newChan, nil).
 							Times(1)
 
 						err = cm.UpdateChannel(context.TODO(), c.ID, args)
-						cm.Wait()
 						if assert.NoError(t, err) {
 							v, err := cm.GetChannel(context.TODO(), c.ID)
 							require.NoError(t, err)
@@ -1583,11 +1570,12 @@ func TestUsecase_UpdateChannel(t *testing.T) {
 				IsVisible: true,
 			}, nil)
 		repo.EXPECT().
-			RecordChannelEvent(gomock.Any(), cA, model.ChannelEventTopicChanged, gomock.Any(), gomock.Any()).
+			RecordChannelEvents(gomock.Any(), []repository.ChannelEventInput{
+				{ChannelID: cA, EventType: model.ChannelEventTopicChanged, Detail: model.ChannelEventDetail{"userId": uuid.Nil, "before": "", "after": args.Topic.V}},
+			}).
 			Return(nil)
 
 		err := cm.UpdateChannel(context.TODO(), cA, args)
-		cm.Wait()
 		require.NoError(t, err)
 
 		ch, err := cm.GetChannel(context.TODO(), cA)
@@ -1596,6 +1584,72 @@ func TestUsecase_UpdateChannel(t *testing.T) {
 		assert.EqualValues(t, 1, ch.VisibleThreadCount)
 		assert.EqualValues(t, 2, ch.TotalThreadCount)
 	})
+}
+
+func TestVisibilityHistoryWithDelayedPublish(t *testing.T) {
+	t.Run("channel", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			repo := mock_repository.NewMockChannelRepository(gomock.NewController(t))
+			hidden := &model.Channel{ID: cAD, ParentID: cA, Type: model.ChannelTypePublic}
+			visible := &model.Channel{ID: cAD, ParentID: cA, Type: model.ChannelTypePublic, IsVisible: true}
+			repo.EXPECT().ArchiveChannels(gomock.Any(), []uuid.UUID{cAD}).Return([]*model.Channel{hidden}, nil)
+			repo.EXPECT().UpdateChannel(gomock.Any(), cAD, repository.UpdateChannelArgs{Visibility: optional.From(false)}).Return(hidden, nil)
+			repo.EXPECT().UpdateChannel(gomock.Any(), cAD, repository.UpdateChannelArgs{Visibility: optional.From(true)}).Return(visible, nil)
+			checkVisibilityHistory(t, repo, visible, func(cm *usecase, visible bool) error {
+				return cm.UpdateChannel(t.Context(), cAD, UpdateChannelArgs{Visibility: optional.From(visible)})
+			})
+		})
+	})
+
+	t.Run("thread", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			repo := mock_repository.NewMockChannelRepository(gomock.NewController(t))
+			hidden := &model.Channel{ID: cEKL, ParentID: cEK, Type: model.ChannelTypeThread}
+			visible := &model.Channel{ID: cEKL, ParentID: cEK, Type: model.ChannelTypeThread, IsVisible: true}
+			repo.EXPECT().GetChannel(gomock.Any(), cEK).Return(&model.Channel{ID: cEK, Type: model.ChannelTypePublic, IsVisible: true}, nil).Times(2)
+			gomock.InOrder(
+				repo.EXPECT().GetChannelForUpdate(gomock.Any(), cEKL).Return(visible, nil),
+				repo.EXPECT().UpdateThread(gomock.Any(), cEKL, repository.UpdateThreadArgs{Visibility: optional.From(false)}).Return(&model.Thread{Channel: hidden}, nil),
+				repo.EXPECT().GetChannelForUpdate(gomock.Any(), cEKL).Return(hidden, nil),
+				repo.EXPECT().UpdateThread(gomock.Any(), cEKL, repository.UpdateThreadArgs{Visibility: optional.From(true)}).Return(&model.Thread{Channel: visible}, nil),
+			)
+			checkVisibilityHistory(t, repo, visible, func(cm *usecase, visible bool) error {
+				return cm.UpdateThread(t.Context(), cEKL, UpdateThreadArgs{Visibility: optional.From(visible)})
+			})
+		})
+	})
+}
+
+func checkVisibilityHistory(t *testing.T, repo *mock_repository.MockChannelRepository, ch *model.Channel, update func(*usecase, bool) error) {
+	t.Helper()
+	cm := newTestUsecase(t, repo)
+	if ch.IsThread() {
+		cm.tree.addThread(ch.ParentID)
+	}
+	// 同じ Tree を使い、アーカイブ側の通知だけをブロックする。
+	delayed := &usecase{resolver: cm.resolver, tx: cm.tx, logger: cm.logger, hub: hub.New()}
+	sub := delayed.hub.Subscribe(0, event.ChannelUpdated, event.ThreadUpdated)
+	var visibility []bool
+	repo.EXPECT().RecordChannelEvents(gomock.Any(), gomock.Any()).
+		Do(func(_ context.Context, history []repository.ChannelEventInput) {
+			for _, entry := range history {
+				assert.Equal(t, ch.ID, entry.ChannelID)
+				assert.Equal(t, model.ChannelEventVisibilityChanged, entry.EventType)
+				visibility = append(visibility, entry.Detail["visibility"].(bool))
+			}
+		}).Times(2)
+
+	done := make(chan error, 1)
+	go func() { done <- update(delayed, false) }()
+	synctest.Wait()
+	require.Empty(t, done)
+	require.True(t, cm.tree.mu.TryLock(), "publish must not hold the tree lock")
+	cm.tree.mu.Unlock()
+	require.Equal(t, []bool{false}, visibility)
+	require.NoError(t, update(cm, true))
+	require.Equal(t, []bool{false, true}, visibility)
+	<-sub.Receiver
+	require.NoError(t, <-done)
 }
 
 func TestUsecase_UpdateThread(t *testing.T) {
@@ -1616,7 +1670,6 @@ func TestUsecase_UpdateThread(t *testing.T) {
 			repo.EXPECT().GetChannelForUpdate(gomock.Any(), cEKL).Return(thread, nil)
 			require.NoError(t, cm.UpdateThread(t.Context(), cEKL, args))
 		}
-		cm.Wait()
 	})
 
 	t.Run("thread not found", func(t *testing.T) {
@@ -1730,12 +1783,14 @@ func TestUsecase_UpdateThread(t *testing.T) {
 			UpdateThread(gomock.Any(), cEKL, repository.UpdateThreadArgs(args)).
 			Return(&model.Thread{Channel: &updated}, nil)
 		repo.EXPECT().
-			RecordChannelEvent(gomock.Any(), cEKL, gomock.Any(), gomock.Any(), gomock.Any()).
+			RecordChannelEvents(gomock.Any(), gomock.InAnyOrder([]repository.ChannelEventInput{
+				{ChannelID: cEKL, EventType: model.ChannelEventNameChanged, Detail: model.ChannelEventDetail{"userId": args.UpdaterID, "before": thread.Name, "after": args.Name.V}},
+				{ChannelID: cEKL, EventType: model.ChannelEventVisibilityChanged, Detail: model.ChannelEventDetail{"userId": args.UpdaterID, "visibility": args.Visibility.V}},
+			})).
 			Return(nil).
-			AnyTimes()
+			Times(1)
 
 		err = cm.UpdateThread(context.Background(), cEKL, args)
-		cm.Wait()
 		require.NoError(t, err)
 		assertCachedThreadCounts(t, cm.tree, cEK, 1, 2)
 	})
@@ -1796,12 +1851,14 @@ func TestUsecase_UpdateThread(t *testing.T) {
 			UpdateThread(gomock.Any(), cEKL, repository.UpdateThreadArgs(args)).
 			Return(&model.Thread{Channel: &updated}, nil)
 		repo.EXPECT().
-			RecordChannelEvent(gomock.Any(), cEKL, gomock.Any(), gomock.Any(), gomock.Any()).
+			RecordChannelEvents(gomock.Any(), gomock.InAnyOrder([]repository.ChannelEventInput{
+				{ChannelID: cEKL, EventType: model.ChannelEventNameChanged, Detail: model.ChannelEventDetail{"userId": args.UpdaterID, "before": thread.Name, "after": args.Name.V}},
+				{ChannelID: cEKL, EventType: model.ChannelEventVisibilityChanged, Detail: model.ChannelEventDetail{"userId": args.UpdaterID, "visibility": args.Visibility.V}},
+			})).
 			Return(nil).
-			AnyTimes()
+			Times(1)
 
 		err = cm.UpdateThread(context.Background(), cEKL, args)
-		cm.Wait()
 		require.NoError(t, err)
 		assertCachedThreadCounts(t, cm.tree, cEK, 0, 2)
 	})
@@ -1862,12 +1919,13 @@ func TestUsecase_UpdateThread(t *testing.T) {
 			UpdateThread(gomock.Any(), cEKL, repository.UpdateThreadArgs(args)).
 			Return(&model.Thread{Channel: &updated}, nil)
 		repo.EXPECT().
-			RecordChannelEvent(gomock.Any(), cEKL, gomock.Any(), gomock.Any(), gomock.Any()).
+			RecordChannelEvents(gomock.Any(), gomock.InAnyOrder([]repository.ChannelEventInput{
+				{ChannelID: cEKL, EventType: model.ChannelEventNameChanged, Detail: model.ChannelEventDetail{"userId": args.UpdaterID, "before": thread.Name, "after": args.Name.V}},
+			})).
 			Return(nil).
-			AnyTimes()
+			Times(1)
 
 		err = cm.UpdateThread(context.Background(), cEKL, args)
-		cm.Wait()
 		require.NoError(t, err)
 		assertCachedThreadCounts(t, cm.tree, cEK, 0, 2)
 	})
@@ -1902,7 +1960,9 @@ func TestUsecase_UpdateThread(t *testing.T) {
 				return &model.Thread{Channel: &thread}, nil
 			})
 		repo.EXPECT().
-			RecordChannelEvent(gomock.Any(), cEKL, model.ChannelEventVisibilityChanged, gomock.Any(), gomock.Any()).
+			RecordChannelEvents(gomock.Any(), []repository.ChannelEventInput{
+				{ChannelID: cEKL, EventType: model.ChannelEventVisibilityChanged, Detail: model.ChannelEventDetail{"userId": uuid.Nil, "visibility": false}},
+			}).
 			Return(nil).
 			Times(1)
 
@@ -1915,7 +1975,6 @@ func TestUsecase_UpdateThread(t *testing.T) {
 		}
 		firstErr := <-results
 		secondErr := <-results
-		cm.Wait()
 		require.NoError(t, firstErr)
 		require.NoError(t, secondErr)
 		assertCachedThreadCounts(t, cm.tree, cEK, 0, 2)
@@ -1964,10 +2023,12 @@ func TestUsecase_SetChannelSubscription(t *testing.T) {
 			cm := newTestUsecase(t, repo)
 			repo.EXPECT().ChangeChannelSubscription(gomock.Any(), cA, repository.ChangeChannelSubscriptionArgs{Subscription: map[uuid.UUID]model.ChannelSubscribeLevel{uid: tc.level}}).Return(tc.on, tc.off, tc.err)
 			if len(tc.on)+len(tc.off) > 0 {
-				repo.EXPECT().RecordChannelEvent(gomock.Any(), cA, model.ChannelEventSubscribersChanged, model.ChannelEventDetail{"userId": uid, "on": tc.on, "off": tc.off}, gomock.Any()).Return(nil)
+				repo.EXPECT().RecordChannelEvents(gomock.Any(), []repository.ChannelEventInput{{
+					ChannelID: cA, EventType: model.ChannelEventSubscribersChanged,
+					Detail: model.ChannelEventDetail{"userId": uid, "on": tc.on, "off": tc.off},
+				}}).Return(nil)
 			}
 			require.ErrorIs(t, cm.SetChannelSubscription(t.Context(), uid, cA, tc.level), tc.err)
-			cm.Wait()
 		})
 	}
 }
@@ -2058,17 +2119,17 @@ func TestUsecase_ArchiveChannel(t *testing.T) {
 			ArchiveChannels(gomock.Any(), gomock.InAnyOrder([]uuid.UUID{cA, cAB, cABB, cABBC, cABC, cABCD, cABCE, cABF, cABFA, cAD})).
 			Return(append(expects, archivedThreads...), nil).
 			Times(1)
-		repo.EXPECT().
-			RecordChannelEvent(gomock.Any(), gomock.Any(), model.ChannelEventVisibilityChanged, gomock.Any(), gomock.Any()).
-			Return(nil).
-			Times(len(expects) + len(archivedThreads))
+		var history []repository.ChannelEventInput
+		for _, ch := range append(expects, archivedThreads...) {
+			history = append(history, repository.ChannelEventInput{ChannelID: ch.ID, EventType: model.ChannelEventVisibilityChanged, Detail: model.ChannelEventDetail{"userId": uuid.Nil, "visibility": false}})
+		}
+		repo.EXPECT().RecordChannelEvents(gomock.Any(), gomock.InAnyOrder(history)).Return(nil)
 		for _, ch := range archivedThreads {
 			repo.EXPECT().GetThread(gomock.Any(), ch.ID).Return(&model.Thread{ChannelID: ch.ID}, nil)
 		}
 
 		repo.EXPECT().UpdateChannel(gomock.Any(), cA, repository.UpdateChannelArgs{Visibility: optional.From(false)}).Return(expects[0], nil)
 		err := cm.UpdateChannel(context.TODO(), cA, UpdateChannelArgs{Visibility: optional.From(false)})
-		cm.Wait()
 		if assert.NoError(t, err) {
 			for _, expect := range expects {
 				assert.True(t, cm.tree.isArchivedChannel(expect.ID))
@@ -2132,12 +2193,13 @@ func TestUsecase_UnarchiveChannel(t *testing.T) {
 			Return(&model.Channel{ID: cABB, Name: "b", ParentID: cAB, Topic: "", IsForced: false, Type: model.ChannelTypePublic, IsVisible: true}, nil).
 			Times(1)
 		repo.EXPECT().
-			RecordChannelEvent(gomock.Any(), gomock.Any(), model.ChannelEventVisibilityChanged, gomock.Any(), gomock.Any()).
+			RecordChannelEvents(gomock.Any(), []repository.ChannelEventInput{
+				{ChannelID: cABB, EventType: model.ChannelEventVisibilityChanged, Detail: model.ChannelEventDetail{"userId": uuid.Nil, "visibility": true}},
+			}).
 			Return(nil).
 			Times(1)
 
 		err := cm.UpdateChannel(context.TODO(), cABB, UpdateChannelArgs{Visibility: optional.From(true)})
-		cm.Wait()
 		if assert.NoError(t, err) {
 			assert.False(t, cm.tree.isArchivedChannel(cABB))
 			assert.True(t, cm.tree.isArchivedChannel(cABBC))
@@ -2637,11 +2699,13 @@ func TestUsecase_SetChannelSubscribers(t *testing.T) {
 		args := repository.ChangeChannelSubscriptionArgs{Subscription: map[uuid.UUID]model.ChannelSubscribeLevel{added: model.ChannelSubscribeLevelMarkAndNotify}, KeepOffLevel: true, Replace: true}
 
 		repo.EXPECT().ChangeChannelSubscription(gomock.Any(), cA, args).Return([]uuid.UUID{added}, []uuid.UUID{removed}, nil)
-		repo.EXPECT().RecordChannelEvent(gomock.Any(), cA, model.ChannelEventSubscribersChanged, model.ChannelEventDetail{"userId": updater, "on": []uuid.UUID{added}, "off": []uuid.UUID{removed}}, gomock.Any()).Return(nil)
+		repo.EXPECT().RecordChannelEvents(gomock.Any(), []repository.ChannelEventInput{{
+			ChannelID: cA, EventType: model.ChannelEventSubscribersChanged,
+			Detail: model.ChannelEventDetail{"userId": updater, "on": []uuid.UUID{added}, "off": []uuid.UUID{removed}},
+		}}).Return(nil)
 
 		err := cm.SetChannelSubscribers(context.Background(), cA, []uuid.UUID{added}, updater)
 		require.NoError(t, err)
-		cm.Wait()
 	})
 
 	t.Run("Thread channel", func(t *testing.T) {
@@ -2656,11 +2720,13 @@ func TestUsecase_SetChannelSubscribers(t *testing.T) {
 
 		repo.EXPECT().GetChannel(gomock.Any(), cEKL).Return(&model.Channel{ID: cEKL, Type: model.ChannelTypeThread}, nil)
 		repo.EXPECT().ChangeThreadSubscription(gomock.Any(), cEKL, args).Return([]uuid.UUID{added}, []uuid.UUID{removed}, []uuid.UUID{added, removed}, nil)
-		repo.EXPECT().RecordChannelEvent(gomock.Any(), cEKL, model.ChannelEventSubscribersChanged, model.ChannelEventDetail{"userId": updater, "on": []uuid.UUID{added}, "off": []uuid.UUID{removed}}, gomock.Any()).Return(nil)
+		repo.EXPECT().RecordChannelEvents(gomock.Any(), []repository.ChannelEventInput{{
+			ChannelID: cEKL, EventType: model.ChannelEventSubscribersChanged,
+			Detail: model.ChannelEventDetail{"userId": updater, "on": []uuid.UUID{added}, "off": []uuid.UUID{removed}},
+		}}).Return(nil)
 
 		err := cm.SetChannelSubscribers(context.Background(), cEKL, []uuid.UUID{added}, updater)
 		require.NoError(t, err)
-		cm.Wait()
 	})
 
 	t.Run("Not Found", func(t *testing.T) {
@@ -2727,11 +2793,13 @@ func TestUsecase_EditChannelSubscribers(t *testing.T) {
 		args := repository.ChangeChannelSubscriptionArgs{Subscription: map[uuid.UUID]model.ChannelSubscribeLevel{added: model.ChannelSubscribeLevelMarkAndNotify, removed: model.ChannelSubscribeLevelNone}, KeepOffLevel: true}
 
 		repo.EXPECT().ChangeChannelSubscription(gomock.Any(), cA, args).Return([]uuid.UUID{added}, []uuid.UUID{removed}, nil)
-		repo.EXPECT().RecordChannelEvent(gomock.Any(), cA, model.ChannelEventSubscribersChanged, model.ChannelEventDetail{"userId": updater, "on": []uuid.UUID{added}, "off": []uuid.UUID{removed}}, gomock.Any()).Return(nil)
+		repo.EXPECT().RecordChannelEvents(gomock.Any(), []repository.ChannelEventInput{{
+			ChannelID: cA, EventType: model.ChannelEventSubscribersChanged,
+			Detail: model.ChannelEventDetail{"userId": updater, "on": []uuid.UUID{added}, "off": []uuid.UUID{removed}},
+		}}).Return(nil)
 
 		err := cm.EditChannelSubscribers(context.Background(), cA, []uuid.UUID{added, unchanged, added}, []uuid.UUID{removed, unchanged, removed}, updater)
 		require.NoError(t, err)
-		cm.Wait()
 	})
 
 	t.Run("Thread channel", func(t *testing.T) {
@@ -2747,11 +2815,13 @@ func TestUsecase_EditChannelSubscribers(t *testing.T) {
 
 		repo.EXPECT().GetChannel(gomock.Any(), cEKL).Return(&model.Channel{ID: cEKL, Type: model.ChannelTypeThread}, nil)
 		repo.EXPECT().ChangeThreadSubscription(gomock.Any(), cEKL, args).Return([]uuid.UUID{added}, []uuid.UUID{removed}, []uuid.UUID{added, removed}, nil)
-		repo.EXPECT().RecordChannelEvent(gomock.Any(), cEKL, model.ChannelEventSubscribersChanged, model.ChannelEventDetail{"userId": updater, "on": []uuid.UUID{added}, "off": []uuid.UUID{removed}}, gomock.Any()).Return(nil)
+		repo.EXPECT().RecordChannelEvents(gomock.Any(), []repository.ChannelEventInput{{
+			ChannelID: cEKL, EventType: model.ChannelEventSubscribersChanged,
+			Detail: model.ChannelEventDetail{"userId": updater, "on": []uuid.UUID{added}, "off": []uuid.UUID{removed}},
+		}}).Return(nil)
 
 		err := cm.EditChannelSubscribers(context.Background(), cEKL, []uuid.UUID{added, unchanged, added}, []uuid.UUID{removed, unchanged, removed}, updater)
 		require.NoError(t, err)
-		cm.Wait()
 	})
 
 	t.Run("Not Found", func(t *testing.T) {

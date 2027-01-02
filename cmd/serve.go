@@ -274,15 +274,5 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		s.L.Info("FCM shutdown")
 		return nil
 	})
-	eg.Go(func() error {
-		s.SS.ChannelUsecase.Wait()
-		s.L.Info("Channel history writes completed")
-		return nil
-	})
-	eg.Go(func() error {
-		s.SS.MessageUsecase.Wait()
-		s.L.Info("Message history writes completed")
-		return nil
-	})
 	return eg.Wait()
 }

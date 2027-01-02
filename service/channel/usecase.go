@@ -122,7 +122,4 @@ type Usecase interface {
 	IsChannelAccessibleToUser(ctx context.Context, userID, channelID uuid.UUID) (bool, error)
 	IsPublicChannel(ctx context.Context, id uuid.UUID) bool
 	IsThreadChannel(ctx context.Context, id uuid.UUID) (bool, error)
-
-	// Wait チャンネル履歴の記録完了を待ちます
-	Wait()
 }

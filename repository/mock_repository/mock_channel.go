@@ -7,7 +7,6 @@ package mock_repository
 import (
 	context "context"
 	reflect "reflect"
-	time "time"
 
 	uuid "github.com/gofrs/uuid"
 	gomock "github.com/golang/mock/gomock"
@@ -418,18 +417,18 @@ func (mr *MockChannelRepositoryMockRecorder) IsChildPresent(ctx, name, parent in
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "IsChildPresent", reflect.TypeOf((*MockChannelRepository)(nil).IsChildPresent), ctx, name, parent)
 }
 
-// RecordChannelEvent mocks base method.
-func (m *MockChannelRepository) RecordChannelEvent(ctx context.Context, channelID uuid.UUID, eventType model.ChannelEventType, detail model.ChannelEventDetail, datetime time.Time) error {
+// RecordChannelEvents mocks base method.
+func (m *MockChannelRepository) RecordChannelEvents(ctx context.Context, events []repository.ChannelEventInput) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "RecordChannelEvent", ctx, channelID, eventType, detail, datetime)
+	ret := m.ctrl.Call(m, "RecordChannelEvents", ctx, events)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
-// RecordChannelEvent indicates an expected call of RecordChannelEvent.
-func (mr *MockChannelRepositoryMockRecorder) RecordChannelEvent(ctx, channelID, eventType, detail, datetime interface{}) *gomock.Call {
+// RecordChannelEvents indicates an expected call of RecordChannelEvents.
+func (mr *MockChannelRepositoryMockRecorder) RecordChannelEvents(ctx, events interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RecordChannelEvent", reflect.TypeOf((*MockChannelRepository)(nil).RecordChannelEvent), ctx, channelID, eventType, detail, datetime)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RecordChannelEvents", reflect.TypeOf((*MockChannelRepository)(nil).RecordChannelEvents), ctx, events)
 }
 
 // SetThreadSubscription mocks base method.

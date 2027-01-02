@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"sync"
-	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/leandro-lugaresi/hub"
@@ -26,10 +24,9 @@ var pubChannelRootUUID = uuid.Nil
 
 type usecase struct {
 	resolver
-	tx      repository.TxManager
-	hub     *hub.Hub
-	logger  *zap.Logger
-	history sync.WaitGroup
+	tx     repository.TxManager
+	hub    *hub.Hub
+	logger *zap.Logger
 }
 
 func NewUsecase(repo repository.Repository, tx repository.TxManager, logger *zap.Logger, h *hub.Hub) (Usecase, error) {
@@ -105,7 +102,10 @@ func (m *usecase) CreatePublicChannel(ctx context.Context, name string, parent, 
 				IsForced:  false,
 				IsVisible: true,
 			})
-			return err
+			if err != nil || parent == pubChannelRootUUID {
+				return err
+			}
+			return m.recordChildCreated(ctx, ch)
 		})
 		if err != nil {
 			if errors.Is(err, repository.ErrAlreadyExists) {
@@ -120,15 +120,16 @@ func (m *usecase) CreatePublicChannel(ctx context.Context, name string, parent, 
 		return nil, err
 	}
 	event.Publish(m.hub, event.ChannelCreatedPayload{ChannelID: ch.ID, Channel: snapshotChannel(ch)})
-	if parent != pubChannelRootUUID {
-		// ロギング
-		m.recordChannelEvent(ch.ParentID, model.ChannelEventChildCreated, model.ChannelEventDetail{
-			"userId":    ch.CreatorID,
-			"channelId": ch.ID,
-		}, ch.CreatedAt)
-	}
 	m.logger.Info(fmt.Sprintf("channel #%s was created", m.tree.channelPath(ch.ID)), zap.Stringer("cid", ch.ID))
 	return ch, nil
+}
+
+func (m *usecase) recordChildCreated(ctx context.Context, ch *model.Channel) error {
+	return m.repo.RecordChannelEvents(ctx, []repository.ChannelEventInput{{
+		ChannelID: ch.ParentID,
+		EventType: model.ChannelEventChildCreated,
+		Detail:    model.ChannelEventDetail{"userId": ch.CreatorID, "channelId": ch.ID},
+	}})
 }
 
 // validateMove runs under the tree write lock, before starting the transaction.
@@ -166,31 +167,32 @@ func (m *usecase) validateMove(ch *model.Channel, args UpdateChannelArgs) error 
 	return nil
 }
 
-func channelChanges(ch *model.Channel, args UpdateChannelArgs) map[model.ChannelEventType]model.ChannelEventDetail {
-	records := map[model.ChannelEventType]model.ChannelEventDetail{}
+func channelChanges(ch *model.Channel, args UpdateChannelArgs) []repository.ChannelEventInput {
+	var records []repository.ChannelEventInput
+	add := func(kind model.ChannelEventType, detail model.ChannelEventDetail) {
+		records = append(records, repository.ChannelEventInput{ChannelID: ch.ID, EventType: kind, Detail: detail})
+	}
 	if args.Topic.Valid {
-		records[model.ChannelEventTopicChanged] = model.ChannelEventDetail{"userId": args.UpdaterID, "before": ch.Topic, "after": args.Topic.V}
+		add(model.ChannelEventTopicChanged, model.ChannelEventDetail{"userId": args.UpdaterID, "before": ch.Topic, "after": args.Topic.V})
 	}
 	if args.Name.Valid {
-		records[model.ChannelEventNameChanged] = model.ChannelEventDetail{"userId": args.UpdaterID, "before": ch.Name, "after": args.Name.V}
+		add(model.ChannelEventNameChanged, model.ChannelEventDetail{"userId": args.UpdaterID, "before": ch.Name, "after": args.Name.V})
 	}
 	if args.Parent.Valid {
-		records[model.ChannelEventParentChanged] = model.ChannelEventDetail{"userId": args.UpdaterID, "before": ch.ParentID, "after": args.Parent.V}
+		add(model.ChannelEventParentChanged, model.ChannelEventDetail{"userId": args.UpdaterID, "before": ch.ParentID, "after": args.Parent.V})
 	}
 	if args.ForcedNotification.Valid && ch.IsForced != args.ForcedNotification.V {
-		records[model.ChannelEventForcedNotificationChanged] = model.ChannelEventDetail{"userId": args.UpdaterID, "force": args.ForcedNotification.V}
+		add(model.ChannelEventForcedNotificationChanged, model.ChannelEventDetail{"userId": args.UpdaterID, "force": args.ForcedNotification.V})
 	}
 	// Archive history includes descendants and is based on the rows actually changed.
 	if args.Visibility.Valid && args.Visibility.V && !ch.IsVisible {
-		records[model.ChannelEventVisibilityChanged] = model.ChannelEventDetail{"userId": args.UpdaterID, "visibility": true}
+		add(model.ChannelEventVisibilityChanged, model.ChannelEventDetail{"userId": args.UpdaterID, "visibility": true})
 	}
 	return records
 }
 
 func (m *usecase) UpdateChannel(ctx context.Context, id uuid.UUID, args UpdateChannelArgs) error {
 	var updates []event.Payload
-	var archived []*model.Channel
-	var history map[model.ChannelEventType]model.ChannelEventDetail
 	err := m.withTreeWrite(func() error {
 		ch, err := m.getChannel(ctx, id)
 		if err != nil {
@@ -218,7 +220,7 @@ func (m *usecase) UpdateChannel(ctx context.Context, id uuid.UUID, args UpdateCh
 		}
 
 		archive := args.Visibility.Valid && !args.Visibility.V
-		history = channelChanges(ch, args)
+		var archived []*model.Channel
 		// 親チャンネルを先頭に、変更された子とスレッドを続けて通知する。
 		updates = append(updates, event.ChannelUpdatedPayload{ChannelID: id, Private: ch.IsDMChannel()})
 		var targets []uuid.UUID
@@ -253,7 +255,18 @@ func (m *usecase) UpdateChannel(ctx context.Context, id uuid.UUID, args UpdateCh
 			if err != nil {
 				return fmt.Errorf("failed to UpdateChannel: %w", err)
 			}
-			return nil
+			history := channelChanges(ch, args)
+			for _, a := range archived {
+				history = append(history, repository.ChannelEventInput{
+					ChannelID: a.ID,
+					EventType: model.ChannelEventVisibilityChanged,
+					Detail:    model.ChannelEventDetail{"userId": args.UpdaterID, "visibility": false},
+				})
+			}
+			if len(history) == 0 {
+				return nil
+			}
+			return m.repo.RecordChannelEvents(ctx, history)
 		})
 		if err != nil {
 			return err
@@ -277,13 +290,6 @@ func (m *usecase) UpdateChannel(ctx context.Context, id uuid.UUID, args UpdateCh
 	}
 	for _, update := range updates {
 		event.Publish(m.hub, update)
-	}
-	now := time.Now()
-	for _, a := range archived {
-		m.recordChannelEvent(a.ID, model.ChannelEventVisibilityChanged, model.ChannelEventDetail{"userId": args.UpdaterID, "visibility": false}, now)
-	}
-	for kind, detail := range history {
-		m.recordChannelEvent(id, kind, detail, now)
 	}
 	return nil
 }
@@ -375,24 +381,6 @@ func (m *usecase) IsThreadChannel(ctx context.Context, id uuid.UUID) (bool, erro
 		return false, err
 	}
 	return ch.IsThread(), nil
-}
-
-func (m *usecase) Wait() {
-	m.history.Wait()
-}
-
-func (m *usecase) recordChannelEvent(channelID uuid.UUID, eventType model.ChannelEventType, detail model.ChannelEventDetail, datetime time.Time) {
-	m.history.Add(1)
-	go func() {
-		defer m.history.Done()
-
-		err := m.tx.WithinTransaction(context.Background(), func(ctx context.Context) error {
-			return m.repo.RecordChannelEvent(ctx, channelID, eventType, detail, datetime)
-		})
-		if err != nil {
-			m.logger.Warn("failed to record channel event", zap.Error(err), zap.Stringer("channelID", channelID), zap.Stringer("type", eventType), zap.Any("detail", detail), zap.Time("datetime", datetime))
-		}
-	}()
 }
 
 func (m *usecase) GetUserUnreadChannels(ctx context.Context, userID uuid.UUID) ([]*model.UserUnreadChannel, error) {

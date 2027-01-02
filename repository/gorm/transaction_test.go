@@ -184,7 +184,7 @@ func TestDeleteMessageSeesConcurrentCommit(t *testing.T) {
 	// target, but before DeleteMessage locks the channel's latest row.
 	deleteWith := func(t *testing.T, id uuid.UUID, beforeDelete func()) {
 		t.Helper()
-		mm := message.NewUsecase(interleavedDelete{r, beforeDelete}, NewTxManager(r.db), zap.NewNop(), r.hub)
+		mm := message.NewUsecase(interleavedDelete{r, beforeDelete}, NewTxManager(r.db), r.hub)
 		sub := r.hub.Subscribe(2, event.MessageDeleted)
 		defer r.hub.Unsubscribe(sub)
 		require.NoError(t, mm.Delete(t.Context(), id))
@@ -250,7 +250,7 @@ func TestFirstDMPostRollback(t *testing.T) {
 	r := isolatedEvents(t)
 	from, to := mustMakeUser(t, r, rand, false).GetID(), mustMakeUser(t, r, rand, false).GetID()
 	failed := &failingDMPost{Repository: r}
-	mm := message.NewUsecase(failed, NewTxManager(r.db), zap.NewNop(), r.hub)
+	mm := message.NewUsecase(failed, NewTxManager(r.db), r.hub)
 	sub := r.hub.Subscribe(4, event.ChannelCreated, event.MessageCreated)
 	_, err := mm.CreateDM(ctx, from, to, "first")
 	require.ErrorIs(t, err, assert.AnError)
@@ -305,7 +305,7 @@ func TestDMPairConflictRetriesInNewTransaction(t *testing.T) {
 	r := isolatedEvents(t)
 	from, to := mustMakeUser(t, r, rand, false).GetID(), mustMakeUser(t, r, rand, false).GetID()
 	competing := &competingDM{Repository: r, winner: channelsForTest(t, r)}
-	mm := message.NewUsecase(competing, NewTxManager(r.db), zap.NewNop(), r.hub)
+	mm := message.NewUsecase(competing, NewTxManager(r.db), r.hub)
 	sub := r.hub.Subscribe(4, event.ChannelCreated, event.MessageCreated)
 	msg, err := mm.CreateDM(t.Context(), from, to, "first")
 	require.NoError(t, err)
@@ -382,7 +382,6 @@ func TestThreadInitialSubscriptionAfterConcurrentDefault(t *testing.T) {
 	gate := afterMessageLock{r, make(chan struct{}), make(chan struct{})}
 	cm, err := channel.NewUsecase(gate, NewTxManager(r.db), zap.NewNop(), r.hub)
 	require.NoError(t, err)
-	defer cm.Wait()
 	var th *model.Thread
 	done := make(chan error, 1)
 	err = writes(r).run(ctx, func(txCtx context.Context) error {
@@ -422,7 +421,7 @@ func TestConcurrentPinsAtLimit(t *testing.T) {
 		mustMakePin(t, r, mustMakeMessage(t, r, uid, ch.ID).ID, uid)
 	}
 	gate := afterMessageLock{r, make(chan struct{}), make(chan struct{})}
-	mm := message.NewUsecase(gate, NewTxManager(r.db), zap.NewNop(), r.hub)
+	mm := message.NewUsecase(gate, NewTxManager(r.db), r.hub)
 	done := make(chan error, 2)
 	for range 2 {
 		msg := mustMakeMessage(t, r, uid, ch.ID)
@@ -441,7 +440,6 @@ func TestConcurrentPinsAtLimit(t *testing.T) {
 	}
 	close(gate.resume)
 	assert.ElementsMatch(t, []error{nil, message.ErrPinLimitExceeded}, []error{<-done, <-done})
-	mm.Wait()
 	pins, err := r.GetPinnedMessageByChannelID(ctx, ch.ID)
 	require.NoError(t, err)
 	assert.Equal(t, message.PinLimit, len(pins))
@@ -495,7 +493,7 @@ func TestChannelAndMessageWritesRequireTransaction(t *testing.T) {
 		t.Helper()
 		require.ErrorIs(t, err, repository.ErrTxRequired)
 	}
-	check(r.RecordChannelEvent(ctx, id, model.ChannelEventPinAdded, nil, time.Now()))
+	check(r.RecordChannelEvents(ctx, []repository.ChannelEventInput{{ChannelID: id, EventType: model.ChannelEventPinAdded}}))
 	_, err := r.SetMessageUnreads(ctx, map[uuid.UUID]bool{id: true}, id)
 	check(err)
 	_, err = r.GetChannelForUpdate(ctx, id)
@@ -562,7 +560,7 @@ func TestDMRetryBound(t *testing.T) {
 			reject := &rejectedDM{Repository: r, err: tc.err}
 			cm, err := channel.NewUsecase(reject, tx, zap.NewNop(), r.hub)
 			require.NoError(t, err)
-			mm := message.NewUsecase(reject, tx, zap.NewNop(), r.hub)
+			mm := message.NewUsecase(reject, tx, r.hub)
 			sub := r.hub.Subscribe(4, event.ChannelCreated, event.MessageCreated)
 			a, b := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
 			for _, run := range []func() error{
@@ -655,7 +653,7 @@ func TestPostLocksChannelBeforeFirstThreadSnapshot(t *testing.T) {
 		_, err = other.Create(ctx, thread.ChannelID, uid, "first")
 		require.NoError(t, err)
 	}}
-	mm := message.NewUsecase(hook, NewTxManager(r.db), zap.NewNop(), r.hub)
+	mm := message.NewUsecase(hook, NewTxManager(r.db), r.hub)
 	_, err := mm.Create(ctx, thread.ChannelID, uid, "second")
 	require.NoError(t, err)
 	require.Len(t, sub.Receiver, 2)

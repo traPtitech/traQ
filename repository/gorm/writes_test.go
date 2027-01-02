@@ -28,13 +28,12 @@ func channelsForTest(t *testing.T, r repository.Repository) channel.Usecase {
 	t.Helper()
 	cm, err := channel.NewUsecase(r, NewTxManager(getDB(r)), zap.NewNop(), eventBus(t, r))
 	require.NoError(t, err)
-	t.Cleanup(cm.Wait)
 	return cm
 }
 
 func messagesForTest(t *testing.T, r repository.Repository) message.Usecase {
 	t.Helper()
-	mm := message.NewUsecase(r, NewTxManager(getDB(r)), zap.NewNop(), eventBus(t, r))
+	mm := message.NewUsecase(r, NewTxManager(getDB(r)), eventBus(t, r))
 	return mm
 }
 

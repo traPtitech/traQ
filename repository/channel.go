@@ -35,6 +35,13 @@ type UpdateThreadArgs struct {
 	Visibility optional.Of[bool]
 }
 
+// ChannelEventInput は履歴の内容。ID と記録時刻は保存時に決定する。
+type ChannelEventInput struct {
+	ChannelID uuid.UUID
+	EventType model.ChannelEventType
+	Detail    model.ChannelEventDetail
+}
+
 // ChannelEventsQuery GetChannelEvents用クエリ
 type ChannelEventsQuery struct {
 	Channel   uuid.UUID
@@ -178,8 +185,8 @@ type ChannelRepository interface {
 	//
 	// 存在しないチャンネルを指定した場合、ErrNotFoundを返します。
 	GetChannelStats(ctx context.Context, channelID uuid.UUID, excludeDeletedMessages bool) (*model.ChannelStats, error)
-	// RecordChannelEvent チャンネルイベントを記録します
-	RecordChannelEvent(ctx context.Context, channelID uuid.UUID, eventType model.ChannelEventType, detail model.ChannelEventDetail, datetime time.Time) error
+	// RecordChannelEvents は本体の更新と同じトランザクションで履歴を記録する。
+	RecordChannelEvents(ctx context.Context, events []ChannelEventInput) error
 	// IsChildPresent 指定した名前,親チャンネルに該当する子チャンネル(含スレッド)が存在するかを返します。
 	IsChildPresent(ctx context.Context, name string, parent uuid.UUID) (bool, error)
 }

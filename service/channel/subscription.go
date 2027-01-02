@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/gofrs/uuid"
 
@@ -110,7 +109,14 @@ func (m *usecase) changeSubscriptions(ctx context.Context, id uuid.UUID, args re
 			if err != nil {
 				return fmt.Errorf("failed to change channel subscribers: %w", err)
 			}
-			return nil
+			if len(on) == 0 && len(off) == 0 {
+				return nil
+			}
+			return m.repo.RecordChannelEvents(ctx, []repository.ChannelEventInput{{
+				ChannelID: id,
+				EventType: model.ChannelEventSubscribersChanged,
+				Detail:    model.ChannelEventDetail{"userId": updaterID, "on": on, "off": off},
+			}})
 		})
 	}()
 	if err != nil {
@@ -119,11 +125,8 @@ func (m *usecase) changeSubscriptions(ctx context.Context, id uuid.UUID, args re
 	if len(changed) > 0 {
 		event.Publish(m.hub, event.ThreadSubscribersChangedPayload{ChannelID: id, SubscriberIDs: changed})
 	}
-	if len(on) > 0 || len(off) > 0 {
-		if !thread {
-			event.Publish(m.hub, event.ChannelSubscribersChangedPayload{ChannelID: id, SubscriberIDs: append(on, off...)})
-		}
-		m.recordChannelEvent(id, model.ChannelEventSubscribersChanged, model.ChannelEventDetail{"userId": updaterID, "on": on, "off": off}, time.Now())
+	if !thread && (len(on) > 0 || len(off) > 0) {
+		event.Publish(m.hub, event.ChannelSubscribersChangedPayload{ChannelID: id, SubscriberIDs: append(on, off...)})
 	}
 	return nil
 }

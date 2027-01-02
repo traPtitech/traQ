@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	vd "github.com/go-ozzo/ozzo-validation/v4"
 	"github.com/gofrs/uuid"
@@ -84,7 +83,7 @@ func (m *usecase) CreateThreadChannel(ctx context.Context, name string, parentMe
 				}
 				return fmt.Errorf("failed to CreateThread: %w", err)
 			}
-			return nil
+			return m.recordChildCreated(ctx, result.Thread.Channel)
 		})
 		if err != nil {
 			return err
@@ -106,11 +105,6 @@ func (m *usecase) CreateThreadChannel(ctx context.Context, name string, parentMe
 		event.Publish(m.hub, event.ThreadSubscribersChangedPayload{ChannelID: ch.ID, SubscriberIDs: result.SubscriberIDs})
 	}
 
-	// ロギング
-	m.recordChannelEvent(ch.ParentID, model.ChannelEventChildCreated, model.ChannelEventDetail{
-		"userId":    ch.CreatorID,
-		"channelId": ch.ID,
-	}, ch.CreatedAt)
 	m.logger.Info("thread was created",
 		zap.Stringer("cid", ch.ID),
 		zap.String("name", ch.Name),
@@ -123,7 +117,6 @@ func (m *usecase) CreateThreadChannel(ctx context.Context, name string, parentMe
 
 func (m *usecase) UpdateThread(ctx context.Context, id uuid.UUID, args UpdateThreadArgs) error {
 	var thread *model.Thread
-	eventRecords := map[model.ChannelEventType]model.ChannelEventDetail{}
 	if args.Name.Valid {
 		if err := vd.Validate(args.Name.V, validator.ThreadNameRuleRequired...); err != nil {
 			return ErrInvalidChannelName
@@ -163,22 +156,23 @@ func (m *usecase) UpdateThread(ctx context.Context, id uuid.UUID, args UpdateThr
 				return ErrInvalidParentChannel
 			}
 
+			var history []repository.ChannelEventInput
 			if args.Visibility.Valid && ch.IsVisible != args.Visibility.V {
-				eventRecords[model.ChannelEventVisibilityChanged] = model.ChannelEventDetail{
+				history = append(history, repository.ChannelEventInput{ChannelID: id, EventType: model.ChannelEventVisibilityChanged, Detail: model.ChannelEventDetail{
 					"userId":     args.UpdaterID,
 					"visibility": args.Visibility.V,
-				}
+				}})
 			}
 
 			if args.Name.Valid && args.Name.V != ch.Name {
-				eventRecords[model.ChannelEventNameChanged] = model.ChannelEventDetail{
+				history = append(history, repository.ChannelEventInput{ChannelID: id, EventType: model.ChannelEventNameChanged, Detail: model.ChannelEventDetail{
 					"userId": args.UpdaterID,
 					"before": ch.Name,
 					"after":  args.Name.V,
-				}
+				}})
 			}
 
-			if len(eventRecords) == 0 {
+			if len(history) == 0 {
 				return nil
 			}
 
@@ -193,7 +187,7 @@ func (m *usecase) UpdateThread(ctx context.Context, id uuid.UUID, args UpdateThr
 			if err != nil {
 				return fmt.Errorf("failed to UpdateThread: %w", err)
 			}
-			return nil
+			return m.repo.RecordChannelEvents(ctx, history)
 		})
 		if err != nil || thread == nil {
 			return err
@@ -202,15 +196,10 @@ func (m *usecase) UpdateThread(ctx context.Context, id uuid.UUID, args UpdateThr
 		if thread.Channel.IsVisible != ch.IsVisible {
 			m.tree.updateThreadVisibility(ch.ParentID, thread.Channel.IsVisible)
 		}
-
 		return nil
 	})
 	if err == nil && thread != nil {
 		event.Publish(m.hub, event.ThreadUpdatedPayload{ChannelID: id, Thread: thread})
-		updated := time.Now()
-		for kind, detail := range eventRecords {
-			m.recordChannelEvent(id, kind, detail, updated)
-		}
 	}
 	return err
 }

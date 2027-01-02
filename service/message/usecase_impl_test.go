@@ -10,7 +10,6 @@ import (
 	"github.com/golang/mock/gomock"
 	"github.com/leandro-lugaresi/hub"
 	"github.com/stretchr/testify/assert"
-	"go.uber.org/zap"
 
 	"github.com/stretchr/testify/require"
 	"github.com/traPtitech/traQ/event"
@@ -23,7 +22,7 @@ import (
 
 func setupM(ctrl *gomock.Controller) (Usecase, *Repo) {
 	repo := NewMockRepo(ctrl)
-	m := NewUsecase(repo, testutils.TestTxManager{}, zap.NewNop(), hub.New())
+	m := NewUsecase(repo, testutils.TestTxManager{}, hub.New())
 	return m, repo
 }
 
@@ -609,7 +608,7 @@ func TestUsecase_RemoveStamps(t *testing.T) {
 			ctrl := gomock.NewController(t)
 
 			repo := NewMockRepo(ctrl)
-			m := NewUsecase(repo, testutils.TestTxManager{}, zap.NewNop(), hub.New())
+			m := NewUsecase(repo, testutils.TestTxManager{}, hub.New())
 			ctx := context.Background()
 
 			id := uuid.NewV3(uuid.Nil, "m1")

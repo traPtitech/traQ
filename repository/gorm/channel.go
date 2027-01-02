@@ -490,19 +490,28 @@ func (repo *Repository) GetChannelEvents(ctx context.Context, query repository.C
 	return events, false, err
 }
 
-// RecordChannelEvent implements ChannelRepository interface.
-func (repo *Repository) RecordChannelEvent(ctx context.Context, channelID uuid.UUID, eventType model.ChannelEventType, detail model.ChannelEventDetail, datetime time.Time) error {
+// RecordChannelEvents implements ChannelRepository interface.
+func (repo *Repository) RecordChannelEvents(ctx context.Context, events []repository.ChannelEventInput) error {
 	tx, err := repo.requireTx(ctx)
 	if err != nil {
 		return err
 	}
-	return tx.Create(&model.ChannelEvent{
-		EventID:   uuid.Must(uuid.NewV7()),
-		ChannelID: channelID,
-		EventType: eventType,
-		Detail:    detail,
-		DateTime:  datetime,
-	}).Error
+	if len(events) == 0 {
+		return nil
+	}
+	// 一括アーカイブを含む一度の変更には、更新ロックを保持している間に同じ時刻を付ける。
+	now := tx.NowFunc()
+	rows := make([]model.ChannelEvent, len(events))
+	for i, event := range events {
+		rows[i] = model.ChannelEvent{
+			EventID:   uuid.Must(uuid.NewV7()),
+			ChannelID: event.ChannelID,
+			EventType: event.EventType,
+			Detail:    event.Detail,
+			DateTime:  now,
+		}
+	}
+	return tx.CreateInBatches(rows, 500).Error
 }
 
 // GetChannelStats implements ChannelRepository interface.

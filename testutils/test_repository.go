@@ -1614,7 +1614,7 @@ func (repo *TestRepository) GetWebhooksByCreator(_ context.Context, creatorID uu
 	return arr, nil
 }
 
-func (repo *TestRepository) RecordChannelEvent(_ context.Context, _ uuid.UUID, _ model.ChannelEventType, _ model.ChannelEventDetail, _ time.Time) error {
+func (repo *TestRepository) RecordChannelEvents(context.Context, []repository.ChannelEventInput) error {
 	return nil
 }
 

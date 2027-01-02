@@ -213,8 +213,6 @@ func seedCommand() *cobra.Command {
 				return fmt.Errorf("failed to initialize channel usecase: %w", err)
 			}
 
-			defer cm.Wait()
-
 			// #general チャンネル作成
 			if ch, err := cm.CreatePublicChannel(ctx, "general", uuid.Nil, uuid.Nil); err != nil {
 				logger.Warn("failed to create #general (may already exist)", zap.Error(err))
