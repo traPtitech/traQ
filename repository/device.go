@@ -10,7 +10,7 @@ import (
 
 // DeviceRepository FCMデバイスリポジトリ
 type DeviceRepository interface {
-	// RegisterDevice FCMデバイスを登録します
+	// RegisterDevice トランザクション内でFCMデバイスを登録します
 	//
 	// 成功した、或いは既に登録されていた場合にnilを返します。
 	// 引数にuuid.Nilを指定した場合、ErrNilIDを返します。

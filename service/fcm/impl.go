@@ -11,7 +11,6 @@ import (
 	"go.uber.org/zap"
 	"google.golang.org/api/option"
 
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/service/counter"
 	"github.com/traPtitech/traQ/service/variable"
 	"github.com/traPtitech/traQ/utils/set"
@@ -19,7 +18,7 @@ import (
 
 type clientImpl struct {
 	c             *messaging.Client
-	repo          repository.Repository
+	devices       *DeviceUsecase
 	logger        *zap.Logger
 	unreadCounter counter.UnreadMessageCounter
 	queue         chan []*messaging.Message
@@ -27,12 +26,12 @@ type clientImpl struct {
 }
 
 // NewClientWithCredentialsFile Firebase Cloud Messaging Clientを生成します
-func NewClientWithCredentialsFile(repo repository.Repository, logger *zap.Logger, unreadCounter counter.UnreadMessageCounter, file variable.FirebaseCredentialsFilePathString) (Client, error) {
-	return NewClient(repo, logger, unreadCounter, option.WithAuthCredentialsFile(option.ServiceAccount, string(file)))
+func NewClientWithCredentialsFile(devices *DeviceUsecase, logger *zap.Logger, unreadCounter counter.UnreadMessageCounter, file variable.FirebaseCredentialsFilePathString) (Client, error) {
+	return NewClient(devices, logger, unreadCounter, option.WithAuthCredentialsFile(option.ServiceAccount, string(file)))
 }
 
 // NewClient Firebase Cloud Messaging Clientを生成します
-func NewClient(repo repository.Repository, logger *zap.Logger, unreadCounter counter.UnreadMessageCounter, options ...option.ClientOption) (Client, error) {
+func NewClient(devices *DeviceUsecase, logger *zap.Logger, unreadCounter counter.UnreadMessageCounter, options ...option.ClientOption) (Client, error) {
 	app, err := firebase.NewApp(context.Background(), nil, options...)
 	if err != nil {
 		return nil, err
@@ -45,7 +44,7 @@ func NewClient(repo repository.Repository, logger *zap.Logger, unreadCounter cou
 
 	c := &clientImpl{
 		c:             mc,
-		repo:          repo,
+		devices:       devices,
 		logger:        logger.Named("fcm"),
 		unreadCounter: unreadCounter,
 		queue:         make(chan []*messaging.Message),
@@ -83,7 +82,7 @@ func (c *clientImpl) send(targetUserIDs set.UUID, p *Payload, withUnreadCount bo
 
 	logger := c.logger.With(zap.Reflect("payload", p))
 
-	tokensMap, err := c.repo.GetDeviceTokens(context.Background(), targetUserIDs)
+	tokensMap, err := c.devices.GetDeviceTokens(context.Background(), targetUserIDs)
 	if err != nil {
 		logger.Error("failed to GetDeviceTokens", zap.Error(err), zap.Strings("target_user_ids", targetUserIDs.StringArray()))
 		return err
@@ -222,7 +221,7 @@ func (c *clientImpl) sendMessages(messages []*messaging.Message) {
 		}
 	}
 	if len(invalidTokens) > 0 {
-		err := c.repo.DeleteDeviceTokens(context.Background(), invalidTokens)
+		err := c.devices.DeleteDeviceTokens(context.Background(), invalidTokens)
 		if err != nil {
 			c.logger.Error("failed to DeleteDeviceTokens", zap.Error(err), zap.Strings("invalid_tokens", invalidTokens))
 			return
