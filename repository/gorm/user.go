@@ -17,6 +17,7 @@ import (
 	"github.com/traPtitech/traQ/utils/gormutil"
 	"github.com/traPtitech/traQ/utils/optional"
 	"github.com/traPtitech/traQ/utils/random"
+	"github.com/traPtitech/traQ/utils/scutil"
 	"github.com/traPtitech/traQ/utils/validator"
 )
 
@@ -35,7 +36,7 @@ type userRepository struct {
 
 func makeUserRepository(db *gorm.DB, hub *hub.Hub) *userRepository {
 	r := &userRepository{db: db, hub: hub}
-	r.users = sc.NewMust(r.getUser, 1*time.Hour, 1*time.Hour)
+	r.users = scutil.TrackMetrics("user", sc.NewMust(r.getUser, 1*time.Hour, 1*time.Hour))
 	return r
 }
 

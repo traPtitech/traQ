@@ -12,6 +12,7 @@ import (
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
 	ogpparser "github.com/traPtitech/traQ/service/ogp/parser"
+	"github.com/traPtitech/traQ/utils/scutil"
 )
 
 const (
@@ -47,7 +48,7 @@ func NewServiceImpl(repo repository.Repository, logger *zap.Logger, config Confi
 		serviceDone: make(chan struct{}),
 		purgerDone:  make(chan struct{}),
 	}
-	s.inMemCache = sc.NewMust(s.getMetaOrCreate, inMemCacheTime, inMemCacheTime, sc.WithLRUBackend(inMemCacheSize))
+	s.inMemCache = scutil.TrackMetrics("ogp", sc.NewMust(s.getMetaOrCreate, inMemCacheTime, inMemCacheTime, sc.WithLRUBackend(inMemCacheSize)))
 	if err := s.start(); err != nil {
 		return nil, err
 	}

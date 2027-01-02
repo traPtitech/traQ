@@ -17,6 +17,7 @@ import (
 	"github.com/traPtitech/traQ/router/extension/herror"
 	"github.com/traPtitech/traQ/service/file"
 	"github.com/traPtitech/traQ/utils/jsonutil"
+	"github.com/traPtitech/traQ/utils/scutil"
 )
 
 // GetPublicUserIcon GET /public/icon/{username}
@@ -106,8 +107,8 @@ type EmojiCache struct {
 
 func NewEmojiCache(repo repository.Repository) *EmojiCache {
 	return &EmojiCache{
-		json: sc.NewMust(emojiJSONGenerator(repo), 365*24*time.Hour, 365*24*time.Hour),
-		css:  sc.NewMust(emojiCSSGenerator(repo), 365*24*time.Hour, 365*24*time.Hour),
+		json: scutil.TrackMetrics("emoji_json", sc.NewMust(emojiJSONGenerator(repo), 365*24*time.Hour, 365*24*time.Hour)),
+		css:  scutil.TrackMetrics("emoji_css", sc.NewMust(emojiCSSGenerator(repo), 365*24*time.Hour, 365*24*time.Hour)),
 	}
 }
 
