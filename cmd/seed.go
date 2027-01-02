@@ -11,17 +11,19 @@ import (
 	"github.com/leandro-lugaresi/hub"
 	"github.com/spf13/cobra"
 	"go.uber.org/zap"
+	"gorm.io/gorm/clause"
 
 	"github.com/traPtitech/traQ/model"
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/repository/gorm"
 	"github.com/traPtitech/traQ/service/channel"
 	"github.com/traPtitech/traQ/service/file"
 	"github.com/traPtitech/traQ/service/imaging"
+	"github.com/traPtitech/traQ/service/rbac"
 	"github.com/traPtitech/traQ/service/rbac/role"
+	"github.com/traPtitech/traQ/service/stamp"
+	userservice "github.com/traPtitech/traQ/service/user"
 	utilsimaging "github.com/traPtitech/traQ/utils/imaging"
 	"github.com/traPtitech/traQ/utils/optional"
-	"gorm.io/gorm/clause"
 )
 
 const (
@@ -173,18 +175,20 @@ func seedCommand() *cobra.Command {
 				return fmt.Errorf("failed to setup file storage: %w", err)
 			}
 
-			repo, _, err := gorm.NewGormRepository(db, hub.New(), logger, false)
+			h := hub.New()
+			defer h.Close()
+			repo, _, err := gorm.NewGormRepository(db, logger, false)
 			if err != nil {
 				return fmt.Errorf("failed to initialize repository: %w", err)
 			}
 
-			fm, err := file.NewUsecase(repo, fs, imaging.NewProcessor(provideImageProcessorConfig(&c)), logger)
-			if err != nil {
-				return fmt.Errorf("failed to initialize file manager: %w", err)
-			}
+			tx := gorm.NewTxManager(db)
+			fm := file.NewUsecase(repo, tx, fs, imaging.NewProcessor(provideImageProcessorConfig(&c)), logger)
+			stamps := stamp.NewUsecase(repo, tx, h)
+			users := userservice.NewUsecase(repo, tx, h)
 
 			// システムユーザーロール投入
-			if err := repo.CreateUserRoles(ctx, role.SystemRoleModels()...); err != nil {
+			if err := rbac.InitializeRoles(ctx, repo, tx); err != nil {
 				logger.Warn("failed to create system roles (may already exist)", zap.Error(err))
 			}
 
@@ -193,7 +197,7 @@ func seedCommand() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("failed to generate admin icon: %w", err)
 			}
-			if u, err := repo.CreateUser(ctx, repository.CreateUserArgs{
+			if u, err := users.Create(ctx, userservice.CreateArgs{
 				Name:       "traq",
 				Password:   "traq",
 				Role:       role.Admin,
@@ -204,10 +208,12 @@ func seedCommand() *cobra.Command {
 				logger.Info("traq admin user was created", zap.Stringer("uid", u.GetID()))
 			}
 
-			cm, err := channel.NewUsecase(repo, logger)
+			cm, err := channel.NewUsecase(repo, tx, logger, h)
 			if err != nil {
-				return fmt.Errorf("failed to initialize channel manager: %w", err)
+				return fmt.Errorf("failed to initialize channel usecase: %w", err)
 			}
+
+			defer cm.Wait()
 
 			// #general チャンネル作成
 			if ch, err := cm.CreatePublicChannel(ctx, "general", uuid.Nil, uuid.Nil); err != nil {
@@ -226,7 +232,7 @@ func seedCommand() *cobra.Command {
 				if err != nil {
 					return fmt.Errorf("failed to generate icon for %s: %w", name, err)
 				}
-				u, err := repo.CreateUser(ctx, repository.CreateUserArgs{
+				u, err := users.Create(ctx, userservice.CreateArgs{
 					Name:       name,
 					Password:   "P@ssw0rd",
 					Role:       role.User,
@@ -243,7 +249,7 @@ func seedCommand() *cobra.Command {
 
 			perm := rand.Perm(seedUserCount)
 			for _, idx := range perm[:seedDeactivateCount] {
-				if err := repo.UpdateUser(ctx, allUserIDs[idx], repository.UpdateUserArgs{
+				if err := users.Update(ctx, allUserIDs[idx], userservice.UpdateArgs{
 					UserState: optional.From(model.UserAccountStatusDeactivated),
 				}); err != nil {
 					return fmt.Errorf("failed to deactivate user (index %d): %w", idx, err)
@@ -431,7 +437,7 @@ func seedCommand() *cobra.Command {
 					if err != nil {
 						return fmt.Errorf("failed to generate stamp file (user=%d, stamp=%d): %w", i+1, j+1, err)
 					}
-					s, err := repo.CreateStamp(ctx, repository.CreateStampArgs{
+					s, err := stamps.Create(ctx, stamp.CreateArgs{
 						Name:      fmt.Sprintf("s%d-%d", i+1, j+1),
 						FileID:    fileID,
 						CreatorID: uid,

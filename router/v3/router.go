@@ -4,38 +4,52 @@ import (
 	"time"
 
 	"github.com/labstack/echo/v5"
-	"github.com/leandro-lugaresi/hub"
 	"go.uber.org/zap"
 	"golang.org/x/time/rate"
 
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/extension"
 	"github.com/traPtitech/traQ/router/middlewares"
-	"github.com/traPtitech/traQ/router/session"
+	"github.com/traPtitech/traQ/service/bot"
 	botWS "github.com/traPtitech/traQ/service/bot/ws"
 	"github.com/traPtitech/traQ/service/channel"
+	"github.com/traPtitech/traQ/service/clip"
 	"github.com/traPtitech/traQ/service/counter"
+	"github.com/traPtitech/traQ/service/fcm"
 	"github.com/traPtitech/traQ/service/file"
 	"github.com/traPtitech/traQ/service/imaging"
 	"github.com/traPtitech/traQ/service/message"
+	"github.com/traPtitech/traQ/service/oauth2"
 	"github.com/traPtitech/traQ/service/ogp"
 	"github.com/traPtitech/traQ/service/oidc"
 	"github.com/traPtitech/traQ/service/qall"
 	"github.com/traPtitech/traQ/service/rbac"
 	"github.com/traPtitech/traQ/service/rbac/permission"
 	"github.com/traPtitech/traQ/service/search"
+	sessionservice "github.com/traPtitech/traQ/service/session"
+	"github.com/traPtitech/traQ/service/stamp"
+	"github.com/traPtitech/traQ/service/stamppalette"
+	"github.com/traPtitech/traQ/service/star"
+	"github.com/traPtitech/traQ/service/tag"
+	userservice "github.com/traPtitech/traQ/service/user"
+	"github.com/traPtitech/traQ/service/usergroup"
 	"github.com/traPtitech/traQ/service/viewer"
+	"github.com/traPtitech/traQ/service/webhook"
 	"github.com/traPtitech/traQ/service/webrtcv3"
 	"github.com/traPtitech/traQ/service/ws"
 	mutil "github.com/traPtitech/traQ/utils/message"
 )
 
 type Handlers struct {
-	RBAC           rbac.RBAC
-	Repo           repository.Repository
+	Users               *userservice.Usecase
+	StampUsecase        *stamp.Usecase
+	ClipUsecase         *clip.Usecase
+	StarUsecase         *star.Usecase
+	StampPaletteUsecase *stamppalette.Usecase
+	RBAC                rbac.RBAC
+
 	WS             *ws.Streamer
 	BotWS          *botWS.Streamer
-	Hub            *hub.Hub
+	BotUsecase     *bot.Usecase
 	Logger         *zap.Logger
 	OC             *counter.OnlineCounter
 	OGP            ogp.Usecase
@@ -43,15 +57,20 @@ type Handlers struct {
 	VM             *viewer.Manager
 	WebRTC         *webrtcv3.Manager
 	Imaging        imaging.Processor
-	SessStore      session.Store
+	Sessions       *sessionservice.Usecase
 	SearchEngine   search.Engine
 	ChannelUsecase channel.Usecase
 	MessageUsecase message.Usecase
+	FCMDevices     *fcm.DeviceUsecase
 	FileUsecase    file.Usecase
 	Replacer       *mutil.Replacer
 	NonceManager   *mutil.NonceManager
 	Soundboard     qall.Soundboard
 	QallRepo       qall.RoomStateManager
+	WebhookUsecase *webhook.Usecase
+	UserGroups     *usergroup.Usecase
+	Tags           *tag.Usecase
+	OAuth2         *oauth2.Usecase
 	Config
 }
 
@@ -85,11 +104,11 @@ func (h *Handlers) Setup(e *echo.Group) {
 	// middleware preparation
 	requires := middlewares.AccessControlMiddlewareGenerator(h.RBAC)
 	bodyLimit := middlewares.RequestBodyLengthLimit
-	retrieve := middlewares.NewParamRetriever(h.Repo, h.ChannelUsecase, h.FileUsecase)
+
 	blockBot := middlewares.BlockBot()
 	blockNonBot := middlewares.BlockNonBot()
 	blockThread := middlewares.BlockThread()
-	noLogin := middlewares.NoLogin(h.SessStore, h.Repo)
+	noLogin := middlewares.NoLogin(h.Sessions, h.Users)
 
 	requiresBotAccessPerm := middlewares.CheckBotAccessPerm(h.RBAC)
 	requiresWebhookAccessPerm := middlewares.CheckWebhookAccessPerm(h.RBAC)
@@ -100,7 +119,7 @@ func (h *Handlers) Setup(e *echo.Group) {
 	requiresClipFolderAccessPerm := middlewares.CheckClipFolderAccessPerm()
 	requiresDeleteStampPerm := middlewares.CheckDeleteStampPerm(h.RBAC)
 
-	api := e.Group("/v3", middlewares.UserAuthenticate(h.Repo, h.SessStore), middlewares.RateLimit(rate.Limit(100), 1000, time.Minute))
+	api := e.Group("/v3", middlewares.UserAuthenticate(h.Users, h.OAuth2, h.Sessions), middlewares.RateLimit(rate.Limit(100), 1000, time.Minute))
 	{
 		apiUsers := api.Group("/users")
 		{
@@ -108,7 +127,7 @@ func (h *Handlers) Setup(e *echo.Group) {
 			if !h.AllowSignUp {
 				apiUsers.POST("", h.CreateUser, requires(permission.RegisterUser))
 			}
-			apiUsersUID := apiUsers.Group("/:userID", retrieve.UserID(false))
+			apiUsersUID := apiUsers.Group("/:userID", middlewares.UserID(h.Users))
 			{
 				apiUsersUID.GET("", h.GetUser, requires(permission.GetUser))
 				apiUsersUID.PATCH("", h.EditUser, requires(permission.EditOtherUsers))
@@ -208,7 +227,7 @@ func (h *Handlers) Setup(e *echo.Group) {
 		{
 			apiChannels.GET("", h.GetChannels, requires(permission.GetChannel))
 			apiChannels.POST("", h.CreateChannels, requires(permission.CreateChannel))
-			apiChannelsCID := apiChannels.Group("/:channelID", retrieve.ChannelID(), requiresChannelAccessPerm)
+			apiChannelsCID := apiChannels.Group("/:channelID", middlewares.ChannelID(h.ChannelUsecase), requiresChannelAccessPerm)
 			{
 				apiChannelsCID.GET("", h.GetChannel, requires(permission.GetChannel))
 				apiChannelsCID.PATCH("", h.EditChannel, requires(permission.EditChannel), blockThread)
@@ -249,7 +268,7 @@ func (h *Handlers) Setup(e *echo.Group) {
 				apiMessagesMIDStamps := apiMessagesMID.Group("/stamps")
 				{
 					apiMessagesMIDStamps.GET("", h.GetMessageStamps, requires(permission.GetMessage))
-					apiMessagesMIDStampsSID := apiMessagesMIDStamps.Group("/:stampID", retrieve.StampID(true))
+					apiMessagesMIDStampsSID := apiMessagesMIDStamps.Group("/:stampID", middlewares.StampID(h.StampUsecase, true))
 					{
 						apiMessagesMIDStampsSID.POST("", h.AddMessageStamp, requires(permission.AddMessageStamp))
 						apiMessagesMIDStampsSID.DELETE("", h.RemoveMessageStamp, requires(permission.RemoveMessageStamp))
@@ -261,7 +280,7 @@ func (h *Handlers) Setup(e *echo.Group) {
 		{
 			apiFiles.GET("", h.GetFiles, requires(permission.DownloadFile))
 			apiFiles.POST("", h.PostFile, bodyLimit(30<<10), requires(permission.UploadFile))
-			apiFilesFID := apiFiles.Group("/:fileID", retrieve.FileID(), requiresFileAccessPerm)
+			apiFilesFID := apiFiles.Group("/:fileID", middlewares.FileID(h.FileUsecase), requiresFileAccessPerm)
 			{
 				apiFilesFID.GET("", h.GetFile, requires(permission.DownloadFile))
 				apiFilesFID.DELETE("", h.DeleteFile, requires(permission.DeleteFile))
@@ -280,7 +299,7 @@ func (h *Handlers) Setup(e *echo.Group) {
 		{
 			apiStamps.GET("", h.GetStamps, requires(permission.GetStamp))
 			apiStamps.POST("", h.CreateStamp, requires(permission.CreateStamp))
-			apiStampsSID := apiStamps.Group("/:stampID", retrieve.StampID(false))
+			apiStampsSID := apiStamps.Group("/:stampID", middlewares.StampID(h.StampUsecase, false))
 			{
 				apiStampsSID.GET("", h.GetStamp, requires(permission.GetStamp))
 				apiStampsSID.PATCH("", h.EditStamp, requires(permission.EditStamp))
@@ -294,7 +313,7 @@ func (h *Handlers) Setup(e *echo.Group) {
 		{
 			apiStampPalettes.GET("", h.GetStampPalettes, requires(permission.GetStampPalette))
 			apiStampPalettes.POST("", h.CreateStampPalette, requires(permission.CreateStampPalette))
-			apiStampPalettesPID := apiStampPalettes.Group("/:paletteID", retrieve.StampPalettesID())
+			apiStampPalettesPID := apiStampPalettes.Group("/:paletteID", middlewares.StampPalettesID(h.StampPaletteUsecase))
 			{
 				apiStampPalettesPID.GET("", h.GetStampPalette, requires(permission.GetStampPalette))
 				apiStampPalettesPID.PATCH("", h.EditStampPalette, requires(permission.EditStampPalette))
@@ -305,7 +324,7 @@ func (h *Handlers) Setup(e *echo.Group) {
 		{
 			apiWebhooks.GET("", h.GetWebhooks, requires(permission.GetWebhook))
 			apiWebhooks.POST("", h.CreateWebhook, requires(permission.CreateWebhook))
-			apiWebhooksWID := apiWebhooks.Group("/:webhookID", retrieve.WebhookID(), requiresWebhookAccessPerm)
+			apiWebhooksWID := apiWebhooks.Group("/:webhookID", middlewares.WebhookID(h.WebhookUsecase), requiresWebhookAccessPerm)
 			{
 				apiWebhooksWID.GET("", h.GetWebhook, requires(permission.GetWebhook))
 				apiWebhooksWID.PATCH("", h.EditWebhook, requires(permission.EditWebhook))
@@ -323,7 +342,7 @@ func (h *Handlers) Setup(e *echo.Group) {
 		{
 			apiGroups.GET("", h.GetUserGroups, requires(permission.GetUserGroup))
 			apiGroups.POST("", h.PostUserGroups, requires(permission.CreateUserGroup))
-			apiGroupsGID := apiGroups.Group("/:groupID", retrieve.GroupID())
+			apiGroupsGID := apiGroups.Group("/:groupID", middlewares.GroupID(h.UserGroups))
 			{
 				apiGroupsGID.GET("", h.GetUserGroup, requires(permission.GetUserGroup))
 				apiGroupsGID.PATCH("", h.EditUserGroup, requiresGroupAdminPerm, requires(permission.EditUserGroup))
@@ -360,7 +379,7 @@ func (h *Handlers) Setup(e *echo.Group) {
 		{
 			apiClients.GET("", h.GetClients, requires(permission.GetClients))
 			apiClients.POST("", h.CreateClient, requires(permission.CreateClient))
-			apiClientsCID := apiClients.Group("/:clientID", retrieve.ClientID())
+			apiClientsCID := apiClients.Group("/:clientID", middlewares.ClientID(h.OAuth2))
 			{
 				apiClientsCID.GET("", h.GetClient, requires(permission.GetClients))
 				apiClientsCID.PATCH("", h.EditClient, requiresClientAccessPerm, requires(permission.EditMyClient))
@@ -373,7 +392,7 @@ func (h *Handlers) Setup(e *echo.Group) {
 			apiBots.GET("", h.GetBots, requires(permission.GetBot))
 			apiBots.POST("", h.CreateBot, requires(permission.CreateBot))
 			apiBots.GET("/ws", echo.WrapHandler(h.BotWS), blockNonBot)
-			apiBotsBID := apiBots.Group("/:botID", retrieve.BotID())
+			apiBotsBID := apiBots.Group("/:botID", middlewares.BotID(h.BotUsecase))
 			{
 				apiBotsBID.GET("", h.GetBot, requires(permission.GetBot))
 				apiBotsBID.PATCH("", h.EditBot, requiresBotAccessPerm, requires(permission.EditBot))
@@ -400,7 +419,7 @@ func (h *Handlers) Setup(e *echo.Group) {
 		{
 			apiClipFolders.GET("", h.GetClipFolders, requires(permission.GetClipFolder))
 			apiClipFolders.POST("", h.CreateClipFolder, requires(permission.CreateClipFolder))
-			apiClipFoldersFID := apiClipFolders.Group("/:folderID", retrieve.ClipFolderID(), requiresClipFolderAccessPerm)
+			apiClipFoldersFID := apiClipFolders.Group("/:folderID", middlewares.ClipFolderID(h.ClipUsecase), requiresClipFolderAccessPerm)
 			{
 				apiClipFoldersFID.GET("", h.GetClipFolder, requires(permission.GetClipFolder))
 				apiClipFoldersFID.PATCH("", h.EditClipFolder, requires(permission.EditClipFolder))
@@ -444,7 +463,7 @@ func (h *Handlers) Setup(e *echo.Group) {
 		}
 		apiNoAuth.POST("/login", h.Login, noLogin)
 		apiNoAuth.POST("/logout", h.Logout)
-		apiNoAuth.POST("/webhooks/:webhookID", h.PostWebhook, retrieve.WebhookID())
+		apiNoAuth.POST("/webhooks/:webhookID", h.PostWebhook, middlewares.WebhookID(h.WebhookUsecase))
 		apiNoAuth.POST("/qall/webhook", h.LiveKitWebhook)
 		apiNoAuthPublic := apiNoAuth.Group("/public")
 		{

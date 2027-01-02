@@ -20,7 +20,9 @@ import (
 	"github.com/traPtitech/traQ/repository/gorm"
 	"github.com/traPtitech/traQ/service"
 	"github.com/traPtitech/traQ/service/file"
+	"github.com/traPtitech/traQ/service/rbac"
 	"github.com/traPtitech/traQ/service/rbac/role"
+	userservice "github.com/traPtitech/traQ/service/user"
 	"github.com/traPtitech/traQ/utils/jwt"
 	"github.com/traPtitech/traQ/utils/random"
 	"github.com/traPtitech/traQ/utils/telemetry"
@@ -87,7 +89,7 @@ func serveCommand() *cobra.Command {
 
 			// Repository
 			logger.Info("setting up repository...")
-			repo, init, err := gorm.NewGormRepository(engine, hub, logger, true)
+			repo, init, err := gorm.NewGormRepository(engine, logger, true)
 			if err != nil {
 				logger.Fatal("failed to initialize repository", zap.Error(err))
 			}
@@ -120,7 +122,7 @@ func serveCommand() *cobra.Command {
 				logger.Info("data initializing...")
 
 				// システムユーザーロール投入
-				if err := repo.CreateUserRoles(context.Background(), role.SystemRoleModels()...); err != nil {
+				if err := rbac.InitializeRoles(context.Background(), repo, gorm.NewTxManager(engine)); err != nil {
 					logger.Fatal("failed to init system user roles", zap.Error(err))
 				}
 				if err := server.SS.RBAC.Reload(); err != nil {
@@ -132,7 +134,7 @@ func serveCommand() *cobra.Command {
 				if err != nil {
 					logger.Fatal("failed to generate icon file", zap.Error(err))
 				}
-				u, err := repo.CreateUser(context.Background(), repository.CreateUserArgs{
+				u, err := server.SS.Users.Create(context.Background(), userservice.CreateArgs{
 					Name:       "traq",
 					Password:   "traq",
 					Role:       role.Admin,
@@ -153,7 +155,7 @@ func serveCommand() *cobra.Command {
 
 				// unicodeスタンプインストール
 				if !skipInitEmojis {
-					if err := twemoji.Install(repo, server.SS.FileUsecase, logger, false); err != nil {
+					if err := twemoji.Install(server.SS.StampUsecase, server.SS.FileUsecase, logger, false); err != nil {
 						logger.Error("failed to install unicode emojis", zap.Error(err))
 					}
 				}
@@ -274,13 +276,13 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	})
 	eg.Go(func() error {
 		s.SS.ChannelUsecase.Wait()
-		s.L.Info("Channel manager shutdown")
+		s.L.Info("Channel history writes completed")
 		return nil
 	})
 	eg.Go(func() error {
-		err := s.SS.MessageUsecase.Wait(ctx)
-		s.L.Info("Message manager shutdown")
-		return err
+		s.SS.MessageUsecase.Wait()
+		s.L.Info("Message history writes completed")
+		return nil
 	})
 	return eg.Wait()
 }

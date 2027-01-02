@@ -8,94 +8,105 @@ package router
 
 import (
 	"github.com/leandro-lugaresi/hub"
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/oauth2"
-	"github.com/traPtitech/traQ/router/session"
-	"github.com/traPtitech/traQ/router/utils"
 	"github.com/traPtitech/traQ/router/v1"
 	"github.com/traPtitech/traQ/router/v3"
 	"github.com/traPtitech/traQ/service"
 	"github.com/traPtitech/traQ/utils/message"
 	"go.uber.org/zap"
-	"gorm.io/gorm"
 )
 
 // Injectors from router_wire.go:
 
-func newRouter(hub2 *hub.Hub, db *gorm.DB, repo repository.Repository, ss *service.Services, logger *zap.Logger, config *Config) *Router {
-	manager := ss.ChannelUsecase
-	echo := newEcho(logger, config, repo, manager)
-	store := session.NewGormStore(db)
+func newRouter(hub2 *hub.Hub, ss *service.Services, logger *zap.Logger, config *Config) *Router {
+	usecase := ss.Users
+	channelUsecase := ss.ChannelUsecase
+	echo := newEcho(logger, config, usecase, channelUsecase)
+	oauth2Usecase := ss.OAuth2
+	stampUsecase := ss.StampUsecase
 	rbac := ss.RBAC
-	messageUsecase := ss.MessageUsecase
+	sessionUsecase := ss.Sessions
 	fileUsecase := ss.FileUsecase
-	replaceMapper := utils.NewReplaceMapper(repo, manager)
-	replacer := message.NewReplacer(replaceMapper)
-	emojiCache := v1.NewEmojiCache(repo)
+	emojiCache := v1.NewEmojiCache(stampUsecase)
 	handlers := &v1.Handlers{
-		RBAC:           rbac,
-		Repo:           repo,
-		Hub:            hub2,
-		Logger:         logger,
-		SessStore:      store,
-		ChannelUsecase: manager,
-		MessageUsecase: messageUsecase,
-		FileUsecase:    fileUsecase,
-		Replacer:       replacer,
-		EmojiCache:     emojiCache,
+		OAuth2:       oauth2Usecase,
+		Users:        usecase,
+		StampUsecase: stampUsecase,
+		RBAC:         rbac,
+		Hub:          hub2,
+		Sessions:     sessionUsecase,
+		FileUsecase:  fileUsecase,
+		EmojiCache:   emojiCache,
 	}
+	clipUsecase := ss.ClipUsecase
+	starUsecase := ss.StarUsecase
+	stamppaletteUsecase := ss.StampPaletteUsecase
 	streamer := ss.WS
 	wsStreamer := ss.BotWS
+	botUsecase := ss.BotUsecase
 	onlineCounter := ss.OnlineCounter
-	ogpService := ss.OGP
+	ogpUsecase := ss.OGP
 	oidcService := ss.OIDC
-	viewerManager := ss.ViewerManager
+	manager := ss.ViewerManager
 	webrtcv3Manager := ss.WebRTCv3
 	processor := ss.Imaging
 	engine := ss.Search
+	messageUsecase := ss.MessageUsecase
+	deviceUsecase := ss.FCMDevices
+	replacer := ss.Replacer
 	nonceManager := message.NewNonceManager()
 	soundboard := ss.QallSoundBoard
 	roomStateManager := ss.QallRoomStateManager
+	webhookUsecase := ss.WebhookUsecase
+	usergroupUsecase := ss.UserGroups
+	tagUsecase := ss.Tags
 	v3Config := provideV3Config(config)
 	v3Handlers := &v3.Handlers{
-		RBAC:           rbac,
-		Repo:           repo,
-		WS:             streamer,
-		BotWS:          wsStreamer,
-		Hub:            hub2,
-		Logger:         logger,
-		OC:             onlineCounter,
-		OGP:            ogpService,
-		OIDC:           oidcService,
-		VM:             viewerManager,
-		WebRTC:         webrtcv3Manager,
-		Imaging:        processor,
-		SessStore:      store,
-		SearchEngine:   engine,
-		ChannelUsecase: manager,
-		MessageUsecase: messageUsecase,
-		FileUsecase:    fileUsecase,
-		Replacer:       replacer,
-		NonceManager:   nonceManager,
-		Soundboard:     soundboard,
-		QallRepo:       roomStateManager,
-		Config:         v3Config,
+		Users:               usecase,
+		StampUsecase:        stampUsecase,
+		ClipUsecase:         clipUsecase,
+		StarUsecase:         starUsecase,
+		StampPaletteUsecase: stamppaletteUsecase,
+		RBAC:                rbac,
+		WS:                  streamer,
+		BotWS:               wsStreamer,
+		BotUsecase:          botUsecase,
+		Logger:              logger,
+		OC:                  onlineCounter,
+		OGP:                 ogpUsecase,
+		OIDC:                oidcService,
+		VM:                  manager,
+		WebRTC:              webrtcv3Manager,
+		Imaging:             processor,
+		Sessions:            sessionUsecase,
+		SearchEngine:        engine,
+		ChannelUsecase:      channelUsecase,
+		MessageUsecase:      messageUsecase,
+		FCMDevices:          deviceUsecase,
+		FileUsecase:         fileUsecase,
+		Replacer:            replacer,
+		NonceManager:        nonceManager,
+		Soundboard:          soundboard,
+		QallRepo:            roomStateManager,
+		WebhookUsecase:      webhookUsecase,
+		UserGroups:          usergroupUsecase,
+		Tags:                tagUsecase,
+		OAuth2:              oauth2Usecase,
+		Config:              v3Config,
 	}
 	oauth2Config := provideOAuth2Config(config)
 	handler := &oauth2.Handler{
-		RBAC:      rbac,
-		Repo:      repo,
-		Logger:    logger,
-		SessStore: store,
-		OIDC:      oidcService,
-		Config:    oauth2Config,
+		Users:    usecase,
+		OAuth2:   oauth2Usecase,
+		Logger:   logger,
+		Sessions: sessionUsecase,
+		Config:   oauth2Config,
 	}
 	router := &Router{
-		e:         echo,
-		sessStore: store,
-		v1:        handlers,
-		v3:        v3Handlers,
-		oauth2:    handler,
+		e:      echo,
+		v1:     handlers,
+		v3:     v3Handlers,
+		oauth2: handler,
 	}
 	return router
 }

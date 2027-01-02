@@ -9,22 +9,36 @@ package cmd
 import (
 	"github.com/leandro-lugaresi/hub"
 	"github.com/traPtitech/traQ/repository"
+	gorm2 "github.com/traPtitech/traQ/repository/gorm"
 	"github.com/traPtitech/traQ/router"
 	"github.com/traPtitech/traQ/service"
 	"github.com/traPtitech/traQ/service/bot"
 	"github.com/traPtitech/traQ/service/bot/ws"
 	"github.com/traPtitech/traQ/service/channel"
+	"github.com/traPtitech/traQ/service/clip"
 	"github.com/traPtitech/traQ/service/counter"
 	"github.com/traPtitech/traQ/service/exevent"
+	"github.com/traPtitech/traQ/service/fcm"
 	"github.com/traPtitech/traQ/service/file"
 	"github.com/traPtitech/traQ/service/imaging"
 	"github.com/traPtitech/traQ/service/message"
 	"github.com/traPtitech/traQ/service/notification"
+	"github.com/traPtitech/traQ/service/oauth2"
 	"github.com/traPtitech/traQ/service/ogp"
+	"github.com/traPtitech/traQ/service/qall"
 	"github.com/traPtitech/traQ/service/rbac"
+	"github.com/traPtitech/traQ/service/session"
+	"github.com/traPtitech/traQ/service/stamp"
+	"github.com/traPtitech/traQ/service/stamppalette"
+	"github.com/traPtitech/traQ/service/star"
+	"github.com/traPtitech/traQ/service/tag"
+	"github.com/traPtitech/traQ/service/user"
+	"github.com/traPtitech/traQ/service/usergroup"
 	"github.com/traPtitech/traQ/service/viewer"
+	"github.com/traPtitech/traQ/service/webhook"
 	"github.com/traPtitech/traQ/service/webrtcv3"
 	ws2 "github.com/traPtitech/traQ/service/ws"
+	message2 "github.com/traPtitech/traQ/utils/message"
 	"github.com/traPtitech/traQ/utils/storage"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
@@ -37,13 +51,25 @@ import (
 // Injectors from serve_wire.go:
 
 func newServer(hub2 *hub.Hub, db *gorm.DB, repo repository.Repository, fs storage.FileStorage, logger *zap.Logger, c2 *Config) (*Server, error) {
-	manager, err := channel.NewUsecase(repo, logger)
+	txManager := gorm2.NewTxManager(db)
+	usecase, err := channel.NewUsecase(repo, txManager, logger, hub2)
 	if err != nil {
 		return nil, err
 	}
-	webrtcv3Manager := webrtcv3.NewManager(hub2)
-	streamer := ws.NewStreamer(hub2, webrtcv3Manager, logger)
-	botService := bot.NewService(repo, manager, hub2, streamer, logger)
+	replaceMapper := message.NewReplaceMapper(repo, usecase)
+	replacer := message2.NewReplacer(replaceMapper)
+	userUsecase := user.NewUsecase(repo, txManager, hub2)
+	sessionUsecase := session.NewUsecase(repo, txManager)
+	stamppaletteUsecase := stamppalette.NewUsecase(repo, txManager, hub2)
+	stampUsecase := stamp.NewUsecase(repo, txManager, hub2)
+	clipUsecase := clip.NewUsecase(repo, txManager, hub2)
+	starUsecase := star.NewUsecase(repo, txManager, hub2)
+	usergroupUsecase := usergroup.NewUsecase(repo, txManager, hub2)
+	tagUsecase := tag.NewUsecase(repo, txManager, hub2)
+	botUsecase := bot.NewUsecase(repo, txManager, hub2)
+	manager := webrtcv3.NewManager(hub2)
+	streamer := ws.NewStreamer(hub2, manager, logger)
+	botService := bot.NewService(botUsecase, usecase, streamer, logger)
 	onlineCounter := counter.NewOnlineCounter(hub2)
 	unreadMessageCounter, err := counter.NewUnreadMessageCounter(db, hub2)
 	if err != nil {
@@ -62,49 +88,51 @@ func newServer(hub2 *hub.Hub, db *gorm.DB, repo repository.Repository, fs storag
 	if err != nil {
 		return nil, err
 	}
-	messageUsecase, err := message.NewUsecase(repo, manager, logger)
-	if err != nil {
-		return nil, err
-	}
+	messageUsecase := message.NewUsecase(repo, txManager, hub2)
 	stampThrottler := exevent.NewStampThrottler(hub2, messageUsecase)
+	deviceUsecase := fcm.NewDeviceUsecase(repo, txManager)
 	firebaseCredentialsFilePathString := provideFirebaseCredentialsFilePathString(c2)
-	client, err := newFCMClientIfAvailable(repo, logger, unreadMessageCounter, firebaseCredentialsFilePathString)
+	client, err := newFCMClientIfAvailable(deviceUsecase, logger, unreadMessageCounter, firebaseCredentialsFilePathString)
 	if err != nil {
 		return nil, err
 	}
 	config := provideImageProcessorConfig(c2)
 	processor := imaging.NewProcessor(config)
-	fileUsecase, err := file.NewUsecase(repo, fs, processor, logger)
-	if err != nil {
-		return nil, err
-	}
+	fileUsecase := file.NewUsecase(repo, txManager, fs, processor, logger)
 	viewerManager := viewer.NewManager(hub2)
-	wsStreamer := ws2.NewStreamer(hub2, viewerManager, webrtcv3Manager, logger)
+	wsStreamer := ws2.NewStreamer(hub2, viewerManager, manager, logger)
 	serverOriginString := provideServerOriginString(c2)
-	notificationService := notification.NewService(repo, manager, messageUsecase, fileUsecase, hub2, logger, client, wsStreamer, viewerManager, serverOriginString)
-	ogpConfig := provideOGPConfig(c2)
-	ogpService, err := ogp.NewUsecase(repo, logger, ogpConfig)
-	if err != nil {
-		return nil, err
-	}
+	notificationService := notification.NewService(repo, userUsecase, usecase, messageUsecase, fileUsecase, hub2, logger, client, wsStreamer, viewerManager, serverOriginString)
 	rbacRBAC, err := rbac.New(repo)
 	if err != nil {
 		return nil, err
 	}
 	oidcService := provideOIDCService(c2, repo, rbacRBAC)
+	oauth2Config := provideOAuth2Config(c2)
+	oauth2Usecase := oauth2.NewUsecase(repo, txManager, oidcService, oauth2Config)
+	v := provideOGPConfig(c2)
+	ogpUsecase := ogp.NewUsecase(repo, txManager, logger, v)
 	esEngineConfig := provideESEngineConfig(c2)
-	engine, err := initSearchServiceIfAvailable(messageUsecase, manager, repo, logger, esEngineConfig)
+	engine, err := initSearchServiceIfAvailable(messageUsecase, usecase, repo, logger, esEngineConfig)
 	if err != nil {
 		return nil, err
 	}
+	webhookUsecase := webhook.NewUsecase(repo, txManager, hub2)
 	roomStateManager := provideQallRoomStateManager(c2, hub2)
-	soundboard, err := provideQallSoundboard(repo, fs, logger, hub2)
-	if err != nil {
-		return nil, err
-	}
+	soundboard := qall.NewSoundboardUsecase(repo, txManager, fs, logger, hub2)
 	services := &service.Services{
+		Replacer:             replacer,
+		Users:                userUsecase,
+		Sessions:             sessionUsecase,
+		StampPaletteUsecase:  stamppaletteUsecase,
+		StampUsecase:         stampUsecase,
+		ClipUsecase:          clipUsecase,
+		StarUsecase:          starUsecase,
+		UserGroups:           usergroupUsecase,
+		Tags:                 tagUsecase,
 		BOT:                  botService,
-		ChannelUsecase:       manager,
+		BotUsecase:           botUsecase,
+		ChannelUsecase:       usecase,
 		OnlineCounter:        onlineCounter,
 		UnreadMessageCounter: unreadMessageCounter,
 		MessageCounter:       messageCounter,
@@ -113,23 +141,26 @@ func newServer(hub2 *hub.Hub, db *gorm.DB, repo repository.Repository, fs storag
 		ThreadCounter:        threadCounter,
 		StampThrottler:       stampThrottler,
 		FCM:                  client,
+		FCMDevices:           deviceUsecase,
 		FileUsecase:          fileUsecase,
 		Imaging:              processor,
 		MessageUsecase:       messageUsecase,
 		Notification:         notificationService,
-		OGP:                  ogpService,
+		OAuth2:               oauth2Usecase,
+		OGP:                  ogpUsecase,
 		OIDC:                 oidcService,
 		RBAC:                 rbacRBAC,
 		Search:               engine,
 		ViewerManager:        viewerManager,
-		WebRTCv3:             webrtcv3Manager,
+		WebhookUsecase:       webhookUsecase,
+		WebRTCv3:             manager,
 		WS:                   wsStreamer,
 		BotWS:                streamer,
 		QallRoomStateManager: roomStateManager,
 		QallSoundBoard:       soundboard,
 	}
 	routerConfig := provideRouterConfig(c2)
-	echo := router.Setup(hub2, db, repo, services, logger, routerConfig)
+	echo := router.Setup(hub2, services, logger, routerConfig)
 	server := &Server{
 		L:      logger,
 		SS:     services,

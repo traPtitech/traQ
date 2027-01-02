@@ -12,28 +12,25 @@ import (
 
 	"github.com/gavv/httpexpect/v2"
 	"github.com/gofrs/uuid"
+	"github.com/labstack/echo/v5"
 	"github.com/leandro-lugaresi/hub"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 
-	"github.com/traPtitech/traQ/repository"
+	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/router/extension"
-	"github.com/traPtitech/traQ/router/session"
-	"github.com/traPtitech/traQ/service/channel"
 	"github.com/traPtitech/traQ/service/file"
 	"github.com/traPtitech/traQ/service/imaging"
-	"github.com/traPtitech/traQ/service/message"
+	"github.com/traPtitech/traQ/service/oauth2"
 	"github.com/traPtitech/traQ/service/rbac"
+	"github.com/traPtitech/traQ/service/rbac/role"
+	sessionservice "github.com/traPtitech/traQ/service/session"
+	"github.com/traPtitech/traQ/service/stamp"
+	userservice "github.com/traPtitech/traQ/service/user"
 	"github.com/traPtitech/traQ/testutils"
 	"github.com/traPtitech/traQ/utils/random"
 	"github.com/traPtitech/traQ/utils/storage"
-
-	"github.com/stretchr/testify/assert"
-
-	"github.com/labstack/echo/v5"
-	"github.com/stretchr/testify/require"
-
-	"github.com/traPtitech/traQ/model"
-	"github.com/traPtitech/traQ/service/rbac/role"
 )
 
 const (
@@ -54,31 +51,35 @@ func TestMain(m *testing.M) {
 		env := &Env{}
 		env.Repository = testutils.NewTestRepository()
 		env.Hub = hub.New()
-		env.SessStore = session.NewMemorySessionStore()
+
 		env.RBAC = testutils.NewTestRBAC()
-		env.ChannelUsecase, _ = channel.NewUsecase(env.Repository, zap.NewNop())
-		env.MessageUsecase, _ = message.NewUsecase(env.Repository, env.ChannelUsecase, zap.NewNop())
+		tx := &testutils.TransactionManager{}
+		env.Sessions = sessionservice.NewUsecase(env.Repository, tx)
+
 		env.ImageProcessor = imaging.NewProcessor(imaging.Config{
 			MaxPixels:        1000 * 1000,
 			Concurrency:      1,
 			ThumbnailMaxSize: image.Pt(360, 480),
 		})
-		env.FileUsecase, _ = file.NewUsecase(env.Repository, storage.NewInMemoryFileStorage(), env.ImageProcessor, zap.NewNop())
+		env.FileUsecase = file.NewUsecase(env.Repository, tx, storage.NewInMemoryFileStorage(), env.ImageProcessor, zap.NewNop())
 
+		env.Users = userservice.NewUsecase(env.Repository, tx, env.Hub)
 		e := echo.New()
 		e.JSONSerializer = extension.JSONSerializer{}
 		e.HTTPErrorHandler = extension.ErrorHandler(zap.NewNop())
-		e.Use(extension.Wrap(env.Repository, env.ChannelUsecase))
+		e.Use(extension.Wrap(env.Users, nil))
 
+		stamps := stamp.NewUsecase(env.Repository, tx, env.Hub)
 		handlers := &Handlers{
-			RBAC:           env.RBAC,
-			Repo:           env.Repository,
-			Hub:            env.Hub,
-			Logger:         zap.NewNop(),
-			ChannelUsecase: env.ChannelUsecase,
-			MessageUsecase: env.MessageUsecase,
-			FileUsecase:    env.FileUsecase,
-			SessStore:      env.SessStore,
+			OAuth2:       oauth2.NewUsecase(env.Repository, tx, nil, oauth2.Config{}),
+			Users:        env.Users,
+			StampUsecase: stamps,
+			EmojiCache:   NewEmojiCache(stamps),
+			RBAC:         env.RBAC,
+
+			Hub:         env.Hub,
+			FileUsecase: env.FileUsecase,
+			Sessions:    env.Sessions,
 		}
 		handlers.Setup(e.Group("/api"))
 		env.Server = httptest.NewServer(e)
@@ -95,13 +96,13 @@ func TestMain(m *testing.M) {
 }
 
 type Env struct {
-	Server         *httptest.Server
-	Repository     repository.Repository
-	Hub            *hub.Hub
-	SessStore      session.Store
-	RBAC           rbac.RBAC
-	ChannelUsecase channel.Usecase
-	MessageUsecase message.Usecase
+	Users      *userservice.Usecase
+	Server     *httptest.Server
+	Repository *testutils.TestRepository
+	Hub        *hub.Hub
+	Sessions   *sessionservice.Usecase
+	RBAC       rbac.RBAC
+
 	FileUsecase    file.Usecase
 	ImageProcessor imaging.Processor
 }
@@ -126,7 +127,7 @@ func assertAndRequire(t *testing.T) (*assert.Assertions, *require.Assertions) {
 
 func (env *Env) generateSession(t *testing.T, userID uuid.UUID) string {
 	t.Helper()
-	sess, err := env.SessStore.IssueSession(context.TODO(), userID, nil)
+	sess, err := env.Sessions.IssueSession(context.TODO(), userID, nil)
 	require.NoError(t, err)
 	return sess.Token()
 }
@@ -156,7 +157,7 @@ func (env *Env) mustMakeUser(t *testing.T, userName string) model.UserInfo {
 		userName = random.AlphaNumeric(32)
 	}
 	// パスワード無し・アイコンファイルは実際には存在しないことに注意
-	u, err := env.Repository.CreateUser(context.TODO(), repository.CreateUserArgs{Name: userName, Role: role.User, IconFileID: uuid.Must(uuid.NewV4())})
+	u, err := env.Users.Create(context.TODO(), userservice.CreateArgs{Name: userName, Role: role.User, IconFileID: uuid.Must(uuid.NewV4())})
 	require.NoError(t, err)
 	return u
 }

@@ -3,7 +3,6 @@ package v3
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"image"
 	"net/http"
 	"net/http/httptest"
@@ -14,29 +13,33 @@ import (
 	"github.com/gavv/httpexpect/v2"
 	"github.com/gofrs/uuid"
 	"github.com/labstack/echo/v5"
-	"github.com/leandro-lugaresi/hub"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
-	"gorm.io/driver/mysql"
-	"gorm.io/gorm"
 
-	driverMysql "github.com/go-sql-driver/mysql"
-
-	"github.com/traPtitech/traQ/migration"
 	"github.com/traPtitech/traQ/model"
-	"github.com/traPtitech/traQ/repository"
-	gorm2 "github.com/traPtitech/traQ/repository/gorm"
 	"github.com/traPtitech/traQ/router/extension"
-	"github.com/traPtitech/traQ/router/session"
-	"github.com/traPtitech/traQ/router/utils"
+	"github.com/traPtitech/traQ/service/bot"
 	"github.com/traPtitech/traQ/service/channel"
+	"github.com/traPtitech/traQ/service/clip"
+	"github.com/traPtitech/traQ/service/fcm"
 	"github.com/traPtitech/traQ/service/file"
 	"github.com/traPtitech/traQ/service/imaging"
 	"github.com/traPtitech/traQ/service/message"
+	"github.com/traPtitech/traQ/service/oauth2"
+	"github.com/traPtitech/traQ/service/oidc"
+	"github.com/traPtitech/traQ/service/qall"
 	"github.com/traPtitech/traQ/service/rbac"
 	"github.com/traPtitech/traQ/service/rbac/role"
 	"github.com/traPtitech/traQ/service/search"
-	"github.com/traPtitech/traQ/utils/gormzap"
+	sessionservice "github.com/traPtitech/traQ/service/session"
+	"github.com/traPtitech/traQ/service/stamp"
+	"github.com/traPtitech/traQ/service/stamppalette"
+	"github.com/traPtitech/traQ/service/star"
+	"github.com/traPtitech/traQ/service/tag"
+	userservice "github.com/traPtitech/traQ/service/user"
+	"github.com/traPtitech/traQ/service/usergroup"
+	"github.com/traPtitech/traQ/service/webhook"
+	"github.com/traPtitech/traQ/testutils/testdb"
 	mutil "github.com/traPtitech/traQ/utils/message"
 	"github.com/traPtitech/traQ/utils/optional"
 	"github.com/traPtitech/traQ/utils/random"
@@ -44,114 +47,87 @@ import (
 )
 
 const (
-	dbPrefix = "traq-test-router-v3-"
-	common1  = "common1"
-	s1       = "s1"
-	s2       = "s2"
-	s3       = "s3"
-	rand     = "random"
+	common1 = "common1"
+	s1      = "s1"
+	s2      = "s2"
+	s3      = "s3"
+	rand    = "random"
 )
 
 var envs = map[string]*Env{}
 
 func TestMain(m *testing.M) {
-	user := getEnvOrDefault("MARIADB_USERNAME", "root")
-	pass := getEnvOrDefault("MARIADB_PASSWORD", "password")
-	host := getEnvOrDefault("MARIADB_HOSTNAME", "127.0.0.1")
-	port := getEnvOrDefault("MARIADB_PORT", "3306")
 	dbs := []string{
 		common1,
 		s1,
 		s2,
 		s3,
 	}
-	config := &driverMysql.Config{
-		User:                 user,
-		Passwd:               pass,
-		Net:                  "tcp",
-		Addr:                 fmt.Sprintf("%s:%s", host, port),
-		Collation:            "utf8mb4_general_ci",
-		ParseTime:            true,
-		AllowNativePasswords: true,
-	}
-	if err := migration.CreateDatabasesIfNotExists("mysql", fmt.Sprintf("%s:%s@tcp(%s:%s)/?charset=utf8mb4&parseTime=true", user, pass, host, port), dbPrefix, dbs...); err != nil {
-		panic(err)
-	}
-
 	for _, key := range dbs {
-		env := &Env{}
-		dbConfig := *config
-		dbConfig.DBName = fmt.Sprintf("%s%s", dbPrefix, key)
+		env := &Env{Fixture: testdb.OpenRouter("v3-" + key)}
+
+		repo, tx := env.Repository, env.TX
+		env.Sessions = sessionservice.NewUsecase(repo, tx)
 		l := zap.NewNop()
-
-		// テスト用データベース接続
-		engine, err := gorm.Open(mysql.New(mysql.Config{
-			DSNConfig: &dbConfig,
-		}), &gorm.Config{
-			NowFunc: func() time.Time {
-				return time.Now().Truncate(time.Microsecond)
-			},
-		})
+		if err := rbac.InitializeRoles(context.Background(), repo, tx); err != nil {
+			panic(err)
+		}
+		env.Users = userservice.NewUsecase(repo, tx, env.Hub)
+		var err error
+		env.CM, err = channel.NewUsecase(repo, tx, l, env.Hub)
 		if err != nil {
 			panic(err)
 		}
-		db, err := engine.DB()
-		if err != nil {
-			panic(err)
-		}
-		db.SetMaxOpenConns(20)
-		engine.Logger = gormzap.New(l)
-		if err := migration.DropAll(engine); err != nil {
-			panic(err)
-		}
-
-		env.DB = engine
-		env.Hub = hub.New()
-		env.SessStore = session.NewMemorySessionStore()
-
-		// テスト用リポジトリ作成
-		repo, init, err := gorm2.NewGormRepository(engine, env.Hub, l.Named("repository"), true)
-		if err != nil {
-			panic(err)
-		}
-		if init {
-			// システムユーザーロール投入
-			if err := repo.CreateUserRoles(context.TODO(), role.SystemRoleModels()...); err != nil {
-				panic(err)
-			}
-		}
-		env.Repository = repo
-
-		env.CM, _ = channel.NewUsecase(repo, l.Named("CM"))
-		env.MM, _ = message.NewUsecase(repo, env.CM, l.Named("MM"))
+		env.MM = message.NewUsecase(repo, tx, l, env.Hub)
+		env.StampPaletteUsecase = stamppalette.NewUsecase(repo, tx, env.Hub)
+		env.StampUsecase = stamp.NewUsecase(repo, tx, env.Hub)
+		env.ClipUsecase = clip.NewUsecase(repo, tx, env.Hub)
+		env.StarUsecase = star.NewUsecase(repo, tx, env.Hub)
+		env.BotUsecase = bot.NewUsecase(repo, tx, env.Hub)
+		env.WebhookUsecase = webhook.NewUsecase(repo, tx, env.Hub)
+		env.UserGroups = usergroup.NewUsecase(repo, tx, env.Hub)
+		env.Tags = tag.NewUsecase(repo, tx, env.Hub)
 		env.IP = imaging.NewProcessor(imaging.Config{
 			MaxPixels:        1000 * 1000,
 			Concurrency:      1,
 			ThumbnailMaxSize: image.Pt(360, 480),
 		})
-		env.FM, _ = file.NewUsecase(repo, storage.NewInMemoryFileStorage(), env.IP, l.Named("FM"))
+		env.FM = file.NewUsecase(repo, tx, storage.NewInMemoryFileStorage(), env.IP, l)
+		env.FCMDevices = fcm.NewDeviceUsecase(repo, tx)
 
 		// テスト用サーバー作成
 		e := echo.New()
 		e.JSONSerializer = extension.JSONSerializer{}
 		e.HTTPErrorHandler = extension.ErrorHandler(l)
-		e.Use(extension.Wrap(repo, env.CM))
+		e.Use(extension.Wrap(env.Users, env.CM))
 
 		r, err := rbac.New(repo)
 		if err != nil {
 			panic(err)
 		}
+		soundboard := qall.NewSoundboardUsecase(repo, tx, storage.NewInMemoryFileStorage(), l, env.Hub)
 		handlers := &Handlers{
-			RBAC:           r,
-			Repo:           env.Repository,
-			Hub:            env.Hub,
-			SessStore:      env.SessStore,
+			Soundboard:          soundboard,
+			Users:               env.Users,
+			StampUsecase:        env.StampUsecase,
+			ClipUsecase:         env.ClipUsecase,
+			StarUsecase:         env.StarUsecase,
+			StampPaletteUsecase: env.StampPaletteUsecase,
+			RBAC:                r,
+
+			BotUsecase:     env.BotUsecase,
+			Sessions:       env.Sessions,
 			ChannelUsecase: env.CM,
 			MessageUsecase: env.MM,
-			Replacer:       mutil.NewReplacer(utils.NewReplaceMapper(repo, env.CM)),
+			Replacer:       mutil.NewReplacer(message.NewReplaceMapper(repo, env.CM)),
+			FCMDevices:     env.FCMDevices,
 			FileUsecase:    env.FM,
 			Logger:         l,
 			Imaging:        env.IP,
+			WebhookUsecase: env.WebhookUsecase,
+			UserGroups:     env.UserGroups,
+			Tags:           env.Tags,
+			OAuth2:         oauth2.NewUsecase(repo, env.TX, oidc.NewOIDCService(repo, "", r), oauth2.Config{}),
 			Config: Config{
 				Version:         "version",
 				Revision:        "revision",
@@ -174,24 +150,32 @@ func TestMain(m *testing.M) {
 	// 後始末
 	for _, env := range envs {
 		env.Server.Close()
-		db, _ := env.DB.DB()
-		_ = db.Close()
-		env.Hub.Close()
+		env.CM.Wait()
+		env.MM.Wait()
+		env.Close()
 	}
 	os.Exit(code)
 }
 
 type Env struct {
-	Server     *httptest.Server
-	DB         *gorm.DB
-	Repository repository.Repository
-	CM         channel.Usecase
-	MM         message.Usecase
-	FM         file.Usecase
-	IP         imaging.Processor
-	SE         search.Engine
-	Hub        *hub.Hub
-	SessStore  session.Store
+	*testdb.Fixture
+	Users               *userservice.Usecase
+	ClipUsecase         *clip.Usecase
+	Server              *httptest.Server
+	CM                  channel.Usecase
+	MM                  message.Usecase
+	FM                  file.Usecase
+	IP                  imaging.Processor
+	SE                  search.Engine
+	Sessions            *sessionservice.Usecase
+	StarUsecase         *star.Usecase
+	FCMDevices          *fcm.DeviceUsecase
+	StampUsecase        *stamp.Usecase
+	BotUsecase          *bot.Usecase
+	StampPaletteUsecase *stamppalette.Usecase
+	WebhookUsecase      *webhook.Usecase
+	UserGroups          *usergroup.Usecase
+	Tags                *tag.Usecase
 }
 
 // Setup テストセットアップ
@@ -207,7 +191,7 @@ func Setup(t *testing.T, server string) *Env {
 // S 指定ユーザーのAPIセッショントークンを発行
 func (env *Env) S(t *testing.T, userID uuid.UUID) string {
 	t.Helper()
-	s, err := env.SessStore.IssueSession(context.TODO(), userID, nil)
+	s, err := env.Sessions.IssueSession(context.TODO(), userID, nil)
 	require.NoError(t, err)
 	return s.Token()
 }
@@ -238,7 +222,7 @@ func (env *Env) CreateUser(t *testing.T, userName string) model.UserInfo {
 	if userName == rand {
 		userName = random.AlphaNumeric(32)
 	}
-	u, err := env.Repository.CreateUser(context.TODO(), repository.CreateUserArgs{Name: userName, Password: "!test_test@test-", Role: role.User, IconFileID: uuid.Must(uuid.NewV7())})
+	u, err := env.Users.Create(context.TODO(), userservice.CreateArgs{Name: userName, Password: "!test_test@test-", Role: role.User, IconFileID: uuid.Must(uuid.NewV7())})
 	require.NoError(t, err)
 	return u
 }
@@ -249,7 +233,7 @@ func (env *Env) CreateAdmin(t *testing.T, userName string) model.UserInfo {
 	if userName == rand {
 		userName = random.AlphaNumeric(32)
 	}
-	u, err := env.Repository.CreateUser(context.TODO(), repository.CreateUserArgs{Name: userName, Password: "!test_test@test-", Role: role.Admin, IconFileID: uuid.Must(uuid.NewV4())})
+	u, err := env.Users.Create(context.TODO(), userservice.CreateArgs{Name: userName, Password: "!test_test@test-", Role: role.Admin, IconFileID: uuid.Must(uuid.NewV4())})
 	require.NoError(t, err)
 	return u
 }
@@ -261,12 +245,7 @@ func (env *Env) AddTag(t *testing.T, name string, userID uuid.UUID) model.UserTa
 		name = random.AlphaNumeric(20)
 	}
 
-	tag, err := env.Repository.GetOrCreateTag(context.TODO(), name)
-	require.NoError(t, err)
-
-	require.NoError(t, env.Repository.AddUserTag(context.TODO(), userID, tag.ID))
-
-	ut, err := env.Repository.GetUserTag(context.TODO(), userID, tag.ID)
+	ut, err := env.Tags.Add(t.Context(), userID, name)
 	require.NoError(t, err)
 	return ut
 }
@@ -278,7 +257,7 @@ func (env *Env) CreateUserGroup(t *testing.T, name, description, groupType strin
 		name = random.AlphaNumeric(20)
 	}
 	icon := env.CreateFile(t, uuid.Nil, uuid.Nil)
-	ug, err := env.Repository.CreateUserGroup(context.TODO(), name, description, groupType, adminID, icon.GetID())
+	ug, err := env.UserGroups.Create(t.Context(), name, description, groupType, adminID, icon.GetID())
 	require.NoError(t, err)
 	return ug
 }
@@ -286,7 +265,7 @@ func (env *Env) CreateUserGroup(t *testing.T, name, description, groupType strin
 // AddUserToUserGroup ユーザーをユーザーグループに必ず追加します
 func (env *Env) AddUserToUserGroup(t *testing.T, userID, groupID uuid.UUID, role string) {
 	t.Helper()
-	require.NoError(t, env.Repository.AddUserToGroup(context.TODO(), userID, groupID, role))
+	require.NoError(t, env.UserGroups.AddMember(t.Context(), groupID, userID, role))
 }
 
 // CreateChannel チャンネルを必ず作成します
@@ -327,7 +306,7 @@ func (env *Env) CreateThread(t *testing.T, userID, channelID uuid.UUID) *model.T
 // AddStar 指定したチャンネルをスターします
 func (env *Env) AddStar(t *testing.T, userID, channelID uuid.UUID) {
 	t.Helper()
-	require.NoError(t, env.Repository.AddStar(context.TODO(), userID, channelID))
+	require.NoError(t, env.StarUsecase.Add(context.TODO(), userID, channelID))
 }
 
 // CreateDMChannel DMチャンネルを必ず作成します
@@ -357,7 +336,7 @@ func (env *Env) DeleteMessage(t *testing.T, messageID uuid.UUID) {
 // MakeMessageUnread 指定したメッセージを未読にします
 func (env *Env) MakeMessageUnread(t *testing.T, userID, messageID uuid.UUID) {
 	t.Helper()
-	require.NoError(t, env.Repository.SetMessageUnreads(context.TODO(), map[uuid.UUID]bool{userID: false}, messageID))
+	require.NoError(t, env.MM.SetMessageUnreads(context.TODO(), map[uuid.UUID]bool{userID: false}, messageID))
 }
 
 // CreateStamp スタンプを必ず作成します
@@ -368,7 +347,7 @@ func (env *Env) CreateStamp(t *testing.T, creator uuid.UUID, name string) *model
 		name = "stamp_" + random.AlphaNumeric(20)
 	}
 	f := env.CreateFile(t, creator, uuid.Nil)
-	s, err := env.Repository.CreateStamp(context.TODO(), repository.CreateStampArgs{
+	s, err := env.StampUsecase.Create(context.TODO(), stamp.CreateArgs{
 		Name:      name,
 		FileID:    f.GetID(),
 		CreatorID: creator,
@@ -383,7 +362,7 @@ func (env *Env) CreateStampPalette(t *testing.T, creator uuid.UUID, name string,
 	if name == rand {
 		name = random.AlphaNumeric(20)
 	}
-	sp, err := env.Repository.CreateStampPalette(context.TODO(), name, "desc", stamps, creator)
+	sp, err := env.StampPaletteUsecase.Create(context.TODO(), name, "desc", stamps, creator)
 	require.NoError(t, err)
 	return sp
 }
@@ -440,7 +419,7 @@ func (env *Env) CreateBot(t *testing.T, name string, creatorID uuid.UUID) *model
 		name = random.AlphaNumeric(20)
 	}
 	f := env.CreateFile(t, creatorID, uuid.Nil)
-	b, err := env.Repository.CreateBot(context.TODO(), name, "po", "totally a desc", f.GetID(), creatorID, model.BotModeHTTP, model.BotInactive, "https://example.com")
+	b, _, err := env.BotUsecase.Create(t.Context(), bot.CreateArgs{Name: name, DisplayName: "po", Description: "totally a desc", IconFileID: f.GetID(), CreatorID: creatorID, Mode: model.BotModeHTTP, WebhookURL: "https://example.com"})
 	require.NoError(t, err)
 	return b
 }
@@ -452,7 +431,7 @@ func (env *Env) CreateWebhook(t *testing.T, name string, creatorID, channelID uu
 		name = random.AlphaNumeric(20)
 	}
 	f := env.CreateFile(t, creatorID, uuid.Nil)
-	w, err := env.Repository.CreateWebhook(context.TODO(), name, "po", channelID, f.GetID(), creatorID, random.SecureAlphaNumeric(20))
+	w, err := env.WebhookUsecase.Create(t.Context(), webhook.CreateArgs{Name: name, Description: "po", ChannelID: channelID, IconFileID: f.GetID(), CreatorID: creatorID, Secret: random.SecureAlphaNumeric(20)})
 	require.NoError(t, err)
 	return w
 }
@@ -486,15 +465,26 @@ func (env *Env) CreateOAuth2Client(t *testing.T, name string, creatorID uuid.UUI
 	for _, opt := range opts {
 		opt(client)
 	}
-	require.NoError(t, env.Repository.SaveClient(context.TODO(), client))
+	require.NoError(t, env.TX.WithinTransaction(t.Context(), func(ctx context.Context) error {
+		return env.Repository.SaveClient(ctx, client)
+	}))
 	return client
 }
 
 // IssueToken OAuth2トークンを必ず発行します
 func (env *Env) IssueToken(t *testing.T, client *model.OAuth2Client, userID uuid.UUID) *model.OAuth2Token {
 	t.Helper()
-	tok, err := env.Repository.IssueToken(context.TODO(), client, userID, "https://example.com", model.AccessScopes{"read": {}}, 86400, false)
-	require.NoError(t, err)
+	return env.issueTokenWithScopes(t, client, userID, model.AccessScopes{"read": {}})
+}
+
+func (env *Env) issueTokenWithScopes(t *testing.T, client *model.OAuth2Client, userID uuid.UUID, scopes model.AccessScopes) *model.OAuth2Token {
+	t.Helper()
+	var tok *model.OAuth2Token
+	require.NoError(t, env.TX.WithinTransaction(t.Context(), func(ctx context.Context) error {
+		var err error
+		tok, err = env.Repository.IssueToken(ctx, client, userID, client.RedirectURI, scopes, 86400, false)
+		return err
+	}))
 	return tok
 }
 
@@ -507,15 +497,7 @@ func (env *Env) CreateClipFolder(t *testing.T, name, desc string, creatorID uuid
 	if desc == rand {
 		desc = random.AlphaNumeric(20)
 	}
-	cf, err := env.Repository.CreateClipFolder(context.TODO(), creatorID, name, desc)
+	cf, err := env.ClipUsecase.CreateFolder(context.TODO(), creatorID, name, desc)
 	require.NoError(t, err)
 	return cf
-}
-
-func getEnvOrDefault(env string, def string) string {
-	s := os.Getenv(env)
-	if len(s) == 0 {
-		return def
-	}
-	return s
 }

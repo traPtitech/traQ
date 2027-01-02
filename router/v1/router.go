@@ -1,54 +1,42 @@
 package v1
 
 import (
-	"encoding/gob"
 	"net/http"
 
-	"github.com/gofrs/uuid"
+	"github.com/labstack/echo/v5"
 	"github.com/leandro-lugaresi/hub"
-	"go.uber.org/zap"
 
 	"github.com/traPtitech/traQ/event"
 	"github.com/traPtitech/traQ/model"
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/consts"
-	"github.com/traPtitech/traQ/router/extension"
 	"github.com/traPtitech/traQ/router/extension/herror"
 	"github.com/traPtitech/traQ/router/middlewares"
-	"github.com/traPtitech/traQ/router/session"
-	"github.com/traPtitech/traQ/service/channel"
 	"github.com/traPtitech/traQ/service/file"
-	"github.com/traPtitech/traQ/service/message"
+	"github.com/traPtitech/traQ/service/oauth2"
 	"github.com/traPtitech/traQ/service/rbac"
 	"github.com/traPtitech/traQ/service/rbac/permission"
-	mutil "github.com/traPtitech/traQ/utils/message"
-
-	"github.com/labstack/echo/v5"
+	sessionservice "github.com/traPtitech/traQ/service/session"
+	"github.com/traPtitech/traQ/service/stamp"
+	userservice "github.com/traPtitech/traQ/service/user"
 )
-
-func init() {
-	gob.Register(uuid.UUID{})
-}
 
 // Handlers ハンドラ
 type Handlers struct {
-	RBAC           rbac.RBAC
-	Repo           repository.Repository
-	Hub            *hub.Hub
-	Logger         *zap.Logger
-	SessStore      session.Store
-	ChannelUsecase channel.Usecase
-	MessageUsecase message.Usecase
-	FileUsecase    file.Usecase
-	Replacer       *mutil.Replacer
-	EmojiCache     *EmojiCache
+	OAuth2       *oauth2.Usecase
+	Users        *userservice.Usecase
+	StampUsecase *stamp.Usecase
+	RBAC         rbac.RBAC
+	Hub          *hub.Hub
+	Sessions     *sessionservice.Usecase
+	FileUsecase  file.Usecase
+	EmojiCache   *EmojiCache
 }
 
 // Setup APIルーティングを行います
 func (h *Handlers) Setup(e *echo.Group) {
 	// middleware preparation
 	requires := middlewares.AccessControlMiddlewareGenerator(h.RBAC)
-	retrieve := middlewares.NewParamRetriever(h.Repo, h.ChannelUsecase, h.FileUsecase)
+
 	blockBot := middlewares.BlockBot()
 
 	requiresFileAccessPerm := middlewares.CheckFileAccessPerm(h.FileUsecase)
@@ -57,7 +45,7 @@ func (h *Handlers) Setup(e *echo.Group) {
 		return herror.HTTPError(http.StatusGone, "This API has been deleted. Please migrate to v3 or newer API.")
 	}
 
-	api := e.Group("/1.0", middlewares.UserAuthenticate(h.Repo, h.SessStore))
+	api := e.Group("/1.0", middlewares.UserAuthenticate(h.Users, h.OAuth2, h.Sessions))
 	{
 		apiUsers := api.Group("/users")
 		{
@@ -202,7 +190,7 @@ func (h *Handlers) Setup(e *echo.Group) {
 		apiFiles := api.Group("/files")
 		{
 			apiFiles.POST("", gone)
-			apiFilesFid := apiFiles.Group("/:fileID", retrieve.FileID(), requiresFileAccessPerm)
+			apiFilesFid := apiFiles.Group("/:fileID", middlewares.FileID(h.FileUsecase), requiresFileAccessPerm)
 			{
 				apiFilesFid.GET("", h.GetFileByID, requires(permission.DownloadFile))
 				apiFilesFid.GET("/meta", h.GetMetaDataByFileID, requires(permission.DownloadFile))
@@ -312,7 +300,7 @@ func (h *Handlers) Setup(e *echo.Group) {
 			apiPublic.GET("/icon/:username", h.GetPublicUserIcon)
 			apiPublic.GET("/emoji.json", h.GetPublicEmojiJSON)
 			apiPublic.GET("/emoji.css", h.GetPublicEmojiCSS)
-			apiPublic.GET("/emoji/:stampID", h.GetPublicEmojiImage, retrieve.StampID(false))
+			apiPublic.GET("/emoji/:stampID", h.GetPublicEmojiImage, middlewares.StampID(h.StampUsecase, false))
 		}
 		apiNoAuth.POST("/webhooks/:webhookID", gone)
 		apiNoAuth.POST("/webhooks/:webhookID/github", gone)
@@ -333,9 +321,4 @@ func getStampFromContext(c *echo.Context) *model.Stamp {
 
 func getFileFromContext(c *echo.Context) model.File {
 	return c.Get(consts.KeyParamFile).(model.File)
-}
-
-// L ロガーを返します
-func (h *Handlers) L(c *echo.Context) *zap.Logger {
-	return h.Logger.With(zap.String("requestId", extension.GetRequestID(c)))
 }
