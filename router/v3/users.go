@@ -560,7 +560,7 @@ type PutThreadSubscriptionDefaultRequest struct {
 
 func (r PutThreadSubscriptionDefaultRequest) Validate() error {
 	return vd.ValidateStruct(&r,
-		vd.Field(&r.Level, vd.NotNil, vd.Min(-1), vd.Max(2)),
+		vd.Field(&r.Level, vd.NotNil, vd.Min(model.ChannelSubscribeLevelInherit.Int()), vd.Max(model.ChannelSubscribeLevelMarkAndNotify.Int())),
 	)
 }
 
@@ -572,7 +572,7 @@ func (h *Handlers) GetMyThreadSubscription(c *echo.Context) error {
 	}
 
 	setting, err := h.Repo.GetThreadSubscription(c.Request().Context(), getRequestUserID(c), ch.ID)
-	result := threadSubscriptionResponse{ChannelID: ch.ID, Level: -1}
+	result := threadSubscriptionResponse{ChannelID: ch.ID, Level: model.ChannelSubscribeLevelInherit.Int()}
 	if err != nil {
 		if !errors.Is(err, repository.ErrNotFound) {
 			return herror.InternalServerError(err)
@@ -591,7 +591,7 @@ type PutThreadSubscriptionRequest struct {
 
 func (r PutThreadSubscriptionRequest) Validate() error {
 	return vd.ValidateStruct(&r,
-		vd.Field(&r.Level, vd.NotNil, vd.Min(-1), vd.Max(2)),
+		vd.Field(&r.Level, vd.NotNil, vd.Min(model.ChannelSubscribeLevelInherit.Int()), vd.Max(model.ChannelSubscribeLevelMarkAndNotify.Int())),
 	)
 }
 
@@ -617,7 +617,7 @@ func (h *Handlers) SetMyThreadSubscriptionDefault(c *echo.Context) error {
 		return herror.BadRequest("channel must be public")
 	}
 
-	if err := h.Repo.SetThreadSubscriptionDefault(ctx, getRequestUserID(c), ch.ID, req.Level.V); err != nil {
+	if err := h.Repo.SetThreadSubscriptionDefault(ctx, getRequestUserID(c), ch.ID, model.ChannelSubscribeLevel(req.Level.V)); err != nil {
 		return herror.InternalServerError(err)
 	}
 	return c.NoContent(http.StatusNoContent)
@@ -635,7 +635,7 @@ func (h *Handlers) SetMyThreadSubscription(c *echo.Context) error {
 		return err
 	}
 
-	if err := h.Repo.SetThreadSubscription(c.Request().Context(), getRequestUserID(c), ch.ID, req.Level.V); err != nil {
+	if err := h.Repo.SetThreadSubscription(c.Request().Context(), getRequestUserID(c), ch.ID, model.ChannelSubscribeLevel(req.Level.V)); err != nil {
 		return herror.InternalServerError(err)
 	}
 	return c.NoContent(http.StatusNoContent)

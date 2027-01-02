@@ -400,7 +400,7 @@ func TestRepositoryImpl_GetUserIDs_ThreadSubscribers(t *testing.T) {
 	repo, _, _ := setup(t, common)
 	ctx := context.Background()
 
-	checkSubscriber := func(t *testing.T, threadLevel, defaultLevel, parentLevel int, forced bool, status model.UserAccountStatus, bot, markExpected, notifyExpected bool) {
+	checkSubscriber := func(t *testing.T, threadLevel, defaultLevel model.ChannelSubscribeLevel, parentLevel int, forced bool, status model.UserAccountStatus, bot, markExpected, notifyExpected bool) {
 		t.Helper()
 
 		parent := mustMakeChannel(t, repo, rand)

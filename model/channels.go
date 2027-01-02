@@ -108,6 +108,9 @@ func (upc *UsersPrivateChannel) TableName() string {
 // ChannelSubscribeLevel チャンネル購読レベル
 type ChannelSubscribeLevel int
 
+// ChannelSubscribeLevelInherit スレッドの通知設定を上位の設定から継承する。
+const ChannelSubscribeLevelInherit ChannelSubscribeLevel = -1
+
 const (
 	// ChannelSubscribeLevelNone レベル：無し
 	ChannelSubscribeLevelNone ChannelSubscribeLevel = iota

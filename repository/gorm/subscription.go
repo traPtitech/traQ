@@ -1,0 +1,536 @@
+package gorm
+
+import (
+	"context"
+
+	"github.com/gofrs/uuid"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
+	"github.com/traPtitech/traQ/event"
+	"github.com/traPtitech/traQ/model"
+	"github.com/traPtitech/traQ/repository"
+	"github.com/traPtitech/traQ/utils/gormutil"
+)
+
+func lockSubscriptionChannel(tx *gorm.DB, channelID uuid.UUID) error {
+	return forUpdate(tx).Select("id").First(&model.Channel{ID: channelID}).Error
+}
+
+// ChangeChannelSubscription implements ChannelRepository interface.
+func (repo *Repository) ChangeChannelSubscription(ctx context.Context, channelID uuid.UUID, args repository.ChangeChannelSubscriptionArgs) (on []uuid.UUID, off []uuid.UUID, err error) {
+	if channelID == uuid.Nil {
+		return nil, nil, repository.ErrNilID
+	}
+
+	on = make([]uuid.UUID, 0)
+	off = make([]uuid.UUID, 0)
+
+	uids := make([]uuid.UUID, 0)
+	for uid := range args.Subscription {
+		uids = append(uids, uid)
+	}
+
+	err = repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockSubscriptionChannel(tx, channelID); err != nil {
+			if err == gorm.ErrRecordNotFound {
+				return nil
+			}
+			return err
+		}
+		// 指定された各ユーザーの現在のチャンネルの購読設定を取得
+		query := tx.Where(&model.UserSubscribeChannel{ChannelID: channelID})
+		if !args.Replace {
+			query = query.Where("user_id IN (?)", uids)
+		}
+		var _current []*model.UserSubscribeChannel
+		if err := query.Find(&_current).Error; err != nil {
+			return err
+		}
+		current := make(map[uuid.UUID]model.ChannelSubscribeLevel, len(_current))
+		for _, s := range _current {
+			current[s.UserID] = s.GetLevel()
+		}
+
+		subscriptions := make(map[uuid.UUID]model.ChannelSubscribeLevel, len(args.Subscription))
+		if args.Replace {
+			for uid, level := range current {
+				if level == model.ChannelSubscribeLevelMarkAndNotify {
+					subscriptions[uid] = model.ChannelSubscribeLevelNone
+				}
+			}
+		}
+		for uid, level := range args.Subscription {
+			subscriptions[uid] = level
+		}
+
+		for uid, level := range subscriptions {
+			if cl := current[uid]; cl == level {
+				continue // 既に同じ設定がされているのでスキップ
+			}
+
+			switch level {
+			case model.ChannelSubscribeLevelNone:
+				if _, ok := current[uid]; !ok {
+					continue // 既にオフ
+				}
+
+				if args.KeepOffLevel {
+					if cl := current[uid]; cl == model.ChannelSubscribeLevelMark {
+						continue // 未読管理のみをキープしたままにする
+					}
+				}
+
+				if err := tx.Delete(&model.UserSubscribeChannel{}, &model.UserSubscribeChannel{UserID: uid, ChannelID: channelID}).Error; err != nil {
+					return err
+				}
+				if current[uid] == model.ChannelSubscribeLevelMarkAndNotify {
+					off = append(off, uid)
+				}
+
+			case model.ChannelSubscribeLevelMark:
+				if _, ok := current[uid]; ok {
+					if err := tx.Model(model.UserSubscribeChannel{}).
+						Where(&model.UserSubscribeChannel{UserID: uid, ChannelID: channelID}).
+						Updates(map[string]interface{}{"mark": true, "notify": false}).
+						Error; err != nil {
+						return err
+					}
+				} else {
+					if err := tx.Create(&model.UserSubscribeChannel{UserID: uid, ChannelID: channelID, Mark: true, Notify: false}).Error; err != nil {
+						if gormutil.IsMySQLForeignKeyConstraintFailsError(err) {
+							continue // 存在しないユーザーは無視
+						}
+						return err
+					}
+				}
+				if current[uid] == model.ChannelSubscribeLevelMarkAndNotify {
+					off = append(off, uid)
+				}
+
+			case model.ChannelSubscribeLevelMarkAndNotify:
+				if _, ok := current[uid]; ok {
+					if err := tx.Model(model.UserSubscribeChannel{}).
+						Where(&model.UserSubscribeChannel{UserID: uid, ChannelID: channelID}).
+						Updates(map[string]interface{}{"mark": true, "notify": true}).
+						Error; err != nil {
+						return err
+					}
+				} else {
+					if err := tx.Create(&model.UserSubscribeChannel{UserID: uid, ChannelID: channelID, Mark: true, Notify: true}).Error; err != nil {
+						if gormutil.IsMySQLForeignKeyConstraintFailsError(err) {
+							continue // 存在しないユーザーは無視
+						}
+						return err
+					}
+				}
+				on = append(on, uid)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+
+	if len(on) > 0 || len(off) > 0 {
+		event.Publish(repo.hub, event.ChannelSubscribersChangedPayload{
+			ChannelID:     channelID,
+			SubscriberIDs: append(on, off...),
+		})
+	}
+	return on, off, nil
+}
+
+// GetChannelSubscriptions implements ChannelRepository interface.
+func (repo *Repository) GetChannelSubscriptions(ctx context.Context, query repository.ChannelSubscriptionQuery) ([]*model.UserSubscribeChannel, error) {
+	tx := repo.db.WithContext(ctx)
+
+	if query.UserID.Valid {
+		tx = tx.Where("user_id = ?", query.UserID.V)
+	}
+	if query.ChannelID.Valid {
+		tx = tx.Where("channel_id = ?", query.ChannelID.V)
+	}
+	switch query.Level {
+	case model.ChannelSubscribeLevelMark:
+		tx = tx.Where("mark = true AND notify = false")
+	case model.ChannelSubscribeLevelMarkAndNotify:
+		tx = tx.Where("mark = true AND notify = true")
+	default:
+		tx = tx.Where("mark = true OR notify = true")
+	}
+
+	result := make([]*model.UserSubscribeChannel, 0)
+	err := tx.Find(&result).Error
+	return result, err
+}
+
+// GetThreadSubscriptionDefaults implements ChannelRepository interface.
+func (repo *Repository) GetThreadSubscriptionDefaults(ctx context.Context, userID uuid.UUID) ([]*model.UserThreadSubscriptionDefault, error) {
+	if userID == uuid.Nil {
+		return nil, repository.ErrNilID
+	}
+	result := make([]*model.UserThreadSubscriptionDefault, 0)
+	err := repo.db.WithContext(ctx).Where("user_id = ?", userID).Find(&result).Error
+	return result, err
+}
+
+// SetThreadSubscriptionDefault implements ChannelRepository interface.
+func (repo *Repository) SetThreadSubscriptionDefault(ctx context.Context, userID, channelID uuid.UUID, level model.ChannelSubscribeLevel) error {
+	if userID == uuid.Nil || channelID == uuid.Nil {
+		return repository.ErrNilID
+	}
+	if level < model.ChannelSubscribeLevelInherit || level > model.ChannelSubscribeLevelMarkAndNotify {
+		return repository.ArgError("level", "level must be between -1 and 2")
+	}
+	setting := model.UserThreadSubscriptionDefault{
+		UserID:    userID,
+		ChannelID: channelID,
+		Level:     level,
+	}
+
+	var changed bool
+	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockSubscriptionChannel(tx, channelID); err != nil {
+			return convertError(err)
+		}
+		var levels []model.ChannelSubscribeLevel
+		if err := tx.Model(&setting).Where("user_id = ? AND channel_id = ?", userID, channelID).
+			Pluck("level", &levels).Error; err != nil {
+			return err
+		}
+		previous := model.ChannelSubscribeLevelInherit
+		if len(levels) > 0 {
+			previous = levels[0]
+		}
+		changed = subscriptionClass(previous) != subscriptionClass(level)
+
+		if previous == level {
+			return nil
+		}
+		if level == model.ChannelSubscribeLevelInherit {
+			return tx.Delete(&model.UserThreadSubscriptionDefault{}, "user_id = ? AND channel_id = ?", userID, channelID).Error
+		}
+		return tx.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "user_id"}, {Name: "channel_id"}},
+			DoUpdates: clause.AssignmentColumns([]string{"level"}),
+		}).Create(&setting).Error
+	})
+	if err != nil {
+		return err
+	}
+
+	if changed {
+		event.Publish(repo.hub, event.ThreadDefaultSubscribersChangedPayload{
+			ChannelID:     channelID,
+			SubscriberIDs: []uuid.UUID{userID},
+		})
+	}
+	return nil
+}
+
+// GetThreadSubscriptions implements ChannelRepository interface.
+func (repo *Repository) GetThreadSubscriptions(ctx context.Context, userID uuid.UUID) ([]*model.UserThreadSubscription, error) {
+	if userID == uuid.Nil {
+		return nil, repository.ErrNilID
+	}
+	result := make([]*model.UserThreadSubscription, 0)
+	err := repo.db.WithContext(ctx).Where("user_id = ?", userID).Find(&result).Error
+	return result, err
+}
+
+// GetThreadSubscription implements ChannelRepository interface.
+func (repo *Repository) GetThreadSubscription(ctx context.Context, userID, channelID uuid.UUID) (*model.UserThreadSubscription, error) {
+	if userID == uuid.Nil || channelID == uuid.Nil {
+		return nil, repository.ErrNilID
+	}
+	var result model.UserThreadSubscription
+	if err := repo.db.WithContext(ctx).Where("user_id = ? AND channel_id = ?", userID, channelID).First(&result).Error; err != nil {
+		return nil, convertError(err)
+	}
+	return &result, nil
+}
+
+// SetThreadSubscription implements ChannelRepository interface.
+func (repo *Repository) SetThreadSubscription(ctx context.Context, userID, channelID uuid.UUID, level model.ChannelSubscribeLevel) error {
+	if userID == uuid.Nil || channelID == uuid.Nil {
+		return repository.ErrNilID
+	}
+	if level < model.ChannelSubscribeLevelInherit || level > model.ChannelSubscribeLevelMarkAndNotify {
+		return repository.ArgError("level", "level must be between -1 and 2")
+	}
+	setting := model.UserThreadSubscription{
+		UserID:    userID,
+		ChannelID: channelID,
+		Level:     level,
+	}
+
+	var changed bool
+	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockSubscriptionChannel(tx, channelID); err != nil {
+			return convertError(err)
+		}
+		var levels []model.ChannelSubscribeLevel
+		if err := tx.Model(&setting).Where("user_id = ? AND channel_id = ?", userID, channelID).
+			Pluck("level", &levels).Error; err != nil {
+			return err
+		}
+		previous := model.ChannelSubscribeLevelInherit
+		if len(levels) > 0 {
+			previous = levels[0]
+		}
+		changed = subscriptionClass(previous) != subscriptionClass(level)
+
+		if previous == level {
+			return nil
+		}
+		if level == model.ChannelSubscribeLevelInherit {
+			return tx.Delete(&model.UserThreadSubscription{}, "user_id = ? AND channel_id = ?", userID, channelID).Error
+		}
+		return tx.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "user_id"}, {Name: "channel_id"}},
+			DoUpdates: clause.AssignmentColumns([]string{"level"}),
+		}).Create(&setting).Error
+	})
+	if err != nil {
+		return err
+	}
+
+	if changed {
+		event.Publish(repo.hub, event.ThreadSubscribersChangedPayload{
+			ChannelID:     channelID,
+			SubscriberIDs: []uuid.UUID{userID},
+		})
+	}
+	return nil
+}
+
+func subscriptionClass(level model.ChannelSubscribeLevel) model.ChannelSubscribeLevel {
+	if level == model.ChannelSubscribeLevelMark {
+		return model.ChannelSubscribeLevelNone
+	}
+	return level
+}
+
+// GetThreadSubscribers implements ChannelRepository interface.
+func (repo *Repository) GetThreadSubscribers(ctx context.Context, threadID uuid.UUID) (users []uuid.UUID, err error) {
+	users = make([]uuid.UUID, 0)
+	if threadID == uuid.Nil {
+		return nil, repository.ErrNilID
+	}
+
+	err = repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var err error
+		users, err = getThreadSubscribers(ctx, tx, threadID)
+		return err
+	})
+	return users, err
+}
+
+func getThreadSubscribers(ctx context.Context, tx *gorm.DB, threadID uuid.UUID) ([]uuid.UUID, error) {
+	tx = tx.WithContext(ctx)
+	users := make([]uuid.UUID, 0)
+	var thread model.Channel
+	if err := tx.Where("id = ? AND type = ?", threadID, model.ChannelTypeThread).
+		First(&thread).Error; err != nil {
+		return nil, convertError(err)
+	}
+	var parent model.Channel
+	if err := tx.First(&parent, "id = ?", thread.ParentID).Error; err != nil {
+		return nil, convertError(err)
+	}
+
+	if err := threadSubscriberQuery(tx, threadID, model.ChannelSubscribeLevelMarkAndNotify).
+		Pluck("user_id", &users).Error; err != nil {
+		return nil, err
+	}
+
+	return users, nil
+}
+
+func subscribedChannelsScope(userID uuid.UUID) func(*gorm.DB) *gorm.DB {
+	return func(tx *gorm.DB) *gorm.DB {
+		// 通常チャンネルの通知設定。
+		tx = tx.Joins(`LEFT JOIN users_subscribe_channels channel_subscription
+			ON channel_subscription.channel_id = channels.id AND channel_subscription.user_id = ?`,
+			userID)
+
+		tx = joinThreadSubscriptions(tx, userID)
+
+		// 通常チャンネル
+		channels := clause.Expr{
+			SQL:  "channels.type = ? AND (channels.is_forced = TRUE OR channel_subscription.user_id IS NOT NULL)",
+			Vars: []any{model.ChannelTypePublic},
+		}
+
+		threads := clause.Expr{
+			SQL:  "channels.type = ? AND ? >= ?",
+			Vars: []any{model.ChannelTypeThread, threadSubscriptionLevel(), model.ChannelSubscribeLevelMark},
+		}
+		return tx.Where(clause.Or(clause.And(channels), clause.And(threads)))
+	}
+}
+
+// userID は特定ユーザーの UUID または users.id 列。
+func joinThreadSubscriptions(tx *gorm.DB, userID any) *gorm.DB {
+	// スレッドの通知設定
+	tx = tx.Joins(`LEFT JOIN user_thread_subscriptions thread_subscription
+			ON thread_subscription.channel_id = channels.id AND thread_subscription.user_id = ?`,
+		userID)
+
+	// スレッドのデフォルトの通知設定
+	tx = tx.Joins(`LEFT JOIN user_thread_subscription_defaults thread_default
+			ON thread_default.channel_id = channels.parent_id AND thread_default.user_id = ?`,
+		userID)
+
+	// 親チャンネルとその通知設定。
+	tx = tx.Joins(`LEFT JOIN channels parent_channel
+			ON parent_channel.id = channels.parent_id AND parent_channel.deleted_at IS NULL`)
+	tx = tx.Joins(`LEFT JOIN users_subscribe_channels parent_subscription
+			ON parent_subscription.channel_id = parent_channel.id AND parent_subscription.user_id = ?`, userID)
+
+	return tx
+}
+
+// 個別設定、親のスレッド既定値、親の購読設定の順に解決する。継承は未設定と同じ扱い。
+func threadSubscriptionLevel() clause.Expr {
+	return gorm.Expr(`COALESCE(
+        NULLIF(thread_subscription.level, ?),
+        NULLIF(thread_default.level, ?),
+        CASE
+            WHEN parent_channel.is_forced = TRUE OR parent_subscription.notify = TRUE THEN ?
+            WHEN parent_subscription.mark = TRUE THEN ?
+            ELSE ?
+        END
+    )`, model.ChannelSubscribeLevelInherit, model.ChannelSubscribeLevelInherit,
+		model.ChannelSubscribeLevelMarkAndNotify, model.ChannelSubscribeLevelMark, model.ChannelSubscribeLevelNone)
+}
+
+func threadUsers(tx *gorm.DB, threadID uuid.UUID) *gorm.DB {
+	tx = tx.Model(&model.User{}).
+		Joins("JOIN channels ON channels.id = ? AND channels.type = ? AND channels.deleted_at IS NULL", threadID, model.ChannelTypeThread)
+	return joinThreadSubscriptions(tx, clause.Column{Table: "users", Name: "id"})
+}
+
+func threadSubscriberQuery(tx *gorm.DB, threadID uuid.UUID, minimum model.ChannelSubscribeLevel) *gorm.DB {
+	return threadUsers(tx, threadID).Select("users.id AS user_id").
+		Where("? >= ?", threadSubscriptionLevel(), minimum)
+}
+
+// 作成者と親メッセージの投稿者が未購読なら未読管理を有効にする。
+func initializeThreadSubscriptions(tx *gorm.DB, threadID, creatorID, authorID uuid.UUID) ([]uuid.UUID, error) {
+	var ids []uuid.UUID
+	if err := threadUsers(tx, threadID).
+		Where("users.id IN ?", []uuid.UUID{creatorID, authorID}).
+		Where("? = ?", threadSubscriptionLevel(), model.ChannelSubscribeLevelNone).
+		Pluck("users.id", &ids).Error; err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		if err := tx.Create(&model.UserThreadSubscription{
+			UserID: id, ChannelID: threadID, Level: model.ChannelSubscribeLevelMark,
+		}).Error; err != nil {
+			return nil, err
+		}
+	}
+	return ids, nil
+}
+
+// ChangeThreadSubscription implements ChannelRepository interface.
+func (repo *Repository) ChangeThreadSubscription(ctx context.Context, threadID uuid.UUID, args repository.ChangeChannelSubscriptionArgs) (on []uuid.UUID, off []uuid.UUID, err error) {
+	if threadID == uuid.Nil {
+		return nil, nil, repository.ErrNilID
+	}
+	for _, level := range args.Subscription {
+		if level != model.ChannelSubscribeLevelNone && level != model.ChannelSubscribeLevelMarkAndNotify {
+			return nil, nil, repository.ArgError("level", "level must be 0 or 2")
+		}
+	}
+
+	on = make([]uuid.UUID, 0)
+	off = make([]uuid.UUID, 0)
+
+	changed := make([]uuid.UUID, 0)
+	err = repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockSubscriptionChannel(tx, threadID); err != nil {
+			return convertError(err)
+		}
+		currentSubscribers, err := getThreadSubscribers(ctx, tx, threadID)
+		if err != nil {
+			return err
+		}
+		current := make(map[uuid.UUID]bool, len(currentSubscribers))
+
+		subscriptions := make(map[uuid.UUID]model.ChannelSubscribeLevel, len(args.Subscription))
+		for _, id := range currentSubscribers {
+			current[id] = true
+			if args.Replace {
+				subscriptions[id] = model.ChannelSubscribeLevelNone
+			}
+		}
+		for id, level := range args.Subscription {
+			subscriptions[id] = level
+		}
+
+		// 存在しないユーザーを除外してから保存する。
+		ids := make([]uuid.UUID, 0, len(subscriptions))
+		for id := range subscriptions {
+			ids = append(ids, id)
+		}
+		var existingUsers []uuid.UUID
+		if err := tx.Model(&model.User{}).Where("id IN (?)", ids).Pluck("id", &existingUsers).Error; err != nil {
+			return err
+		}
+
+		var currentSettings []model.UserThreadSubscription
+		if err := tx.Where("channel_id = ? AND user_id IN (?)", threadID, existingUsers).Find(&currentSettings).Error; err != nil {
+			return err
+		}
+		currentLevels := make(map[uuid.UUID]model.ChannelSubscribeLevel, len(currentSettings))
+		for _, setting := range currentSettings {
+			currentLevels[setting.UserID] = setting.Level
+		}
+		settings := make([]model.UserThreadSubscription, 0, len(existingUsers))
+		for _, id := range existingUsers {
+			level := subscriptions[id]
+			if level == model.ChannelSubscribeLevelNone && !current[id] {
+				continue // 通知されていないユーザーの設定は維持する。
+			}
+
+			settings = append(settings, model.UserThreadSubscription{UserID: id, ChannelID: threadID, Level: level})
+			previous, ok := currentLevels[id]
+			if !ok {
+				previous = model.ChannelSubscribeLevelInherit
+			}
+			if subscriptionClass(previous) != subscriptionClass(level) {
+				changed = append(changed, id)
+			}
+			if level == model.ChannelSubscribeLevelMarkAndNotify && !current[id] {
+				on = append(on, id)
+			} else if level == model.ChannelSubscribeLevelNone {
+				off = append(off, id)
+			}
+		}
+		if len(settings) == 0 {
+			return nil
+		}
+
+		return tx.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "user_id"}, {Name: "channel_id"}},
+			DoUpdates: clause.AssignmentColumns([]string{"level"}),
+		}).Create(&settings).Error
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+
+	if len(changed) > 0 {
+		event.Publish(repo.hub, event.ThreadSubscribersChangedPayload{
+			ChannelID:     threadID,
+			SubscriberIDs: changed,
+		})
+	}
+
+	return on, off, nil
+}
