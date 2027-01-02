@@ -305,7 +305,9 @@ func TestChannelAndMessageWritesRequireTransaction(t *testing.T) {
 		require.ErrorIs(t, err, repository.ErrTxRequired)
 	}
 	check(r.RecordChannelEvent(ctx, id, model.ChannelEventPinAdded, nil, time.Now()))
-	_, err := r.GetChannelForUpdate(ctx, id)
+	_, err := r.SetMessageUnreads(ctx, map[uuid.UUID]bool{id: true}, id)
+	check(err)
+	_, err = r.GetChannelForUpdate(ctx, id)
 	check(err)
 	_, err = r.GetChannelForShare(ctx, id)
 	check(err)
@@ -324,6 +326,10 @@ func TestChannelAndMessageWritesRequireTransaction(t *testing.T) {
 	_, err = r.SetThreadSubscription(ctx, id, id, 1)
 	check(err)
 	_, err = r.SetThreadSubscriptionDefault(ctx, id, id, 1)
+	check(err)
+	_, err = r.UpdateMessage(ctx, id, "invalid")
+	check(err)
+	_, err = r.DeleteMessage(ctx, id)
 	check(err)
 	_, err = r.ReadChannel(ctx, repository.ReadChannelQuery{UserID: id, ChannelID: id})
 	check(err)
@@ -391,4 +397,16 @@ func TestOrdinaryTransactionReadsDoNotLock(t *testing.T) {
 			return db.Exec("SELECT id FROM messages WHERE id = ? FOR UPDATE NOWAIT", msg.ID).Error
 		})
 	}))
+}
+
+func TestOtherWritesRequireTransaction(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r := isolatedEvents(t)
+	id := uuid.Must(uuid.NewV7())
+	check := func(err error) {
+		t.Helper()
+		require.ErrorIs(t, err, repository.ErrTxRequired)
+	}
+	check(r.CreateMessageReport(ctx, id, id, "reason"))
 }

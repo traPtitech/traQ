@@ -12,6 +12,10 @@ import (
 
 // CreateMessageReport implements MessageReportRepository interface.
 func (repo *Repository) CreateMessageReport(ctx context.Context, messageID, reporterID uuid.UUID, reason string) error {
+	tx, err := repo.requireTx(ctx)
+	if err != nil {
+		return err
+	}
 	// nil check
 	if messageID == uuid.Nil || reporterID == uuid.Nil {
 		return repository.ErrNilID
@@ -24,7 +28,7 @@ func (repo *Repository) CreateMessageReport(ctx context.Context, messageID, repo
 		Reporter:  reporterID,
 		Reason:    reason,
 	}
-	if err := repo.db.WithContext(ctx).Create(r).Error; err != nil {
+	if err := tx.Create(r).Error; err != nil {
 		if gormutil.IsMySQLDuplicatedRecordErr(err) {
 			return repository.ErrAlreadyExists
 		}
@@ -36,7 +40,7 @@ func (repo *Repository) CreateMessageReport(ctx context.Context, messageID, repo
 // GetMessageReports implements MessageReportRepository interface.
 func (repo *Repository) GetMessageReports(ctx context.Context, offset, limit int) (arr []*model.MessageReport, err error) {
 	arr = make([]*model.MessageReport, 0)
-	err = repo.db.WithContext(ctx).Scopes(gormutil.LimitAndOffset(limit, offset)).Order("created_at").Find(&arr).Error
+	err = repo.dbFor(ctx).Scopes(gormutil.LimitAndOffset(limit, offset)).Order("created_at").Find(&arr).Error
 	return arr, err
 }
 
@@ -46,7 +50,7 @@ func (repo *Repository) GetMessageReportsByMessageID(ctx context.Context, messag
 	if messageID == uuid.Nil {
 		return arr, nil
 	}
-	err = repo.db.WithContext(ctx).Where(&model.MessageReport{MessageID: messageID}).Order("created_at").Find(&arr).Error
+	err = repo.dbFor(ctx).Where(&model.MessageReport{MessageID: messageID}).Order("created_at").Find(&arr).Error
 	return arr, err
 }
 
@@ -56,6 +60,6 @@ func (repo *Repository) GetMessageReportsByReporterID(ctx context.Context, repor
 	if reporterID == uuid.Nil {
 		return arr, nil
 	}
-	err = repo.db.WithContext(ctx).Where(&model.MessageReport{Reporter: reporterID}).Order("created_at").Find(&arr).Error
+	err = repo.dbFor(ctx).Where(&model.MessageReport{Reporter: reporterID}).Order("created_at").Find(&arr).Error
 	return arr, err
 }
