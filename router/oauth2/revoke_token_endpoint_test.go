@@ -6,10 +6,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 
 	"github.com/traPtitech/traQ/model"
-	"github.com/traPtitech/traQ/repository"
+	"github.com/traPtitech/traQ/testutils/testdb"
 )
 
 func TestHandlers_RevokeTokenEndpointHandler(t *testing.T) {
@@ -40,8 +39,7 @@ func runRevokeTokenEndpointTests(t *testing.T, useUUIDv4 bool) {
 
 	t.Run("AccessToken", func(t *testing.T) {
 		t.Parallel()
-		token, err := env.Repository.IssueToken(context.TODO(), nil, user.GetID(), "", model.AccessScopes{}, 10000, false)
-		require.NoError(t, err)
+		token := env.issueToken(t, nil, user.GetID(), model.AccessScopes{}, 10000, false)
 
 		e := env.R(t)
 		e.POST("/oauth2/revoke").
@@ -49,8 +47,8 @@ func runRevokeTokenEndpointTests(t *testing.T, useUUIDv4 bool) {
 			Expect().
 			Status(http.StatusOK)
 
-		_, err = env.Repository.GetTokenByID(context.TODO(), token.ID)
-		assert.EqualError(t, err, repository.ErrNotFound.Error())
+		_, err := env.Repository.GetTokenByID(context.TODO(), token.ID)
+		testdb.AssertNotFound(t, err)
 
 		d, err := env.Repository.GetTokenByIDWithDeleted(context.TODO(), token.ID)
 		assert.NoError(t, err)
@@ -59,8 +57,7 @@ func runRevokeTokenEndpointTests(t *testing.T, useUUIDv4 bool) {
 
 	t.Run("RefreshToken", func(t *testing.T) {
 		t.Parallel()
-		token, err := env.Repository.IssueToken(context.TODO(), nil, user.GetID(), "", model.AccessScopes{}, 10000, true)
-		require.NoError(t, err)
+		token := env.issueToken(t, nil, user.GetID(), model.AccessScopes{}, 10000, true)
 
 		e := env.R(t)
 		e.POST("/oauth2/revoke").
@@ -68,8 +65,8 @@ func runRevokeTokenEndpointTests(t *testing.T, useUUIDv4 bool) {
 			Expect().
 			Status(http.StatusOK)
 
-		_, err = env.Repository.GetTokenByID(context.TODO(), token.ID)
-		assert.EqualError(t, err, repository.ErrNotFound.Error())
+		_, err := env.Repository.GetTokenByID(context.TODO(), token.ID)
+		testdb.AssertNotFound(t, err)
 
 		d, err := env.Repository.GetTokenByIDWithDeleted(context.TODO(), token.ID)
 		assert.NoError(t, err)
