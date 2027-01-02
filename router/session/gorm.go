@@ -15,6 +15,7 @@ import (
 
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/utils/random"
+	"github.com/traPtitech/traQ/utils/scutil"
 )
 
 func init() {
@@ -107,7 +108,7 @@ type sessionStore struct {
 
 func NewGormStore(db *gorm.DB) Store {
 	ss := &sessionStore{db: db}
-	ss.cache = sc.NewMust(ss.getSessionByToken, 24*time.Hour, 24*time.Hour, sc.WithLRUBackend(cacheSize))
+	ss.cache = scutil.TrackMetrics("session", sc.NewMust(ss.getSessionByToken, 24*time.Hour, 24*time.Hour, sc.WithLRUBackend(cacheSize)))
 	return ss
 }
 

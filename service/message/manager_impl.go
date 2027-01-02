@@ -15,6 +15,7 @@ import (
 	"github.com/traPtitech/traQ/service/channel"
 	"github.com/traPtitech/traQ/utils"
 	"github.com/traPtitech/traQ/utils/optional"
+	"github.com/traPtitech/traQ/utils/scutil"
 )
 
 const (
@@ -38,7 +39,7 @@ func NewMessageManager(repo repository.Repository, cm channel.Manager, logger *z
 		CM: cm,
 		R:  repo,
 		L:  logger.Named("message_manager"),
-		cache: sc.NewMust(func(ctx context.Context, key uuid.UUID) (*message, error) {
+		cache: scutil.TrackMetrics("message", sc.NewMust(func(ctx context.Context, key uuid.UUID) (*message, error) {
 			m, err := repo.GetMessageByID(ctx, key)
 			if err != nil {
 				if err == repository.ErrNotFound {
@@ -47,7 +48,7 @@ func NewMessageManager(repo repository.Repository, cm channel.Manager, logger *z
 				return nil, fmt.Errorf("failed to GetMessageByID: %w", err)
 			}
 			return &message{Model: m}, nil
-		}, cacheTTL, cacheTTL*2, sc.With2QBackend(cacheSize)),
+		}, cacheTTL, cacheTTL*2, sc.With2QBackend(cacheSize))),
 	}, nil
 }
 

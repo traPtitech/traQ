@@ -17,6 +17,7 @@ import (
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/utils/etag"
 	"github.com/traPtitech/traQ/utils/gormutil"
+	"github.com/traPtitech/traQ/utils/scutil"
 	"github.com/traPtitech/traQ/utils/validator"
 )
 
@@ -32,8 +33,8 @@ type stampRepository struct {
 func makeStampRepository(db *gorm.DB, hub *hub.Hub) *stampRepository {
 	// Lazy load
 	r := &stampRepository{db: db, hub: hub}
-	r.stamps = sc.NewMust(r.loadStamps, 365*24*time.Hour, 365*24*time.Hour)
-	r.perType = sc.NewMust(r.loadFilteredStamps, 365*24*time.Hour, 365*24*time.Hour)
+	r.stamps = scutil.TrackMetrics("stamp", sc.NewMust(r.loadStamps, 365*24*time.Hour, 365*24*time.Hour))
+	r.perType = scutil.TrackMetrics("stamp_per_type", sc.NewMust(r.loadFilteredStamps, 365*24*time.Hour, 365*24*time.Hour))
 	return r
 }
 
