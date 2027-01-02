@@ -16,12 +16,17 @@ import (
 )
 
 type channelTree struct {
+	// writer serializes changes from validation through publication.
+	// Subscription changes share its read lock to keep IsForced stable.
+	writer sync.RWMutex
+	// mu protects readers from partial tree updates. Never hold it during DB I/O or publication.
+	mu sync.RWMutex
+
 	nodes              map[uuid.UUID]*channelNode
 	roots              map[uuid.UUID]*channelNode
 	paths              map[uuid.UUID]string
 	visibleThreadsJSON json.RawMessage
 	allThreadsJSON     json.RawMessage
-	mu                 sync.RWMutex
 }
 
 type channelNode struct {

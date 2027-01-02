@@ -87,9 +87,9 @@ func (m *usecase) changeSubscriptions(ctx context.Context, id uuid.UUID, args re
 	var on, off, changed []uuid.UUID
 	var thread bool
 	err := func() error {
-		m.tree.mu.RLock()
-		defer m.tree.mu.RUnlock()
-		ch, err := m.getChannel(ctx, id)
+		m.tree.writer.RLock()
+		defer m.tree.writer.RUnlock()
+		ch, err := m.GetChannel(ctx, id)
 		if err != nil {
 			return err
 		}

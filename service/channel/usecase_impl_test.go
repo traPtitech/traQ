@@ -951,6 +951,17 @@ func TestUsecase_CreateThreadChannel(t *testing.T) {
 	}
 }
 
+func assertWriterAllowsReads(t *testing.T, tree *channelTree) {
+	t.Helper()
+	if tree.writer.TryRLock() {
+		tree.writer.RUnlock()
+		t.Error("expected exclusive writer lock")
+	}
+	if assert.True(t, tree.mu.TryRLock(), "tree should remain readable") {
+		tree.mu.RUnlock()
+	}
+}
+
 func TestUsecase_CreateThreadChannelArchiveFirst(t *testing.T) {
 	t.Parallel()
 	ctrl := gomock.NewController(t)
@@ -987,11 +998,7 @@ func TestUsecase_CreateThreadChannelArchiveFirst(t *testing.T) {
 	channels.EXPECT().
 		GetChannelForShare(gomock.Any(), cA).
 		DoAndReturn(func(context.Context, uuid.UUID) (*model.Channel, error) {
-			// The parent must be read while archiving is excluded, without a nested Tree lock.
-			if cm.tree.mu.TryRLock() {
-				cm.tree.mu.RUnlock()
-				t.Error("parent lookup did not hold the Tree write lock")
-			}
+			assertWriterAllowsReads(t, cm.tree)
 			close(parentRead)
 			return &model.Channel{ID: cA, Type: model.ChannelTypePublic, IsVisible: !archived.Load()}, nil
 		})
@@ -1087,11 +1094,7 @@ func TestUsecase_CreateThreadChannelCreateFirst(t *testing.T) {
 	channels.EXPECT().
 		GetChannelForShare(gomock.Any(), cA).
 		DoAndReturn(func(context.Context, uuid.UUID) (*model.Channel, error) {
-			// The parent must be read while archiving is excluded, without a nested Tree lock.
-			if cm.tree.mu.TryRLock() {
-				cm.tree.mu.RUnlock()
-				t.Error("parent lookup did not hold the Tree write lock")
-			}
+			assertWriterAllowsReads(t, cm.tree)
 
 			return &model.Channel{ID: cA, Type: model.ChannelTypePublic, IsVisible: true}, nil
 		})
@@ -1120,10 +1123,7 @@ func TestUsecase_CreateThreadChannelCreateFirst(t *testing.T) {
 	channels.EXPECT().
 		CreateThread(gomock.Any(), gomock.Any(), model.Thread{MessageID: mid}).
 		DoAndReturn(func(_ context.Context, ch model.Channel, th model.Thread) (*repository.CreatedThread, error) {
-			if cm.tree.mu.TryRLock() {
-				cm.tree.mu.RUnlock()
-				t.Error("thread insert did not hold the Tree write lock")
-			}
+			assertWriterAllowsReads(t, cm.tree)
 			close(inserting)
 			<-proceed
 			ch.ID = threadID
@@ -1289,10 +1289,7 @@ func TestUsecase_UpdateChannel(t *testing.T) {
 		repo.EXPECT().
 			GetChannel(gomock.Any(), gomock.Any()).
 			Do(func(context.Context, uuid.UUID) {
-				if cm.tree.mu.TryRLock() {
-					cm.tree.mu.RUnlock()
-					t.Fatal("update must keep the write lock during DB access")
-				}
+				assertWriterAllowsReads(t, cm.tree)
 			}).
 			Return(nil, repository.ErrNotFound).
 			AnyTimes()
@@ -1586,7 +1583,7 @@ func TestUsecase_UpdateChannel(t *testing.T) {
 	})
 }
 
-func TestVisibilityHistoryWithDelayedPublish(t *testing.T) {
+func TestVisibilityHistoryAndPublishOrder(t *testing.T) {
 	t.Run("channel", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			repo := mock_repository.NewMockChannelRepository(gomock.NewController(t))
@@ -1632,6 +1629,7 @@ func checkVisibilityHistory(t *testing.T, repo *mock_repository.MockChannelRepos
 	var visibility []bool
 	repo.EXPECT().RecordChannelEvents(gomock.Any(), gomock.Any()).
 		Do(func(_ context.Context, history []repository.ChannelEventInput) {
+			assertWriterAllowsReads(t, cm.tree)
 			for _, entry := range history {
 				assert.Equal(t, ch.ID, entry.ChannelID)
 				assert.Equal(t, model.ChannelEventVisibilityChanged, entry.EventType)
@@ -1643,13 +1641,14 @@ func checkVisibilityHistory(t *testing.T, repo *mock_repository.MockChannelRepos
 	go func() { done <- update(delayed, false) }()
 	synctest.Wait()
 	require.Empty(t, done)
-	require.True(t, cm.tree.mu.TryLock(), "publish must not hold the tree lock")
-	cm.tree.mu.Unlock()
+	assertWriterAllowsReads(t, cm.tree)
 	require.Equal(t, []bool{false}, visibility)
-	require.NoError(t, update(cm, true))
-	require.Equal(t, []bool{false, true}, visibility)
+	next := make(chan error, 1)
+	go func() { next <- update(cm, true) }()
 	<-sub.Receiver
 	require.NoError(t, <-done)
+	require.NoError(t, <-next)
+	require.Equal(t, []bool{false, true}, visibility)
 }
 
 func TestUsecase_UpdateThread(t *testing.T) {
@@ -2999,8 +2998,8 @@ func TestThreadValidationBeforeLock(t *testing.T) {
 	cm := newTestUsecase(t, mock_repository.NewMockChannelRepository(gomock.NewController(t)))
 	ctx := t.Context()
 	done := make(chan error, 2)
-	cm.tree.mu.Lock()
-	defer cm.tree.mu.Unlock()
+	cm.tree.writer.Lock()
+	defer cm.tree.writer.Unlock()
 	go func() {
 		_, err := cm.CreateThreadChannel(ctx, "a/b", cEKL, uuid.Nil)
 		done <- err

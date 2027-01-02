@@ -88,7 +88,19 @@ func (m *usecase) CreateThreadChannel(ctx context.Context, name string, parentMe
 		if err != nil {
 			return err
 		}
+		m.tree.mu.Lock()
 		m.tree.addThread(result.Thread.Channel.ParentID)
+		m.tree.mu.Unlock()
+
+		ch := result.Thread.Channel
+		published := *result.Thread
+		published.Channel = snapshotChannel(ch)
+		event.Publish(m.hub, event.ThreadCreatedPayload{ChannelID: ch.ID, Thread: &published})
+		event.Publish(m.hub, event.MessageUpdatedPayload{MessageID: parentMessageID, OldMessage: result.OldParent, Message: result.Parent.Clone()})
+		if len(result.SubscriberIDs) > 0 {
+			event.Publish(m.hub, event.ThreadSubscribersChangedPayload{ChannelID: ch.ID, SubscriberIDs: result.SubscriberIDs})
+		}
+
 		return nil
 	})
 	if err != nil {
@@ -97,14 +109,6 @@ func (m *usecase) CreateThreadChannel(ctx context.Context, name string, parentMe
 	th := *result.Thread
 	ch := th.Channel
 	th.Message = result.Parent
-	published := *result.Thread
-	published.Channel = snapshotChannel(ch)
-	event.Publish(m.hub, event.ThreadCreatedPayload{ChannelID: ch.ID, Thread: &published})
-	event.Publish(m.hub, event.MessageUpdatedPayload{MessageID: parentMessageID, OldMessage: result.OldParent, Message: result.Parent.Clone()})
-	if len(result.SubscriberIDs) > 0 {
-		event.Publish(m.hub, event.ThreadSubscribersChangedPayload{ChannelID: ch.ID, SubscriberIDs: result.SubscriberIDs})
-	}
-
 	m.logger.Info("thread was created",
 		zap.Stringer("cid", ch.ID),
 		zap.String("name", ch.Name),
@@ -123,7 +127,7 @@ func (m *usecase) UpdateThread(ctx context.Context, id uuid.UUID, args UpdateThr
 		}
 	}
 
-	err := m.withTreeWrite(func() error {
+	return m.withTreeWrite(func() error {
 		var ch *model.Channel
 		err := m.tx.WithinTransaction(ctx, func(ctx context.Context) error {
 			var err error
@@ -194,14 +198,13 @@ func (m *usecase) UpdateThread(ctx context.Context, id uuid.UUID, args UpdateThr
 		}
 
 		if thread.Channel.IsVisible != ch.IsVisible {
+			m.tree.mu.Lock()
 			m.tree.updateThreadVisibility(ch.ParentID, thread.Channel.IsVisible)
+			m.tree.mu.Unlock()
 		}
+		event.Publish(m.hub, event.ThreadUpdatedPayload{ChannelID: id, Thread: thread})
 		return nil
 	})
-	if err == nil && thread != nil {
-		event.Publish(m.hub, event.ThreadUpdatedPayload{ChannelID: id, Thread: thread})
-	}
-	return err
 }
 
 func (m *usecase) GetThreadChannels(ctx context.Context, query ThreadChannelsQuery) ([]*model.Thread, error) {

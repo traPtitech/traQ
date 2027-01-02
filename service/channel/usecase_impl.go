@@ -49,11 +49,9 @@ func NewUsecase(repo repository.Repository, tx repository.TxManager, logger *zap
 	return m, nil
 }
 
-// withTreeWrite serializes validation, commit and tree updates. No locking
-// tree methods may be called inside fn. Publish only after this returns.
 func (m *usecase) withTreeWrite(fn func() error) error {
-	m.tree.mu.Lock()
-	defer m.tree.mu.Unlock()
+	m.tree.writer.Lock()
+	defer m.tree.writer.Unlock()
 	return fn()
 }
 
@@ -113,13 +111,15 @@ func (m *usecase) CreatePublicChannel(ctx context.Context, name string, parent, 
 			}
 			return fmt.Errorf("failed to CreateChannel: %w", err)
 		}
+		m.tree.mu.Lock()
 		m.tree.add(ch)
+		m.tree.mu.Unlock()
+		event.Publish(m.hub, event.ChannelCreatedPayload{ChannelID: ch.ID, Channel: snapshotChannel(ch)})
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	event.Publish(m.hub, event.ChannelCreatedPayload{ChannelID: ch.ID, Channel: snapshotChannel(ch)})
 	m.logger.Info(fmt.Sprintf("channel #%s was created", m.tree.channelPath(ch.ID)), zap.Stringer("cid", ch.ID))
 	return ch, nil
 }
@@ -132,7 +132,7 @@ func (m *usecase) recordChildCreated(ctx context.Context, ch *model.Channel) err
 	}})
 }
 
-// validateMove runs under the tree write lock, before starting the transaction.
+// validateMove runs under the writer lock, before starting the transaction.
 func (m *usecase) validateMove(ch *model.Channel, args UpdateChannelArgs) error {
 	name, parent, visible := ch.Name, ch.ParentID, ch.IsVisible
 	if args.Name.Valid {
@@ -192,9 +192,9 @@ func channelChanges(ch *model.Channel, args UpdateChannelArgs) []repository.Chan
 }
 
 func (m *usecase) UpdateChannel(ctx context.Context, id uuid.UUID, args UpdateChannelArgs) error {
-	var updates []event.Payload
-	err := m.withTreeWrite(func() error {
-		ch, err := m.getChannel(ctx, id)
+	return m.withTreeWrite(func() error {
+		var updates []event.Payload
+		ch, err := m.GetChannel(ctx, id)
 		if err != nil {
 			return ErrChannelNotFound
 		}
@@ -271,6 +271,7 @@ func (m *usecase) UpdateChannel(ctx context.Context, id uuid.UUID, args UpdateCh
 		if err != nil {
 			return err
 		}
+		m.tree.mu.Lock()
 		if len(archived) > 0 {
 			m.tree.archiveChannels(archived)
 		}
@@ -280,18 +281,15 @@ func (m *usecase) UpdateChannel(ctx context.Context, id uuid.UUID, args UpdateCh
 			}
 			m.tree.updateSingle(id, updated)
 		}
+		m.tree.mu.Unlock()
 		if args.Topic.Valid {
 			updates = append(updates, event.ChannelTopicUpdatedPayload{ChannelID: id, Topic: args.Topic.V, UpdaterID: args.UpdaterID})
 		}
+		for _, update := range updates {
+			event.Publish(m.hub, update)
+		}
 		return nil
 	})
-	if err != nil {
-		return err
-	}
-	for _, update := range updates {
-		event.Publish(m.hub, update)
-	}
-	return nil
 }
 
 func (m *usecase) PublicChannelsJSON(_ context.Context, includeArchivedThreads bool) json.RawMessage {

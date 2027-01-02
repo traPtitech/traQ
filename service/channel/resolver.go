@@ -23,14 +23,6 @@ func (m *resolver) GetChannel(ctx context.Context, id uuid.UUID) (*model.Channel
 	return m.loadChannel(ctx, id)
 }
 
-// getChannel requires the caller to hold the tree lock.
-func (m *resolver) getChannel(ctx context.Context, id uuid.UUID) (*model.Channel, error) {
-	if ch, err := m.tree.getModel(id); err == nil {
-		return ch, nil
-	}
-	return m.loadChannel(ctx, id)
-}
-
 func (m *resolver) loadChannel(ctx context.Context, id uuid.UUID) (*model.Channel, error) {
 	ch, err := m.repo.GetChannel(ctx, id)
 	if err != nil {
