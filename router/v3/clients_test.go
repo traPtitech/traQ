@@ -12,8 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/traPtitech/traQ/model"
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/session"
+	"github.com/traPtitech/traQ/testutils/testdb"
 	"github.com/traPtitech/traQ/utils/optional"
 	"github.com/traPtitech/traQ/utils/random"
 )
@@ -702,7 +702,7 @@ func TestHandlers_DeleteClient(t *testing.T) {
 			Status(http.StatusNoContent)
 
 		_, err := env.Repository.GetClient(context.TODO(), c1.ID)
-		assert.ErrorIs(t, err, repository.ErrNotFound)
+		testdb.AssertNotFound(t, err)
 	})
 
 	t.Run("success (admin, c2)", func(t *testing.T) {
@@ -714,7 +714,7 @@ func TestHandlers_DeleteClient(t *testing.T) {
 			Status(http.StatusNoContent)
 
 		_, err := env.Repository.GetClient(context.TODO(), c2.ID)
-		assert.ErrorIs(t, err, repository.ErrNotFound)
+		testdb.AssertNotFound(t, err)
 	})
 }
 
@@ -817,7 +817,7 @@ func TestHandlers_RevokeClientTokens(t *testing.T) {
 				for _, userToken := range userTokens {
 					_, err := env.Repository.GetTokenByID(context.TODO(), userToken.ID)
 					if userToken.ClientID == tt.clientID && userID == tt.user.GetID() && tt.statusCode == http.StatusNoContent {
-						assert.ErrorIs(t, err, repository.ErrNotFound)
+						testdb.AssertNotFound(t, err)
 					} else {
 						assert.NoError(t, err)
 					}

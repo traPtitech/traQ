@@ -12,8 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/traPtitech/traQ/model"
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/session"
+	userservice "github.com/traPtitech/traQ/service/user"
 	"github.com/traPtitech/traQ/utils/optional"
 	"github.com/traPtitech/traQ/utils/random"
 )
@@ -78,7 +78,7 @@ func runAuthorizationEndpointTests(t *testing.T, useUUIDV4 bool) {
 		RedirectURI:  "http://example.com",
 		Scopes:       scopesRead,
 	}
-	require.NoError(t, env.Repository.SaveClient(context.TODO(), client))
+	env.SaveClient(t, client)
 
 	t.Run("Success (prompt=none)", func(t *testing.T) {
 		t.Parallel()
@@ -137,7 +137,7 @@ func runAuthorizationEndpointTests(t *testing.T, useUUIDV4 bool) {
 			assert.Equal("read", loc.Query().Get("scopes"))
 		}
 
-		se, err := env.SessStore.GetSessionByToken(context.TODO(), s)
+		se, err := env.Sessions.GetSessionByToken(context.TODO(), s)
 		if assert.NoError(err) {
 			v, err := se.Get(context.TODO(), oauth2ContextSession)
 			assert.NoError(err)
@@ -171,7 +171,7 @@ func runAuthorizationEndpointTests(t *testing.T, useUUIDV4 bool) {
 			assert.Equal("read", loc.Query().Get("scopes"))
 		}
 
-		se, err := env.SessStore.GetSessionByToken(context.TODO(), s)
+		se, err := env.Sessions.GetSessionByToken(context.TODO(), s)
 		if assert.NoError(err) {
 			v, err := se.Get(context.TODO(), oauth2ContextSession)
 			assert.NoError(err)
@@ -207,7 +207,7 @@ func runAuthorizationEndpointTests(t *testing.T, useUUIDV4 bool) {
 			assert.Equal("read", loc.Query().Get("scopes"))
 		}
 
-		se, err := env.SessStore.GetSessionByToken(context.TODO(), s)
+		se, err := env.Sessions.GetSessionByToken(context.TODO(), s)
 		if assert.NoError(err) {
 			v, err := se.Get(context.TODO(), oauth2ContextSession)
 			assert.NoError(err)
@@ -228,7 +228,7 @@ func runAuthorizationEndpointTests(t *testing.T, useUUIDV4 bool) {
 			RedirectURI:  "http://127.0.0.1/callback",
 			Scopes:       scopesRead,
 		}
-		require.NoError(t, env.Repository.SaveClient(context.TODO(), loopbackClient))
+		env.SaveClient(t, loopbackClient)
 		env.IssueToken(t, loopbackClient, user.GetID(), false)
 
 		const requestedRedirectURI = "http://127.0.0.1:49152/callback"
@@ -265,7 +265,7 @@ func runAuthorizationEndpointTests(t *testing.T, useUUIDV4 bool) {
 			RedirectURI:  "com.example.app:/oauth2redirect",
 			Scopes:       scopesRead,
 		}
-		require.NoError(t, env.Repository.SaveClient(context.TODO(), nativeClient))
+		env.SaveClient(t, nativeClient)
 
 		e := env.R(t)
 		res := e.POST("/oauth2/authorize").
@@ -296,7 +296,7 @@ func runAuthorizationEndpointTests(t *testing.T, useUUIDV4 bool) {
 			RedirectURI:  "com.example.app:/oauth2redirect",
 			Scopes:       scopesRead,
 		}
-		require.NoError(t, env.Repository.SaveClient(context.TODO(), nativeClient))
+		env.SaveClient(t, nativeClient)
 
 		for name, form := range map[string]map[string]string{
 			"no code challenge": {},
@@ -339,7 +339,7 @@ func runAuthorizationEndpointTests(t *testing.T, useUUIDV4 bool) {
 			RedirectURI:  "myapp:1234",
 			Scopes:       scopesRead,
 		}
-		require.NoError(t, env.Repository.SaveClient(context.TODO(), legacyClient))
+		env.SaveClient(t, legacyClient)
 
 		e := env.R(t)
 		res := e.POST("/oauth2/authorize").
@@ -368,7 +368,7 @@ func runAuthorizationEndpointTests(t *testing.T, useUUIDV4 bool) {
 			RedirectURI:  "com.example.app:/oauth2redirect",
 			Scopes:       scopesRead,
 		}
-		require.NoError(t, env.Repository.SaveClient(context.TODO(), nativeClient))
+		env.SaveClient(t, nativeClient)
 		// 過去に同意済みでも自動で認可しない
 		env.IssueToken(t, nativeClient, user.GetID(), false)
 
@@ -643,9 +643,8 @@ func runAuthorizationEndpointTests(t *testing.T, useUUIDV4 bool) {
 			RedirectURI:  "http://example.com",
 			Scopes:       scopesReadWrite,
 		}
-		require.NoError(t, env.Repository.SaveClient(context.TODO(), clientReadWrite))
-		_, err := env.Repository.IssueToken(context.TODO(), clientReadWrite, user.GetID(), clientReadWrite.RedirectURI, scopesRead, 1000, false)
-		require.NoError(t, err)
+		env.SaveClient(t, clientReadWrite)
+		env.issueToken(t, clientReadWrite, user.GetID(), scopesRead, 1000, false)
 
 		e := env.R(t)
 		res := e.POST("/oauth2/authorize").
@@ -687,8 +686,7 @@ func runAuthorizationEndpointTests(t *testing.T, useUUIDV4 bool) {
 		t.Parallel()
 		assert := assert.New(t)
 		user := env.CreateUser(t, rand, useUUIDV4)
-		_, err := env.Repository.IssueToken(context.TODO(), client, user.GetID(), client.RedirectURI, scopesRead, 1000, false)
-		require.NoError(t, err)
+		env.issueToken(t, client, user.GetID(), scopesRead, 1000, false)
 		e := env.R(t)
 		res := e.POST("/oauth2/authorize").
 			WithFormField("client_id", client.ID).
@@ -726,7 +724,7 @@ func runAuthorizationEndpointTests(t *testing.T, useUUIDV4 bool) {
 			Secret:       random.AlphaNumeric(36),
 			Scopes:       scopes,
 		}
-		require.NoError(t, env.Repository.SaveClient(context.TODO(), client))
+		env.SaveClient(t, client)
 
 		e := env.R(t)
 		res := e.POST("/oauth2/authorize").
@@ -742,7 +740,7 @@ func runAuthorizationEndpointTests(t *testing.T, useUUIDV4 bool) {
 		t.Parallel()
 		assert := assert.New(t)
 		user := env.CreateUser(t, rand, useUUIDV4)
-		err := env.Repository.UpdateUser(context.TODO(), user.GetID(), repository.UpdateUserArgs{UserState: optional.From(model.UserAccountStatusDeactivated)})
+		err := env.Users.Update(context.TODO(), user.GetID(), userservice.UpdateArgs{UserState: optional.From(model.UserAccountStatusDeactivated)})
 		require.NoError(t, err)
 
 		env.IssueToken(t, client, user.GetID(), false)
@@ -805,7 +803,7 @@ func runAuthorizationDecideHandlerTests(t *testing.T, useUUIDV4 bool) {
 		RedirectURI:  "http://example.com",
 		Scopes:       scopesRead,
 	}
-	require.NoError(t, env.Repository.SaveClient(context.TODO(), client))
+	env.SaveClient(t, client)
 
 	MakeDecideSession := func(t *testing.T, uid uuid.UUID, client *model.OAuth2Client, opts ...func(*authorizeRequest)) string {
 		req := authorizeRequest{
@@ -822,7 +820,7 @@ func runAuthorizationDecideHandlerTests(t *testing.T, useUUIDV4 bool) {
 		for _, opt := range opts {
 			opt(&req)
 		}
-		s, err := env.SessStore.IssueSession(context.TODO(), uid, map[string]interface{}{
+		s, err := env.Sessions.IssueSession(context.TODO(), uid, map[string]interface{}{
 			oauth2ContextSession: req,
 		})
 		require.NoError(t, err)
@@ -865,10 +863,10 @@ func runAuthorizationDecideHandlerTests(t *testing.T, useUUIDV4 bool) {
 			RedirectURI:  "http://[::1]/callback",
 			Scopes:       scopesRead,
 		}
-		require.NoError(t, env.Repository.SaveClient(context.TODO(), loopbackClient))
+		env.SaveClient(t, loopbackClient)
 
 		const requestedRedirectURI = "http://[::1]:49152/callback"
-		decideSession, err := env.SessStore.IssueSession(context.TODO(), user.GetID(), map[string]interface{}{
+		decideSession, err := env.Sessions.IssueSession(context.TODO(), user.GetID(), map[string]interface{}{
 			oauth2ContextSession: authorizeRequest{
 				ResponseType: "code",
 				ClientID:     loopbackClient.ID,
@@ -911,7 +909,7 @@ func runAuthorizationDecideHandlerTests(t *testing.T, useUUIDV4 bool) {
 			RedirectURI:  "com.example.app:/oauth2redirect",
 			Scopes:       scopesRead,
 		}
-		require.NoError(t, env.Repository.SaveClient(context.TODO(), nativeClient))
+		env.SaveClient(t, nativeClient)
 
 		e := env.R(t)
 		res := e.POST("/oauth2/authorize/decide").
@@ -942,7 +940,7 @@ func runAuthorizationDecideHandlerTests(t *testing.T, useUUIDV4 bool) {
 			RedirectURI:  "com.example.app:/oauth2redirect",
 			Scopes:       scopesRead,
 		}
-		require.NoError(t, env.Repository.SaveClient(context.TODO(), nativeClient))
+		env.SaveClient(t, nativeClient)
 
 		// redirect_uriを省略した認可リクエストの後に、コールバックURLが独自スキームに変更された場合
 		e := env.R(t)
@@ -1018,7 +1016,7 @@ func runAuthorizationDecideHandlerTests(t *testing.T, useUUIDV4 bool) {
 			Secret:       random.AlphaNumeric(36),
 			Scopes:       scopesRead,
 		}
-		require.NoError(t, env.Repository.SaveClient(context.TODO(), client))
+		env.SaveClient(t, client)
 		e := env.R(t)
 		res := e.POST("/oauth2/authorize/decide").
 			WithFormField("submit", "approve").
@@ -1051,7 +1049,7 @@ func runAuthorizationDecideHandlerTests(t *testing.T, useUUIDV4 bool) {
 	t.Run("Found (unsupported response type)", func(t *testing.T) {
 		t.Parallel()
 		assert := assert.New(t)
-		s, err := env.SessStore.IssueSession(context.TODO(), user.GetID(), map[string]interface{}{
+		s, err := env.Sessions.IssueSession(context.TODO(), user.GetID(), map[string]interface{}{
 			oauth2ContextSession: authorizeRequest{
 				ResponseType: "code",
 				ClientID:     client.ID,
@@ -1082,7 +1080,7 @@ func runAuthorizationDecideHandlerTests(t *testing.T, useUUIDV4 bool) {
 	t.Run("Found (timeout)", func(t *testing.T) {
 		t.Parallel()
 		assert := assert.New(t)
-		s, err := env.SessStore.IssueSession(context.TODO(), user.GetID(), map[string]interface{}{
+		s, err := env.Sessions.IssueSession(context.TODO(), user.GetID(), map[string]interface{}{
 			oauth2ContextSession: authorizeRequest{
 				ResponseType: "code",
 				ClientID:     client.ID,
