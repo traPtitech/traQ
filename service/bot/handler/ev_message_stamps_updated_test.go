@@ -14,7 +14,6 @@ import (
 	botevent "github.com/traPtitech/traQ/service/bot/event"
 	"github.com/traPtitech/traQ/service/bot/event/payload"
 	"github.com/traPtitech/traQ/service/bot/handler/mock_handler"
-	"github.com/traPtitech/traQ/service/message"
 )
 
 func TestMessageStampsUpdated(t *testing.T) {
@@ -34,9 +33,9 @@ func TestMessageStampsUpdated(t *testing.T) {
 
 		registerBot(t, handlerCtx, b)
 
-		m := &messageImpl{
+		m := &model.Message{
 			ID:     uuid.NewV3(uuid.Nil, "m"),
-			UID:    uuid.NewV3(uuid.Nil, "bu"),
+			UserID: uuid.NewV3(uuid.Nil, "bu"),
 			Stamps: []model.MessageStamp{},
 		}
 		et := time.Now()
@@ -61,9 +60,9 @@ func TestMessageStampsUpdated(t *testing.T) {
 		}
 		registerBot(t, handlerCtx, b)
 
-		m := &messageImpl{
+		m := &model.Message{
 			ID:     uuid.NewV3(uuid.Nil, "m"),
-			UID:    b.BotUserID,
+			UserID: b.BotUserID,
 			Stamps: []model.MessageStamp{},
 		}
 		et := time.Now()
@@ -73,23 +72,4 @@ func TestMessageStampsUpdated(t *testing.T) {
 			"message_id": m.ID,
 		}))
 	})
-}
-
-type messageImpl struct {
-	message.Message
-	ID     uuid.UUID
-	UID    uuid.UUID
-	Stamps []model.MessageStamp
-}
-
-func (m *messageImpl) GetID() uuid.UUID {
-	return m.ID
-}
-
-func (m *messageImpl) GetUserID() uuid.UUID {
-	return m.UID
-}
-
-func (m *messageImpl) GetStamps() []model.MessageStamp {
-	return m.Stamps
 }

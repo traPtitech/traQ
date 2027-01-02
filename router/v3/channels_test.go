@@ -17,7 +17,6 @@ import (
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/session"
 	channelsvc "github.com/traPtitech/traQ/service/channel"
-	"github.com/traPtitech/traQ/service/message"
 	"github.com/traPtitech/traQ/utils/optional"
 	"github.com/traPtitech/traQ/utils/random"
 	"github.com/traPtitech/traQ/utils/set"
@@ -32,19 +31,20 @@ func messageStampEquals(t *testing.T, expect model.MessageStamp, actual *httpexp
 	actual.Value("updatedAt").String().NotEmpty()
 }
 
-func messageEquals(t *testing.T, expect message.Message, actual *httpexpect.Object) {
+func messageEquals(t *testing.T, expect *model.Message, actual *httpexpect.Object) {
 	t.Helper()
-	actual.Value("id").String().IsEqual(expect.GetID().String())
-	actual.Value("userId").String().IsEqual(expect.GetUserID().String())
-	actual.Value("channelId").String().IsEqual(expect.GetChannelID().String())
-	actual.Value("content").String().IsEqual(expect.GetText())
+	actual.Keys().ContainsOnly("id", "userId", "channelId", "content", "createdAt", "updatedAt", "pinned", "stamps", "threadId")
+	actual.Value("id").String().IsEqual(expect.ID.String())
+	actual.Value("userId").String().IsEqual(expect.UserID.String())
+	actual.Value("channelId").String().IsEqual(expect.ChannelID.String())
+	actual.Value("content").String().IsEqual(expect.Text)
 	actual.Value("createdAt").String().NotEmpty()
 	actual.Value("updatedAt").String().NotEmpty()
-	actual.Value("pinned").Boolean().IsEqual(expect.GetPin() != nil)
+	actual.Value("pinned").Boolean().IsEqual(expect.Pin != nil)
 
 	stamps := actual.Value("stamps").Array()
-	stamps.Length().IsEqual(len(expect.GetStamps()))
-	for i, ex := range expect.GetStamps() {
+	stamps.Length().IsEqual(len(expect.Stamps))
+	for i, ex := range expect.Stamps {
 		messageStampEquals(t, ex, stamps.Value(i).Object())
 	}
 }
@@ -544,7 +544,7 @@ func TestHandlers_CreateThreads(t *testing.T) {
 			parent := env.CreateChannel(t, rand)
 			parentMessageAuthor := env.CreateUser(t, rand)
 			parentMessage := env.CreateMessage(t, parentMessageAuthor.GetID(), parent.ID, "parent")
-			env.R(t).GET("/api/v3/messages/{messageId}", parentMessage.GetID()).
+			env.R(t).GET("/api/v3/messages/{messageId}", parentMessage.ID).
 				WithCookie(session.CookieName, commonSession).
 				Expect().
 				Status(http.StatusOK).
@@ -552,7 +552,7 @@ func TestHandlers_CreateThreads(t *testing.T) {
 
 			obj := env.R(t).POST(path).
 				WithCookie(session.CookieName, commonSession).
-				WithJSON(&PostThreadRequest{Name: name, ParentMessageID: parentMessage.GetID()}).
+				WithJSON(&PostThreadRequest{Name: name, ParentMessageID: parentMessage.ID}).
 				Expect().
 				Status(http.StatusCreated).
 				JSON().
@@ -560,14 +560,14 @@ func TestHandlers_CreateThreads(t *testing.T) {
 
 			obj.Value("parentChannelId").String().IsEqual(parent.ID.String())
 			obj.Value("creatorId").String().IsEqual(user.GetID().String())
-			obj.Value("parentMessageId").String().IsEqual(parentMessage.GetID().String())
+			obj.Value("parentMessageId").String().IsEqual(parentMessage.ID.String())
 			obj.Value("archived").Boolean().IsFalse()
 			obj.Value("name").String().IsEqual(name)
 
 			id, err := uuid.FromString(obj.Value("id").String().Raw())
 			require.NoError(t, err)
 
-			env.R(t).GET("/api/v3/messages/{messageId}", parentMessage.GetID()).
+			env.R(t).GET("/api/v3/messages/{messageId}", parentMessage.ID).
 				WithCookie(session.CookieName, commonSession).
 				Expect().
 				Status(http.StatusOK).
@@ -580,7 +580,7 @@ func TestHandlers_CreateThreads(t *testing.T) {
 
 			var stored model.Thread
 			require.NoError(t, env.DB.First(&stored, "channel_id = ?", id).Error)
-			assert.Equal(t, parentMessage.GetID(), stored.MessageID)
+			assert.Equal(t, parentMessage.ID, stored.MessageID)
 
 			list := env.R(t).GET("/api/v3/channels/{channelId}/threads", parent.ID).
 				WithCookie(session.CookieName, commonSession).
@@ -591,7 +591,7 @@ func TestHandlers_CreateThreads(t *testing.T) {
 			list.Length().IsEqual(1)
 			list.Value(0).Object().Value("id").String().IsEqual(id.String())
 			list.Value(0).Object().Value("creatorId").String().IsEqual(user.GetID().String())
-			list.Value(0).Object().Value("parentMessageId").String().IsEqual(parentMessage.GetID().String())
+			list.Value(0).Object().Value("parentMessageId").String().IsEqual(parentMessage.ID.String())
 		})
 	}
 
@@ -611,7 +611,7 @@ func TestHandlers_CreateThreads(t *testing.T) {
 
 		parent := env.CreateChannel(t, rand)
 		msg := env.CreateMessage(t, user.GetID(), parent.ID, "deleted parent")
-		mid := msg.GetID()
+		mid := msg.ID
 		env.DeleteMessage(t, mid)
 
 		env.R(t).POST(path).
@@ -627,14 +627,14 @@ func TestHandlers_CreateThreads(t *testing.T) {
 
 		rootMessage := env.CreateMessage(t, user.GetID(), parent.ID, "root")
 
-		th, err := env.CM.CreateThreadChannel(ctx, "first-thread", rootMessage.GetID(), user.GetID())
+		th, err := env.CM.CreateThreadChannel(ctx, "first-thread", rootMessage.ID, user.GetID())
 		require.NoError(t, err)
 		parent = th.Channel
 		msg := env.CreateMessage(t, user.GetID(), parent.ID, "parent")
 
 		env.R(t).POST(path).
 			WithCookie(session.CookieName, commonSession).
-			WithJSON(&PostThreadRequest{Name: "nested-thread", ParentMessageID: msg.GetID()}).
+			WithJSON(&PostThreadRequest{Name: "nested-thread", ParentMessageID: msg.ID}).
 			Expect().
 			Status(http.StatusBadRequest)
 	})
@@ -648,7 +648,7 @@ func TestHandlers_CreateThreads(t *testing.T) {
 
 		env.R(t).POST(path).
 			WithCookie(session.CookieName, commonSession).
-			WithJSON(&PostThreadRequest{Name: "nested-thread", ParentMessageID: msg.GetID()}).
+			WithJSON(&PostThreadRequest{Name: "nested-thread", ParentMessageID: msg.ID}).
 			Expect().
 			Status(http.StatusBadRequest)
 	})
@@ -662,7 +662,7 @@ func TestHandlers_CreateThreads(t *testing.T) {
 
 		env.R(t).POST(path).
 			WithCookie(session.CookieName, commonSession).
-			WithJSON(&PostThreadRequest{Name: "nested-thread", ParentMessageID: msg.GetID()}).
+			WithJSON(&PostThreadRequest{Name: "nested-thread", ParentMessageID: msg.ID}).
 			Expect().
 			Status(http.StatusBadRequest)
 	})
@@ -673,12 +673,12 @@ func TestHandlers_CreateThreads(t *testing.T) {
 		firstMessage := env.CreateMessage(t, user.GetID(), parent.ID, "first")
 		name := "first-thread"
 
-		_, err := env.CM.CreateThreadChannel(ctx, name, firstMessage.GetID(), user.GetID())
+		_, err := env.CM.CreateThreadChannel(ctx, name, firstMessage.ID, user.GetID())
 		require.NoError(t, err)
 
 		env.R(t).POST(path).
 			WithCookie(session.CookieName, commonSession).
-			WithJSON(&PostThreadRequest{Name: "different-name", ParentMessageID: firstMessage.GetID()}).
+			WithJSON(&PostThreadRequest{Name: "different-name", ParentMessageID: firstMessage.ID}).
 			Expect().
 			Status(http.StatusConflict)
 		var count int64
@@ -698,7 +698,7 @@ func TestHandlers_CreateThreads(t *testing.T) {
 		for _, duplicate := range []string{name, "First-Thread"} {
 			env.R(t).POST(path).
 				WithCookie(session.CookieName, commonSession).
-				WithJSON(&PostThreadRequest{Name: duplicate, ParentMessageID: nextMessage.GetID()}).
+				WithJSON(&PostThreadRequest{Name: duplicate, ParentMessageID: nextMessage.ID}).
 				Expect().
 				Status(http.StatusConflict)
 		}
@@ -714,13 +714,13 @@ func TestHandlers_CreateThreads(t *testing.T) {
 		nextMessage := env.CreateMessage(t, user.GetID(), parent.ID, "next")
 		name := "first-thread"
 
-		_, err := env.CM.CreateThreadChannel(ctx, name, firstMessage.GetID(), user.GetID())
+		_, err := env.CM.CreateThreadChannel(ctx, name, firstMessage.ID, user.GetID())
 		require.NoError(t, err)
 
 		for _, duplicate := range []string{name, "First-Thread"} {
 			env.R(t).POST(path).
 				WithCookie(session.CookieName, commonSession).
-				WithJSON(&PostThreadRequest{Name: duplicate, ParentMessageID: nextMessage.GetID()}).
+				WithJSON(&PostThreadRequest{Name: duplicate, ParentMessageID: nextMessage.ID}).
 				Expect().
 				Status(http.StatusConflict)
 		}
@@ -938,10 +938,10 @@ func TestHandlers_GetChannel(t *testing.T) {
 			parent := env.CreateChannel(t, rand)
 			parentMessage := env.CreateMessage(t, user.GetID(), parent.ID, rand)
 			creator := env.CreateUser(t, rand)
-			thread, err := env.CM.CreateThreadChannel(context.TODO(), random.AlphaNumeric(20), parentMessage.GetID(), creator.GetID())
+			thread, err := env.CM.CreateThreadChannel(context.TODO(), random.AlphaNumeric(20), parentMessage.ID, creator.GetID())
 			require.NoError(t, err)
 			if tt.deleteParent {
-				env.DeleteMessage(t, parentMessage.GetID())
+				env.DeleteMessage(t, parentMessage.ID)
 			}
 			threadChannel := *thread.Channel
 			if tt.archived {
@@ -962,7 +962,7 @@ func TestHandlers_GetChannel(t *testing.T) {
 				Object()
 
 			channelEquals(t, &threadChannel, obj)
-			obj.Value("parentMessageId").String().IsEqual(parentMessage.GetID().String())
+			obj.Value("parentMessageId").String().IsEqual(parentMessage.ID.String())
 			obj.Value("creatorId").String().IsEqual(creator.GetID().String())
 			obj.NotContainsKey("threadCount")
 			e.GET(path, thread.ChannelID.String()).
@@ -1105,10 +1105,10 @@ func TestHandlers_EditChannel(t *testing.T) {
 		ctx := context.Background()
 		child := env.CreateSubchannel(t, unarchived, rand)
 		directMessage := env.CreateMessage(t, user.GetID(), unarchived.ID, "direct")
-		directThread, err := env.CM.CreateThreadChannel(ctx, "direct-thread", directMessage.GetID(), user.GetID())
+		directThread, err := env.CM.CreateThreadChannel(ctx, "direct-thread", directMessage.ID, user.GetID())
 		require.NoError(t, err)
 		nestedMessage := env.CreateMessage(t, user.GetID(), child.ID, "nested")
-		nestedThread, err := env.CM.CreateThreadChannel(ctx, "nested-thread", nestedMessage.GetID(), user.GetID())
+		nestedThread, err := env.CM.CreateThreadChannel(ctx, "nested-thread", nestedMessage.ID, user.GetID())
 		require.NoError(t, err)
 
 		e := env.R(t)
@@ -1178,7 +1178,7 @@ func TestHandlers_EditThread(t *testing.T) {
 		t.Parallel()
 		parent := env.CreateChannel(t, rand)
 		parentMessage := env.CreateMessage(t, user.GetID(), parent.ID, "parent")
-		thread, err := env.CM.CreateThreadChannel(ctx, "thread", parentMessage.GetID(), user.GetID())
+		thread, err := env.CM.CreateThreadChannel(ctx, "thread", parentMessage.ID, user.GetID())
 		require.NoError(t, err)
 		require.NoError(t, env.CM.ArchiveChannel(ctx, parent.ID, user.GetID()))
 
@@ -1197,7 +1197,7 @@ func TestHandlers_EditThread(t *testing.T) {
 		t.Parallel()
 		parent := env.CreateChannel(t, rand)
 		parentMessage := env.CreateMessage(t, user.GetID(), parent.ID, "parent")
-		thread, err := env.CM.CreateThreadChannel(ctx, "thread", parentMessage.GetID(), user.GetID())
+		thread, err := env.CM.CreateThreadChannel(ctx, "thread", parentMessage.ID, user.GetID())
 		require.NoError(t, err)
 		env.CreateSubchannel(t, parent, "sibling")
 
@@ -1216,10 +1216,10 @@ func TestHandlers_EditThread(t *testing.T) {
 		t.Parallel()
 		parent := env.CreateChannel(t, rand)
 		parentMessage := env.CreateMessage(t, user.GetID(), parent.ID, "parent")
-		thread, err := env.CM.CreateThreadChannel(ctx, "thread", parentMessage.GetID(), user.GetID())
+		thread, err := env.CM.CreateThreadChannel(ctx, "thread", parentMessage.ID, user.GetID())
 		require.NoError(t, err)
 		siblingMessage := env.CreateMessage(t, user.GetID(), parent.ID, "sibling")
-		_, err = env.CM.CreateThreadChannel(ctx, "sibling", siblingMessage.GetID(), user.GetID())
+		_, err = env.CM.CreateThreadChannel(ctx, "sibling", siblingMessage.ID, user.GetID())
 		require.NoError(t, err)
 
 		for _, duplicate := range []string{"sibling", "Sibling"} {
@@ -1239,7 +1239,7 @@ func TestHandlers_EditThread(t *testing.T) {
 		t.Parallel()
 		parent := env.CreateChannel(t, rand)
 		parentMessage := env.CreateMessage(t, user.GetID(), parent.ID, "parent")
-		thread, err := env.CM.CreateThreadChannel(ctx, "thread", parentMessage.GetID(), user.GetID())
+		thread, err := env.CM.CreateThreadChannel(ctx, "thread", parentMessage.ID, user.GetID())
 		require.NoError(t, err)
 
 		for _, name := range []string{"thread", "Thread"} {
@@ -1259,7 +1259,7 @@ func TestHandlers_EditThread(t *testing.T) {
 		t.Parallel()
 		parent := env.CreateChannel(t, rand)
 		parentMessage := env.CreateMessage(t, user.GetID(), parent.ID, "parent")
-		thread, err := env.CM.CreateThreadChannel(ctx, "thread", parentMessage.GetID(), user.GetID())
+		thread, err := env.CM.CreateThreadChannel(ctx, "thread", parentMessage.ID, user.GetID())
 		require.NoError(t, err)
 
 		env.R(t).PATCH(path, thread.ChannelID).
@@ -1283,9 +1283,9 @@ func TestHandlers_GetChannelStats(t *testing.T) {
 	m1 := env.CreateMessage(t, user.GetID(), channel.ID, rand)
 	m2 := env.CreateMessage(t, user.GetID(), channel.ID, rand)
 	stamp := env.CreateStamp(t, user.GetID(), rand)
-	env.AddStampToMessage(t, m1.GetID(), stamp.ID, user.GetID())
-	env.AddStampToMessage(t, m2.GetID(), stamp.ID, user.GetID())
-	env.DeleteMessage(t, m2.GetID())
+	env.AddStampToMessage(t, m1.ID, stamp.ID, user.GetID())
+	env.AddStampToMessage(t, m2.ID, stamp.ID, user.GetID())
+	env.DeleteMessage(t, m2.ID)
 	commonSession := env.S(t, user.GetID())
 
 	t.Run("not logged in", func(t *testing.T) {
@@ -1521,9 +1521,9 @@ func TestHandlers_GetChannelPins(t *testing.T) {
 	channel := env.CreateChannel(t, rand)
 	m1 := env.CreateMessage(t, user.GetID(), channel.ID, rand)
 	env.CreateMessage(t, user.GetID(), channel.ID, rand)
-	_, err := env.MM.Pin(context.TODO(), m1.GetID(), user.GetID())
+	_, err := env.MM.Pin(context.TODO(), m1.ID, user.GetID())
 	require.NoError(t, err)
-	m1, err = env.MM.Get(context.TODO(), m1.GetID())
+	m1, err = env.MM.Get(context.TODO(), m1.ID)
 	require.NoError(t, err)
 	commonSession := env.S(t, user.GetID())
 

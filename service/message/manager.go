@@ -50,12 +50,12 @@ type Manager interface {
 	// 成功した場合、メッセージとnilを返します。
 	// 存在しないメッセージを指定した場合、ErrNotFoundを返します。
 	// DBによるエラーを返すことがあります。
-	Get(ctx context.Context, id uuid.UUID) (Message, error)
+	Get(ctx context.Context, id uuid.UUID) (*model.Message, error)
 	// GetIn 指定したIDのメッセージをキャッシュを経由せずに取得します。
 	// accessibleTo を指定すると、そのユーザーが閲覧できるメッセージに限定します。
 	// 未指定の場合は閲覧権限を確認しません。
 	// 取得できたメッセージを、各IDが最初に指定された順に1件ずつ返します。
-	GetIn(ctx context.Context, ids []uuid.UUID, accessibleTo optional.Of[uuid.UUID]) ([]Message, error)
+	GetIn(ctx context.Context, ids []uuid.UUID, accessibleTo optional.Of[uuid.UUID]) ([]*model.Message, error)
 	// ListByChannel チャンネルのメッセージと続きの有無を返します。
 	ListByChannel(ctx context.Context, channelID uuid.UUID, opts ListOptions) (ListResult, error)
 	// ListByWebhook Webhook が投稿したメッセージと続きの有無を返します。
@@ -67,12 +67,12 @@ type Manager interface {
 	// 成功した場合、メッセージとnilを返します。
 	// アーカイブされているチャンネルを指定すると、ErrChannelArchivedを返します。
 	// DBによるエラーを返すことがあります。
-	Create(ctx context.Context, channelID, userID uuid.UUID, content string) (Message, error)
+	Create(ctx context.Context, channelID, userID uuid.UUID, content string) (*model.Message, error)
 	// CreateDM ダイレクトメッセージを作成します
 	//
 	// 成功した場合、メッセージとnilを返します。
 	// DBによるエラーを返すことがあります。
-	CreateDM(ctx context.Context, from, to uuid.UUID, content string) (Message, error)
+	CreateDM(ctx context.Context, from, to uuid.UUID, content string) (*model.Message, error)
 	// Edit 指定したメッセージを編集します
 	//
 	// 成功した場合、nilを返します。

@@ -270,11 +270,11 @@ func (h *Handlers) DeleteWebhookMessage(c *echo.Context) error {
 	if err != nil {
 		return err
 	}
-	if w.GetBotUserID() != m.GetUserID() {
+	if w.GetBotUserID() != m.UserID {
 		return herror.Forbidden("you are not allowed to delete this message")
 	}
 
-	if err := h.MessageManager.Delete(c.Request().Context(), m.GetID()); err != nil {
+	if err := h.MessageManager.Delete(c.Request().Context(), m.ID); err != nil {
 		switch {
 		case errors.Is(err, message.ErrChannelArchived):
 			return herror.BadRequest("the channel of this message has been archived")

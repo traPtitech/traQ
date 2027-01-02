@@ -12,7 +12,6 @@ import (
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/session"
-	"github.com/traPtitech/traQ/service/message"
 )
 
 func TestGetActivityTimelineRequest_Validate(t *testing.T) {
@@ -86,13 +85,13 @@ func TestHandlers_GetActivityTimeline(t *testing.T) {
 	dm := env.CreateDMChannel(t, user.GetID(), env.CreateUser(t, rand).GetID())
 	env.CreateMessage(t, user.GetID(), dm.ID, "private")
 
-	timelineMessageEquals := func(t *testing.T, expect message.Message, actual *httpexpect.Object) {
+	timelineMessageEquals := func(t *testing.T, expect *model.Message, actual *httpexpect.Object) {
 		t.Helper()
 		actual.Keys().ContainsOnly("id", "userId", "channelId", "content", "createdAt", "updatedAt")
-		actual.Value("id").String().IsEqual(expect.GetID().String())
-		actual.Value("userId").String().IsEqual(expect.GetUserID().String())
-		actual.Value("channelId").String().IsEqual(expect.GetChannelID().String())
-		actual.Value("content").String().IsEqual(expect.GetText())
+		actual.Value("id").String().IsEqual(expect.ID.String())
+		actual.Value("userId").String().IsEqual(expect.UserID.String())
+		actual.Value("channelId").String().IsEqual(expect.ChannelID.String())
+		actual.Value("content").String().IsEqual(expect.Text)
 		actual.Value("createdAt").String().NotEmpty()
 		actual.Value("updatedAt").String().NotEmpty()
 	}

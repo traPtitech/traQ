@@ -5,7 +5,7 @@ import (
 
 	"github.com/gofrs/uuid"
 
-	"github.com/traPtitech/traQ/service/message"
+	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/utils"
 	"github.com/traPtitech/traQ/utils/optional"
 )
@@ -13,7 +13,7 @@ import (
 // esResult search.Result 実装
 type esResult struct {
 	totalHits int64
-	messages  []message.Message
+	messages  []*model.Message
 }
 
 type esSearchResponse struct {
@@ -63,6 +63,6 @@ func (e *esResult) TotalHits() int64 {
 	return e.totalHits
 }
 
-func (e *esResult) Hits() []message.Message {
+func (e *esResult) Hits() []*model.Message {
 	return e.messages
 }

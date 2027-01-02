@@ -89,7 +89,7 @@ func getParamChannel(c *echo.Context) *model.Channel {
 //
 // メッセージが存在しない場合と、メッセージのチャンネルにアクセスできない場合はどちらも404を返す。
 // :messageIDを扱うハンドラは、IDしか使わない場合でもアクセス権確認のために必ずこれを呼ぶこと。
-func (h *Handlers) getAccessibleMessage(c *echo.Context) (message.Message, error) {
+func (h *Handlers) getAccessibleMessage(c *echo.Context) (*model.Message, error) {
 	ctx := c.Request().Context()
 
 	id, err := uuid.FromString(c.Param(consts.ParamMessageID))
@@ -105,7 +105,7 @@ func (h *Handlers) getAccessibleMessage(c *echo.Context) (message.Message, error
 		return nil, herror.InternalServerError(err)
 	}
 
-	ok, err := h.ChannelManager.IsChannelAccessibleToUser(ctx, getRequestUserID(c), m.GetChannelID())
+	ok, err := h.ChannelManager.IsChannelAccessibleToUser(ctx, getRequestUserID(c), m.ChannelID)
 	if err != nil {
 		return nil, herror.InternalServerError(err)
 	}

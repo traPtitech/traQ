@@ -271,18 +271,44 @@ func (r *searchTestRepository) GetUserGroupMemberIDs(ctx context.Context, groupI
 	return members, nil
 }
 
+func TestParseResultFromResponse(t *testing.T) {
+	t.Parallel()
+
+	first := &model.Message{ID: uuid.Must(uuid.NewV4()), Text: "first"}
+	last := &model.Message{ID: uuid.Must(uuid.NewV4()), Text: "last"}
+	missing := uuid.Must(uuid.NewV4())
+	mm := &searchTestMessageManager{messages: []*model.Message{first, last}}
+	engine := &esEngine{mm: mm}
+	var response esSearchResponse
+	response.Hits.Total.Value = 3
+	response.Hits.Hits = []esSearchHit{
+		{ID: first.ID.String()},
+		{ID: missing.String()}, // DB から削除済み
+		{ID: last.ID.String()},
+	}
+
+	result, err := engine.parseResultFromResponse(t.Context(), response)
+	require.NoError(t, err)
+	assert.Equal(t, []uuid.UUID{first.ID, missing, last.ID}, mm.ids)
+	assert.EqualValues(t, 3, result.TotalHits())
+	assert.Equal(t, []*model.Message{first, last}, result.Hits())
+}
+
 type searchTestMessageManager struct {
 	message.Manager
+	ids       []uuid.UUID
+	messages  []*model.Message
 	ctx       context.Context
 	beforeGet func()
 }
 
-func (m *searchTestMessageManager) GetIn(ctx context.Context, _ []uuid.UUID, _ optional.Of[uuid.UUID]) ([]message.Message, error) {
+func (m *searchTestMessageManager) GetIn(ctx context.Context, ids []uuid.UUID, _ optional.Of[uuid.UUID]) ([]*model.Message, error) {
 	m.ctx = ctx
+	m.ids = ids
 	if m.beforeGet != nil {
 		m.beforeGet()
 	}
-	return nil, ctx.Err()
+	return m.messages, ctx.Err()
 }
 
 type searchTestTransport func(*http.Request) (*http.Response, error)

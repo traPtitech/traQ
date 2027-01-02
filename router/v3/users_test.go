@@ -574,7 +574,7 @@ func TestHandlers_GetMyStampHistory(t *testing.T) {
 	ch := env.CreateChannel(t, rand)
 	m := env.CreateMessage(t, user.GetID(), ch.ID, rand)
 	stamp := env.CreateStamp(t, user.GetID(), rand)
-	env.AddStampToMessage(t, m.GetID(), stamp.ID, user.GetID())
+	env.AddStampToMessage(t, m.ID, stamp.ID, user.GetID())
 	s := env.S(t, user.GetID())
 
 	t.Run("not logged in", func(t *testing.T) {
@@ -622,7 +622,7 @@ func TestHandlers_GetMyStampRecommendations(t *testing.T) {
 	ch := env.CreateChannel(t, rand)
 	m := env.CreateMessage(t, user.GetID(), ch.ID, rand)
 	stamp := env.CreateStamp(t, user.GetID(), rand)
-	env.AddStampToMessage(t, m.GetID(), stamp.ID, user.GetID())
+	env.AddStampToMessage(t, m.ID, stamp.ID, user.GetID())
 	s := env.S(t, user.GetID())
 
 	t.Run("not logged in", func(t *testing.T) {
@@ -1309,7 +1309,7 @@ func TestHandlers_SetMyThreadSubscriptionDefault(t *testing.T) {
 	ch := env.CreateChannel(t, rand)
 	dm := env.CreateDMChannel(t, user.GetID(), user2.GetID())
 	msg := env.CreateMessage(t, user.GetID(), ch.ID, "parent")
-	thread, err := env.CM.CreateThreadChannel(context.TODO(), "thread", msg.GetID(), user.GetID())
+	thread, err := env.CM.CreateThreadChannel(context.TODO(), "thread", msg.ID, user.GetID())
 	require.NoError(t, err)
 	s := env.S(t, user.GetID())
 
@@ -1540,7 +1540,7 @@ func TestHandlers_GetMyThreadSubscriptions(t *testing.T) {
 	user2 := env.CreateUser(t, rand)
 	ch := env.CreateChannel(t, rand)
 	msg := env.CreateMessage(t, user.GetID(), ch.ID, "parent")
-	thread, err := env.CM.CreateThreadChannel(context.TODO(), "thread", msg.GetID(), user.GetID())
+	thread, err := env.CM.CreateThreadChannel(context.TODO(), "thread", msg.ID, user.GetID())
 	require.NoError(t, err)
 	s := env.S(t, user.GetID())
 	err = env.Repository.SetThreadSubscription(context.TODO(), user.GetID(), thread.Channel.ID, 0)
@@ -1598,7 +1598,7 @@ func TestHandlers_GetMyThreadSubscription(t *testing.T) {
 	user2 := env.CreateUser(t, rand)
 	ch := env.CreateChannel(t, rand)
 	msg := env.CreateMessage(t, user.GetID(), ch.ID, "parent")
-	thread, err := env.CM.CreateThreadChannel(context.TODO(), "thread", msg.GetID(), user.GetID())
+	thread, err := env.CM.CreateThreadChannel(context.TODO(), "thread", msg.ID, user.GetID())
 	require.NoError(t, err)
 	s := env.S(t, user.GetID())
 	dm := env.CreateDMChannel(t, user.GetID(), user2.GetID())
@@ -1741,7 +1741,7 @@ func TestHandlers_SetMyThreadSubscription(t *testing.T) {
 	user2 := env.CreateUser(t, rand)
 	ch := env.CreateChannel(t, rand)
 	msg := env.CreateMessage(t, user.GetID(), ch.ID, "parent")
-	thread, err := env.CM.CreateThreadChannel(context.TODO(), "thread", msg.GetID(), user.GetID())
+	thread, err := env.CM.CreateThreadChannel(context.TODO(), "thread", msg.ID, user.GetID())
 	require.NoError(t, err)
 	s := env.S(t, user.GetID())
 	dm := env.CreateDMChannel(t, user.GetID(), user2.GetID())
@@ -2016,8 +2016,8 @@ func TestHandlers_GetUserStats(t *testing.T) {
 	ch := env.CreateChannel(t, rand)
 	stamp := env.CreateStamp(t, user.GetID(), rand)
 	m := env.CreateMessage(t, user.GetID(), ch.ID, rand)
-	env.AddStampToMessage(t, m.GetID(), stamp.ID, user.GetID())
-	env.AddStampToMessage(t, m.GetID(), stamp.ID, user.GetID())
+	env.AddStampToMessage(t, m.ID, stamp.ID, user.GetID())
+	env.AddStampToMessage(t, m.ID, stamp.ID, user.GetID())
 	s := env.S(t, user.GetID())
 
 	t.Run("not logged in", func(t *testing.T) {
