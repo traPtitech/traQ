@@ -6,15 +6,15 @@ import (
 
 	"github.com/leandro-lugaresi/hub"
 
+	"github.com/traPtitech/traQ/model"
 	botevent "github.com/traPtitech/traQ/service/bot/event"
 	"github.com/traPtitech/traQ/service/bot/event/payload"
-	"github.com/traPtitech/traQ/service/message"
 )
 
 func MessageStampsUpdated(ctx Context, datetime time.Time, _ string, fields hub.Fields) error {
-	m := fields["message"].(message.Message)
+	m := fields["message"].(*model.Message)
 
-	bot, err := ctx.GetBotByBotUserID(m.GetUserID())
+	bot, err := ctx.GetBotByBotUserID(m.UserID)
 	if err != nil {
 		return fmt.Errorf("failed to GetBotByBotUserID: %w", err)
 	}
@@ -24,7 +24,7 @@ func MessageStampsUpdated(ctx Context, datetime time.Time, _ string, fields hub.
 
 	if err := ctx.Unicast(
 		botevent.BotMessageStampsUpdated,
-		payload.MakeBotMessageStampsUpdated(datetime, m.GetID(), m.GetStamps()),
+		payload.MakeBotMessageStampsUpdated(datetime, m.ID, m.Stamps),
 		bot,
 	); err != nil {
 		return fmt.Errorf("failed to unicast: %w", err)

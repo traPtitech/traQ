@@ -252,11 +252,15 @@ func (h *Handlers) GetWebhookMessages(c *echo.Context) error {
 	w := getParamWebhook(c)
 
 	var req MessagesQuery
-	if err := req.bind(c); err != nil {
+	if err := bindAndValidate(c, &req); err != nil {
 		return err
 	}
 
-	return serveMessages(c, h.MessageManager, req.convertU(w.GetBotUserID()))
+	result, err := h.MessageManager.ListByWebhook(c.Request().Context(), w, req.options())
+	if err != nil {
+		return herror.InternalServerError(err)
+	}
+	return writeMessages(c, result)
 }
 
 // DeleteWebhookMessage DELETE /webhooks/:webhookID/messages/:messageID
@@ -266,11 +270,11 @@ func (h *Handlers) DeleteWebhookMessage(c *echo.Context) error {
 	if err != nil {
 		return err
 	}
-	if w.GetBotUserID() != m.GetUserID() {
+	if w.GetBotUserID() != m.UserID {
 		return herror.Forbidden("you are not allowed to delete this message")
 	}
 
-	if err := h.MessageManager.Delete(c.Request().Context(), m.GetID()); err != nil {
+	if err := h.MessageManager.Delete(c.Request().Context(), m.ID); err != nil {
 		switch {
 		case errors.Is(err, message.ErrChannelArchived):
 			return herror.BadRequest("the channel of this message has been archived")

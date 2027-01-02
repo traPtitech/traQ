@@ -319,7 +319,7 @@ func (env *Env) CreateSubchannel(t *testing.T, parent *model.Channel, name strin
 func (env *Env) CreateThread(t *testing.T, userID, channelID uuid.UUID) *model.Thread {
 	t.Helper()
 	parentMessage := env.CreateMessage(t, userID, channelID, rand)
-	thread, err := env.CM.CreateThreadChannel(context.TODO(), random.AlphaNumeric(20), parentMessage.GetID(), userID)
+	thread, err := env.CM.CreateThreadChannel(context.TODO(), random.AlphaNumeric(20), parentMessage.ID, userID)
 	require.NoError(t, err)
 	return thread
 }
@@ -338,7 +338,7 @@ func (env *Env) CreateDMChannel(t *testing.T, user1, user2 uuid.UUID) *model.Cha
 }
 
 // CreateMessage メッセージを必ず作成します
-func (env *Env) CreateMessage(t *testing.T, userID, channelID uuid.UUID, text string) message.Message {
+func (env *Env) CreateMessage(t *testing.T, userID, channelID uuid.UUID, text string) *model.Message {
 	t.Helper()
 	if text == rand {
 		text = random.AlphaNumeric(20)

@@ -1,6 +1,7 @@
 package model
 
 import (
+	"slices"
 	"time"
 
 	"github.com/gofrs/uuid"
@@ -71,4 +72,23 @@ type ArchivedMessage struct {
 // TableName ArchivedMessage構造体のテーブル名
 func (am *ArchivedMessage) TableName() string {
 	return "archived_messages"
+}
+
+// Clone copies the message and its directly preloaded Stamps, Pin and Thread.
+// The message queries do not preload nested relations, User or Channel.
+func (m *Message) Clone() *Message {
+	if m == nil {
+		return nil
+	}
+	msg := *m
+	msg.Stamps = slices.Clone(m.Stamps)
+	if m.Pin != nil {
+		pin := *m.Pin
+		msg.Pin = &pin
+	}
+	if m.Thread != nil {
+		thread := *m.Thread
+		msg.Thread = &thread
+	}
+	return &msg
 }
