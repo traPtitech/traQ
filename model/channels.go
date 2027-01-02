@@ -310,3 +310,31 @@ type ChannelEvent struct {
 func (*ChannelEvent) TableName() string {
 	return "channel_events"
 }
+
+// ChannelStats チャンネル統計情報
+type ChannelStats struct {
+	TotalMessageCount int64 `json:"totalMessageCount"`
+	Stamps            []struct {
+		ID    uuid.UUID `json:"id"`
+		Count int64     `json:"count"`
+		Total int64     `json:"total"`
+	} `json:"stamps"`
+	Users []struct {
+		ID           uuid.UUID `json:"id"`
+		MessageCount int64     `json:"messageCount"`
+	} `json:"users"`
+	DateTime time.Time `json:"datetime"`
+}
+
+// UserUnreadChannel ユーザーの未読チャンネル構造体
+type UserUnreadChannel struct {
+	ChannelID       uuid.UUID `json:"channelId"`
+	ParentID        uuid.UUID `json:"parentId"`
+	Name            string    `json:"name"`
+	Count           int       `json:"count"`
+	Noticeable      bool      `json:"noticeable"`
+	Since           time.Time `json:"since"`
+	UpdatedAt       time.Time `json:"updatedAt"`
+	OldestMessageID uuid.UUID `json:"oldestMessageId"`
+	LatestMessageID uuid.UUID `json:"latestMessageId"`
+}

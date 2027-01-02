@@ -36,3 +36,21 @@ func (*Stamp) TableName() string {
 func (s *Stamp) IsSystemStamp() bool {
 	return s.CreatorID == uuid.Nil && s.ID != uuid.Nil && len(s.Name) > 0
 }
+
+// UserStampHistory スタンプ履歴構造体
+type UserStampHistory struct {
+	StampID  uuid.UUID `json:"stampId"`
+	Datetime time.Time `json:"datetime"`
+}
+
+// UserStampRecommendation スタンプレコメンデーション構造体
+type UserStampRecommendation struct {
+	StampID uuid.UUID `json:"stampId"`
+	Score   float64   `json:"score"`
+}
+
+// StampStats スタンプ統計情報
+type StampStats struct {
+	Count      int64 `json:"count"`
+	TotalCount int64 `json:"totalCount"`
+}
