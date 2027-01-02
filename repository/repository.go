@@ -2,6 +2,7 @@ package repository
 
 // Repository データリポジトリ
 type Repository interface {
+	SessionRepository
 	UserRepository
 	UserGroupRepository
 	UserSettingsRepository

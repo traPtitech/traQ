@@ -102,7 +102,7 @@ func TestMain(m *testing.M) {
 			panic(err)
 		}
 
-		repo, _, err := NewGormRepository(engine, hub.New(), zap.NewNop(), true)
+		repo, _, err := NewGormRepository(engine, zap.NewNop(), true)
 		if err != nil {
 			panic(err)
 		}
@@ -116,7 +116,7 @@ func TestMain(m *testing.M) {
 	for _, v := range repositories {
 		db, _ := v.db.DB()
 		_ = db.Close()
-		v.hub.Close()
+
 	}
 	os.Exit(code)
 }
@@ -169,6 +169,9 @@ func runConcurrently(n int, run func(int)) {
 }
 
 func getDB(repo repository.Repository) *gorm.DB {
+	if r, ok := repo.(*eventRepo); ok {
+		return r.db
+	}
 	return repo.(*Repository).db
 }
 
@@ -181,25 +184,25 @@ func mustMakeChannel(t *testing.T, repo repository.Repository, name string) *mod
 	if name == rand {
 		name = random.AlphaNumeric(20)
 	}
-	ch, err := repo.CreateChannel(context.TODO(), model.Channel{
+	ch, err := writes(repo).CreateChannel(context.TODO(), model.Channel{
 		Name:      name,
 		IsForced:  false,
 		IsVisible: true,
-	}, nil, model.ChannelTypePublic)
+	})
 	require.NoError(t, err)
 	return ch
 }
 
 func mustMakeMessage(t *testing.T, repo repository.Repository, userID, channelID uuid.UUID) *model.Message {
 	t.Helper()
-	m, err := repo.CreateMessage(context.TODO(), userID, channelID, "popopo")
+	m, err := writes(repo).CreateMessage(context.TODO(), userID, channelID, "popopo")
 	require.NoError(t, err)
 	return m
 }
 
 func mustMakeMessageUnread(t *testing.T, repo repository.Repository, userID, messageID uuid.UUID) {
 	t.Helper()
-	require.NoError(t, repo.SetMessageUnreads(context.TODO(), map[uuid.UUID]bool{userID: false}, messageID))
+	require.NoError(t, messagesForTest(t, repo).SetMessageUnreads(context.TODO(), map[uuid.UUID]bool{userID: false}, messageID))
 }
 
 func mustMakeUser(t *testing.T, repo repository.Repository, userName string, useUUIDv4 bool) model.UserInfo {
@@ -210,7 +213,12 @@ func mustMakeUser(t *testing.T, repo repository.Repository, userName string, use
 	}
 	// パスワード無し・アイコンファイルは実際には存在しないことに注意
 	iconUUID := mustGenerateUUID(useUUIDv4)
-	u, err := repo.CreateUser(context.TODO(), repository.CreateUserArgs{Name: userName, Role: role.User, IconFileID: iconUUID})
+	var u *model.User
+	err := NewTxManager(getDB(repo)).WithinTransaction(t.Context(), func(ctx context.Context) error {
+		var err error
+		u, err = repo.CreateUser(ctx, repository.CreateUserArgs{Name: userName, Role: role.User, IconFileID: iconUUID})
+		return err
+	})
 	require.NoError(t, err)
 	return u
 }
@@ -220,19 +228,21 @@ func mustMakeTag(t *testing.T, repo repository.Repository, name string) *model.T
 	if name == rand {
 		name = random.AlphaNumeric(20)
 	}
-	tag, err := repo.GetOrCreateTag(context.TODO(), name)
+	tag, err := runInTx(t, repo, func(ctx context.Context) (*model.Tag, error) { return repo.GetOrCreateTag(ctx, name) })
 	require.NoError(t, err)
 	return tag
 }
 
 func mustAddTagToUser(t *testing.T, repo repository.Repository, userID, tagID uuid.UUID) {
 	t.Helper()
-	require.NoError(t, repo.AddUserTag(context.TODO(), userID, tagID))
+	require.NoError(t, NewTxManager(getDB(repo)).WithinTransaction(t.Context(), func(ctx context.Context) error {
+		return repo.AddUserTag(ctx, userID, tagID)
+	}))
 }
 
 func mustMakePin(t *testing.T, repo repository.Repository, messageID, userID uuid.UUID) {
 	t.Helper()
-	_, err := repo.PinMessage(context.TODO(), messageID, userID)
+	_, err := writes(repo).PinMessage(context.TODO(), messageID, userID)
 	require.NoError(t, err)
 }
 
@@ -242,14 +252,19 @@ func mustMakeUserGroup(t *testing.T, repo repository.Repository, name string, ad
 		name = random.AlphaNumeric(20)
 	}
 	icon := mustMakeDummyFile(t, repo, false)
-	g, err := repo.CreateUserGroup(context.TODO(), name, "", "", adminID, icon.ID)
+	g, err := runInTx(t, repo, func(ctx context.Context) (*model.UserGroup, error) {
+		return repo.CreateUserGroup(ctx, name, "", "", adminID, icon.ID)
+	})
 	require.NoError(t, err)
 	return g
 }
 
 func mustAddUserToGroup(t *testing.T, repo repository.Repository, userID, groupID uuid.UUID) {
 	t.Helper()
-	require.NoError(t, repo.AddUserToGroup(context.TODO(), userID, groupID, ""))
+	require.NoError(t, NewTxManager(getDB(repo)).WithinTransaction(t.Context(), func(ctx context.Context) error {
+		_, err := repo.AddUserToGroup(ctx, userID, groupID, "")
+		return err
+	}))
 }
 
 func mustMakeDummyFile(t *testing.T, repo repository.Repository, useUUIDv4 bool) *model.FileMeta {
@@ -273,7 +288,7 @@ func mustMakeDummyFile(t *testing.T, repo repository.Repository, useUUIDv4 bool)
 			},
 		},
 	}
-	err := repo.SaveFileMeta(context.TODO(), meta, []*model.FileACLEntry{
+	err := saveFileMeta(t, repo, meta, []*model.FileACLEntry{
 		{UserID: uuid.Nil, Allow: true},
 	})
 	require.NoError(t, err)
@@ -287,14 +302,14 @@ func mustMakeStamp(t *testing.T, repo repository.Repository, name string, userID
 		name = "stamp_" + random.AlphaNumeric(20)
 	}
 	fid := mustMakeDummyFile(t, repo, false).ID
-	s, err := repo.CreateStamp(context.TODO(), repository.CreateStampArgs{Name: name, FileID: fid, CreatorID: userID})
+	s, err := createStampInTx(t, repo, repository.CreateStampArgs{Name: name, FileID: fid, CreatorID: userID})
 	require.NoError(t, err)
 	return s
 }
 
 func mustAddMessageStamp(t *testing.T, repo repository.Repository, messageID, stampID, userID uuid.UUID) {
 	t.Helper()
-	_, err := repo.AddStampToMessage(context.TODO(), messageID, stampID, userID, 1)
+	_, err := writes(repo).AddStampToMessage(context.TODO(), messageID, stampID, userID, 1)
 	require.NoError(t, err)
 }
 
@@ -306,7 +321,7 @@ func mustMakeStampPalette(t *testing.T, repo repository.Repository, name, descri
 	if description == rand {
 		description = random.AlphaNumeric(100)
 	}
-	sp, err := repo.CreateStampPalette(context.TODO(), name, description, stamps, userID)
+	sp, err := createStampPaletteInTx(t, repo, name, description, stamps, userID)
 	require.NoError(t, err)
 	return sp
 }
@@ -316,14 +331,14 @@ func mustMakeWebhook(t *testing.T, repo repository.Repository, name string, chan
 	if name == rand {
 		name = random.AlphaNumeric(20)
 	}
-	w, err := repo.CreateWebhook(context.TODO(), name, "", channelID, mustMakeDummyFile(t, repo, false).ID, creatorID, secret)
+	w, err := createWebhookInTx(t, repo, name, "", channelID, mustMakeDummyFile(t, repo, false).ID, creatorID, secret)
 	require.NoError(t, err)
 	return w
 }
 
 func mustChangeChannelSubscription(t *testing.T, repo repository.Repository, channelID, userID uuid.UUID) {
 	t.Helper()
-	_, _, err := repo.ChangeChannelSubscription(context.TODO(), channelID, repository.ChangeChannelSubscriptionArgs{Subscription: map[uuid.UUID]model.ChannelSubscribeLevel{userID: model.ChannelSubscribeLevelMarkAndNotify}})
+	_, _, err := writes(repo).ChangeChannelSubscription(context.TODO(), channelID, repository.ChangeChannelSubscriptionArgs{Subscription: map[uuid.UUID]model.ChannelSubscribeLevel{userID: model.ChannelSubscribeLevelMarkAndNotify}})
 	require.NoError(t, err)
 }
 
@@ -335,14 +350,14 @@ func mustMakeClipFolder(t *testing.T, repo repository.Repository, userID uuid.UU
 	if description == rand {
 		description = random.AlphaNumeric(100)
 	}
-	cf, err := repo.CreateClipFolder(context.TODO(), userID, name, description)
+	cf, err := createClipFolderInTx(t, repo, userID, name, description)
 	require.NoError(t, err)
 	return cf
 }
 
 func mustMakeClipFolderMessage(t *testing.T, repo repository.Repository, folderID, messageID uuid.UUID) *model.ClipFolderMessage {
 	t.Helper()
-	cfm, err := repo.AddClipFolderMessage(context.TODO(), folderID, messageID)
+	cfm, err := addClipFolderMessageInTx(t, repo, folderID, messageID)
 	require.NoError(t, err)
 	return cfm
 }
@@ -352,4 +367,38 @@ func count(t *testing.T, where *gorm.DB) int {
 	var c int64
 	require.NoError(t, where.Count(&c).Error)
 	return int(c)
+}
+
+func runInTx[T any](t *testing.T, repo repository.Repository, fn func(context.Context) (T, error)) (T, error) {
+	t.Helper()
+	var result T
+	err := NewTxManager(getDB(repo)).WithinTransaction(t.Context(), func(ctx context.Context) error {
+		var err error
+		result, err = fn(ctx)
+		return err
+	})
+	return result, err
+}
+
+type eventRepo struct {
+	*Repository
+	hub *hub.Hub
+}
+
+func withEvents(t *testing.T, r repository.Repository) *eventRepo {
+	t.Helper()
+	h := hub.New()
+	t.Cleanup(h.Close)
+	isolated := *r.(*Repository)
+	return &eventRepo{Repository: &isolated, hub: h}
+}
+
+func eventBus(t *testing.T, r repository.Repository) *hub.Hub {
+	t.Helper()
+	if repo, ok := r.(*eventRepo); ok {
+		return repo.hub
+	}
+	h := hub.New()
+	t.Cleanup(h.Close)
+	return h
 }

@@ -5,6 +5,7 @@ import (
 )
 
 type EmptyTestRepository struct {
+	repository.SessionRepository
 	repository.UserRepository
 	repository.UserGroupRepository
 	repository.UserSettingsRepository
