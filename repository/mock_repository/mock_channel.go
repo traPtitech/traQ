@@ -13,7 +13,6 @@ import (
 	gomock "github.com/golang/mock/gomock"
 	model "github.com/traPtitech/traQ/model"
 	repository "github.com/traPtitech/traQ/repository"
-	set "github.com/traPtitech/traQ/utils/set"
 )
 
 // MockChannelRepository is a mock of ChannelRepository interface.
@@ -71,13 +70,14 @@ func (mr *MockChannelRepositoryMockRecorder) ChangeChannelSubscription(ctx, chan
 }
 
 // ChangeThreadSubscription mocks base method.
-func (m *MockChannelRepository) ChangeThreadSubscription(ctx context.Context, threadID uuid.UUID, args repository.ChangeChannelSubscriptionArgs) ([]uuid.UUID, []uuid.UUID, error) {
+func (m *MockChannelRepository) ChangeThreadSubscription(ctx context.Context, threadID uuid.UUID, args repository.ChangeChannelSubscriptionArgs) ([]uuid.UUID, []uuid.UUID, []uuid.UUID, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "ChangeThreadSubscription", ctx, threadID, args)
 	ret0, _ := ret[0].([]uuid.UUID)
 	ret1, _ := ret[1].([]uuid.UUID)
-	ret2, _ := ret[2].(error)
-	return ret0, ret1, ret2
+	ret2, _ := ret[2].([]uuid.UUID)
+	ret3, _ := ret[3].(error)
+	return ret0, ret1, ret2, ret3
 }
 
 // ChangeThreadSubscription indicates an expected call of ChangeThreadSubscription.
@@ -87,25 +87,25 @@ func (mr *MockChannelRepositoryMockRecorder) ChangeThreadSubscription(ctx, threa
 }
 
 // CreateChannel mocks base method.
-func (m *MockChannelRepository) CreateChannel(ctx context.Context, ch model.Channel, privateMembers set.UUID, channelType model.ChannelType) (*model.Channel, error) {
+func (m *MockChannelRepository) CreateChannel(ctx context.Context, ch model.Channel) (*model.Channel, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "CreateChannel", ctx, ch, privateMembers, channelType)
+	ret := m.ctrl.Call(m, "CreateChannel", ctx, ch)
 	ret0, _ := ret[0].(*model.Channel)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // CreateChannel indicates an expected call of CreateChannel.
-func (mr *MockChannelRepositoryMockRecorder) CreateChannel(ctx, ch, privateMembers, channelType interface{}) *gomock.Call {
+func (mr *MockChannelRepositoryMockRecorder) CreateChannel(ctx, ch interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateChannel", reflect.TypeOf((*MockChannelRepository)(nil).CreateChannel), ctx, ch, privateMembers, channelType)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateChannel", reflect.TypeOf((*MockChannelRepository)(nil).CreateChannel), ctx, ch)
 }
 
 // CreateThread mocks base method.
-func (m *MockChannelRepository) CreateThread(ctx context.Context, ch model.Channel, th model.Thread) (*model.Thread, error) {
+func (m *MockChannelRepository) CreateThread(ctx context.Context, ch model.Channel, th model.Thread) (*repository.CreatedThread, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "CreateThread", ctx, ch, th)
-	ret0, _ := ret[0].(*model.Thread)
+	ret0, _ := ret[0].(*repository.CreatedThread)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
@@ -147,11 +147,41 @@ func (mr *MockChannelRepositoryMockRecorder) GetChannelEvents(ctx, query interfa
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChannelEvents", reflect.TypeOf((*MockChannelRepository)(nil).GetChannelEvents), ctx, query)
 }
 
+// GetChannelForShare mocks base method.
+func (m *MockChannelRepository) GetChannelForShare(ctx context.Context, channelID uuid.UUID) (*model.Channel, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetChannelForShare", ctx, channelID)
+	ret0, _ := ret[0].(*model.Channel)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetChannelForShare indicates an expected call of GetChannelForShare.
+func (mr *MockChannelRepositoryMockRecorder) GetChannelForShare(ctx, channelID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChannelForShare", reflect.TypeOf((*MockChannelRepository)(nil).GetChannelForShare), ctx, channelID)
+}
+
+// GetChannelForUpdate mocks base method.
+func (m *MockChannelRepository) GetChannelForUpdate(ctx context.Context, channelID uuid.UUID) (*model.Channel, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetChannelForUpdate", ctx, channelID)
+	ret0, _ := ret[0].(*model.Channel)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetChannelForUpdate indicates an expected call of GetChannelForUpdate.
+func (mr *MockChannelRepositoryMockRecorder) GetChannelForUpdate(ctx, channelID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChannelForUpdate", reflect.TypeOf((*MockChannelRepository)(nil).GetChannelForUpdate), ctx, channelID)
+}
+
 // GetChannelStats mocks base method.
-func (m *MockChannelRepository) GetChannelStats(ctx context.Context, channelID uuid.UUID, excludeDeletedMessages bool) (*repository.ChannelStats, error) {
+func (m *MockChannelRepository) GetChannelStats(ctx context.Context, channelID uuid.UUID, excludeDeletedMessages bool) (*model.ChannelStats, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "GetChannelStats", ctx, channelID, excludeDeletedMessages)
-	ret0, _ := ret[0].(*repository.ChannelStats)
+	ret0, _ := ret[0].(*model.ChannelStats)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
@@ -205,6 +235,22 @@ func (m *MockChannelRepository) GetDirectMessageChannelMapping(ctx context.Conte
 func (mr *MockChannelRepositoryMockRecorder) GetDirectMessageChannelMapping(ctx, userID interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetDirectMessageChannelMapping", reflect.TypeOf((*MockChannelRepository)(nil).GetDirectMessageChannelMapping), ctx, userID)
+}
+
+// GetOrCreateDMChannel mocks base method.
+func (m *MockChannelRepository) GetOrCreateDMChannel(ctx context.Context, user1, user2 uuid.UUID) (*model.Channel, bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetOrCreateDMChannel", ctx, user1, user2)
+	ret0, _ := ret[0].(*model.Channel)
+	ret1, _ := ret[1].(bool)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
+}
+
+// GetOrCreateDMChannel indicates an expected call of GetOrCreateDMChannel.
+func (mr *MockChannelRepositoryMockRecorder) GetOrCreateDMChannel(ctx, user1, user2 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetOrCreateDMChannel", reflect.TypeOf((*MockChannelRepository)(nil).GetOrCreateDMChannel), ctx, user1, user2)
 }
 
 // GetPrivateChannelMemberIDs mocks base method.
@@ -387,11 +433,12 @@ func (mr *MockChannelRepositoryMockRecorder) RecordChannelEvent(ctx, channelID, 
 }
 
 // SetThreadSubscription mocks base method.
-func (m *MockChannelRepository) SetThreadSubscription(ctx context.Context, userID, channelID uuid.UUID, level model.ChannelSubscribeLevel) error {
+func (m *MockChannelRepository) SetThreadSubscription(ctx context.Context, userID, channelID uuid.UUID, level model.ChannelSubscribeLevel) (bool, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "SetThreadSubscription", ctx, userID, channelID, level)
-	ret0, _ := ret[0].(error)
-	return ret0
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
 }
 
 // SetThreadSubscription indicates an expected call of SetThreadSubscription.
@@ -401,11 +448,12 @@ func (mr *MockChannelRepositoryMockRecorder) SetThreadSubscription(ctx, userID, 
 }
 
 // SetThreadSubscriptionDefault mocks base method.
-func (m *MockChannelRepository) SetThreadSubscriptionDefault(ctx context.Context, userID, channelID uuid.UUID, level model.ChannelSubscribeLevel) error {
+func (m *MockChannelRepository) SetThreadSubscriptionDefault(ctx context.Context, userID, channelID uuid.UUID, level model.ChannelSubscribeLevel) (bool, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "SetThreadSubscriptionDefault", ctx, userID, channelID, level)
-	ret0, _ := ret[0].(error)
-	return ret0
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
 }
 
 // SetThreadSubscriptionDefault indicates an expected call of SetThreadSubscriptionDefault.
@@ -430,10 +478,10 @@ func (mr *MockChannelRepositoryMockRecorder) UpdateChannel(ctx, channelID, args 
 }
 
 // UpdateThread mocks base method.
-func (m *MockChannelRepository) UpdateThread(ctx context.Context, channelID uuid.UUID, args repository.UpdateThreadArgs) (*model.Channel, error) {
+func (m *MockChannelRepository) UpdateThread(ctx context.Context, channelID uuid.UUID, args repository.UpdateThreadArgs) (*model.Thread, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "UpdateThread", ctx, channelID, args)
-	ret0, _ := ret[0].(*model.Channel)
+	ret0, _ := ret[0].(*model.Thread)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }

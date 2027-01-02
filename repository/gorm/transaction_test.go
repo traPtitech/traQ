@@ -5,6 +5,9 @@ import (
 	"errors"
 
 	"testing"
+	"time"
+
+	"github.com/gofrs/uuid"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -95,6 +98,28 @@ func TestTransactionRejectsForeignAndExpiredContexts(t *testing.T) {
 	again, err := r.GetMessageByID(ctx, msg.ID)
 	require.NoError(t, err)
 	assert.Equal(t, msg.Text, again.Text)
+}
+
+func TestChannelAndMessageWritesRequireTransaction(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r := isolatedEvents(t)
+	id := uuid.Must(uuid.NewV7())
+	check := func(err error) {
+		t.Helper()
+		require.ErrorIs(t, err, repository.ErrTxRequired)
+	}
+	check(r.RecordChannelEvent(ctx, id, model.ChannelEventPinAdded, nil, time.Now()))
+	_, err := r.GetChannelForUpdate(ctx, id)
+	check(err)
+	_, err = r.GetChannelForShare(ctx, id)
+	check(err)
+	_, err = r.UpdateChannel(ctx, id, repository.UpdateChannelArgs{})
+	check(err)
+	_, err = r.ArchiveChannels(ctx, []uuid.UUID{id})
+	check(err)
+	_, err = r.ReadChannel(ctx, repository.ReadChannelQuery{UserID: id, ChannelID: id})
+	check(err)
 }
 
 func TestOrdinaryTransactionReadsDoNotLock(t *testing.T) {
