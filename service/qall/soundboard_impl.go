@@ -19,23 +19,27 @@ import (
 	"go.uber.org/zap"
 )
 
-type soundboardManager struct {
+type soundboardUsecase struct {
 	repo repository.SoundboardRepository
+	tx   repository.TxManager
 	fs   storage.FileStorage
 	l    *zap.Logger
 	hub  *hub.Hub
 }
 
-func NewSoundboardManager(repo repository.SoundboardRepository, fs storage.FileStorage, logger *zap.Logger, hub *hub.Hub) (Soundboard, error) {
-	return &soundboardManager{
-		repo: repo,
-		fs:   fs,
-		l:    logger.Named("soundboard_manager"),
-		hub:  hub,
-	}, nil
+func NewSoundboardUsecase(repo repository.SoundboardRepository, tx repository.TxManager, fs storage.FileStorage, logger *zap.Logger, hub *hub.Hub) Soundboard {
+	return &soundboardUsecase{
+		repo: repo, tx: tx,
+		fs:  fs,
+		l:   logger.Named("soundboard_usecase"),
+		hub: hub,
+	}
 }
 
-func (m *soundboardManager) SaveSoundboardItem(ctx context.Context, soundID uuid.UUID, soundName string, contentType string, fileType model.FileType, src io.Reader, stampID *uuid.UUID, creatorID uuid.UUID) error {
+func (m *soundboardUsecase) SaveSoundboardItem(ctx context.Context, soundID uuid.UUID, soundName string, contentType string, fileType model.FileType, src io.Reader, stampID *uuid.UUID, creatorID uuid.UUID) error {
+	if m.tx.InTransaction(ctx) {
+		return repository.ErrNestedTx
+	}
 	// ファイルを全読み込み
 	b, err := io.ReadAll(src)
 	if err != nil {
@@ -65,53 +69,42 @@ func (m *soundboardManager) SaveSoundboardItem(ctx context.Context, soundID uuid
 		CreatorID: creatorID,
 	}
 
-	err = m.repo.CreateSoundboardItem(ctx, args)
+	err = m.tx.WithinTransaction(ctx, func(ctx context.Context) error { return m.repo.CreateSoundboardItem(ctx, args) })
 	if err != nil {
+		if cleanupErr := m.fs.DeleteByKey(soundID.String(), fileType); cleanupErr != nil {
+			m.l.Error("failed to clean up soundboard item", zap.Error(cleanupErr))
+		}
 		return err
 	}
-
-	// イベント発行
 	if m.hub != nil {
-		m.hub.Publish(hub.Message{
-			Name: event.QallSoundboardItemCreated,
-			Fields: hub.Fields{
-				"sound_id":   soundID,
-				"name":       soundName,
-				"creator_id": creatorID,
-			},
-		})
+		event.Publish(m.hub, event.QallSoundboardItemCreatedPayload{SoundID: soundID, Name: soundName, CreatorID: creatorID})
 	}
-
 	return nil
 }
 
-func (m *soundboardManager) GetURL(soundID uuid.UUID) (string, error) {
+func (m *soundboardUsecase) ListItems(ctx context.Context) ([]*model.SoundboardItem, error) {
+	return m.repo.GetAllSoundboardItems(ctx)
+}
+
+func (m *soundboardUsecase) GetURL(soundID uuid.UUID) (string, error) {
 	return m.fs.GenerateAccessURL(soundID.String(), model.FileTypeSoundboardItem)
 }
 
-func (m *soundboardManager) DeleteSoundboardItem(ctx context.Context, soundID uuid.UUID) error {
+func (m *soundboardUsecase) DeleteSoundboardItem(ctx context.Context, soundID uuid.UUID) error {
+	if m.tx.InTransaction(ctx) {
+		return repository.ErrNestedTx
+	}
 	err := m.fs.DeleteByKey(soundID.String(), model.FileTypeSoundboardItem)
 	if err != nil {
 		m.l.Error("failed to delete soundboard item", zap.Error(err))
 		return err
 	}
 
-	err = m.repo.DeleteSoundboardItem(ctx, soundID)
-	if err != nil {
-		return err
+	err = m.tx.WithinTransaction(ctx, func(ctx context.Context) error { return m.repo.DeleteSoundboardItem(ctx, soundID) })
+	if err == nil && m.hub != nil {
+		event.Publish(m.hub, event.QallSoundboardItemDeletedPayload{SoundID: soundID})
 	}
-
-	// イベント発行
-	if m.hub != nil {
-		m.hub.Publish(hub.Message{
-			Name: event.QallSoundboardItemDeleted,
-			Fields: hub.Fields{
-				"sound_id": soundID,
-			},
-		})
-	}
-
-	return nil
+	return err
 }
 
 // checkAudioDuration は拡張子(ext)に基づいて対応ライブラリを使い、秒数をチェックする

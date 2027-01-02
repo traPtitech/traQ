@@ -9,9 +9,11 @@ import (
 )
 
 type Soundboard interface {
+	// ListItems は利用可能なサウンドボードアイテムを取得する。
+	ListItems(ctx context.Context) ([]*model.SoundboardItem, error)
 	// SaveSoundboardItem サウンドボードアイテムを保存します
 	// 成功した場合、nilを返します
-	// イベント通知機能が実装されている場合、アイテム作成時にQallSoundboardItemCreatedイベントが発行されます
+	// Hub が設定されていればコミット後に QallSoundboardItemCreated を通知します。
 	SaveSoundboardItem(ctx context.Context, soundID uuid.UUID, soundName string, contentType string, fileType model.FileType, src io.Reader, stampID *uuid.UUID, creatorID uuid.UUID) error
 	// GetURL Pre-signed URLを取得します
 	// 有効期限は5分です
@@ -19,6 +21,6 @@ type Soundboard interface {
 	GetURL(soundID uuid.UUID) (string, error)
 	// DeleteSoundboardItem サウンドボードアイテムを削除します
 	// 成功した場合、nilを返します
-	// イベント通知機能が実装されている場合、アイテム削除時にQallSoundboardItemDeletedイベントが発行されます
+	// Hub が設定されていればコミット後に QallSoundboardItemDeleted を通知します。
 	DeleteSoundboardItem(ctx context.Context, soundID uuid.UUID) error
 }

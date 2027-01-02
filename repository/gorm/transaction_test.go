@@ -698,6 +698,9 @@ func TestOtherWritesRequireTransaction(t *testing.T) {
 		require.ErrorIs(t, err, repository.ErrTxRequired)
 	}
 	check(r.CreateMessageReport(ctx, id, id, "reason"))
+	check(r.CreateSoundboardItem(ctx, repository.CreateSoundboardItemArgs{SoundID: id, CreatorID: id}))
+	check(r.UpdateSoundboardCreatorID(ctx, id, id))
+	check(r.DeleteSoundboardItem(ctx, id))
 	_, err := r.CreateOgpCache(ctx, "https://example.com", nil, time.Minute)
 	check(err)
 	check(r.DeleteOgpCache(ctx, "https://example.com"))
