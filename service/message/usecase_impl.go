@@ -2,71 +2,59 @@ package message
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/gofrs/uuid"
-	"github.com/motoki317/sc"
+	"github.com/leandro-lugaresi/hub"
 	"github.com/samber/lo"
 	"go.uber.org/zap"
 
+	"github.com/traPtitech/traQ/event"
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/service/channel"
+	messageutil "github.com/traPtitech/traQ/utils/message"
 	"github.com/traPtitech/traQ/utils/optional"
-)
-
-const (
-	cacheSize = 512
-	cacheTTL  = time.Minute
 )
 
 const PinLimit = 100 // ピン留めの上限数
 
 type usecase struct {
-	CM channel.Usecase
-	R  repository.Repository
-	L  *zap.Logger
-	P  sync.WaitGroup
-
-	cache *sc.Cache[uuid.UUID, *model.Message]
+	tx      repository.TxManager
+	hub     *hub.Hub
+	repo    repository.Repository
+	logger  *zap.Logger
+	history sync.WaitGroup
 }
 
-func NewUsecase(repo repository.Repository, cm channel.Usecase, logger *zap.Logger) (Usecase, error) {
-	return &usecase{
-		CM: cm,
-		R:  repo,
-		L:  logger.Named("message_manager"),
-		cache: sc.NewMust(func(ctx context.Context, key uuid.UUID) (*model.Message, error) {
-			m, err := repo.GetMessageByID(ctx, key)
-			if err != nil {
-				if err == repository.ErrNotFound {
-					return nil, ErrNotFound
-				}
-				return nil, fmt.Errorf("failed to GetMessageByID: %w", err)
-			}
-			return m, nil
-		}, cacheTTL, cacheTTL*2, sc.With2QBackend(cacheSize)),
-	}, nil
-}
-
-func (m *usecase) InvalidateCache(id uuid.UUID) {
-	m.cache.Forget(id)
+func NewUsecase(repo repository.Repository, tx repository.TxManager, logger *zap.Logger, h *hub.Hub) Usecase {
+	return &usecase{repo: repo, tx: tx, logger: logger.Named("message_usecase"), hub: h}
 }
 
 func (m *usecase) Get(ctx context.Context, id uuid.UUID) (*model.Message, error) {
+	return getMessage(ctx, id, m.repo.GetMessageByID)
+}
+
+type messageLoader func(context.Context, uuid.UUID) (*model.Message, error)
+
+func getMessage(ctx context.Context, id uuid.UUID, load messageLoader) (*model.Message, error) {
 	if id == uuid.Nil {
 		return nil, ErrNotFound
 	}
 
-	// メモリキャッシュから取得。キャッシュに無い場合はキャッシュの replaceFn で自動取得し、キャッシュに追加
-	msg, err := m.cache.Get(ctx, id)
-	if err != nil {
-		return nil, err
+	msg, err := load(ctx, id)
+	if errors.Is(err, repository.ErrNotFound) {
+		return nil, ErrNotFound
 	}
-	// 呼び出し元にキャッシュ内のメッセージや関連データを共有しない。
-	return msg.Clone(), nil
+	if err != nil {
+		return nil, fmt.Errorf("failed to GetMessageByID: %w", err)
+	}
+	return msg, nil
 }
 
 func (m *usecase) GetIn(ctx context.Context, ids []uuid.UUID, accessibleTo optional.Of[uuid.UUID]) ([]*model.Message, error) {
@@ -75,7 +63,7 @@ func (m *usecase) GetIn(ctx context.Context, ids []uuid.UUID, accessibleTo optio
 	}
 
 	ids = lo.Uniq(ids)
-	messages, _, err := m.R.GetMessages(ctx, repository.MessagesQuery{
+	messages, _, err := m.repo.GetMessages(ctx, repository.MessagesQuery{
 		IDIn:         optional.From(ids),
 		AccessibleTo: accessibleTo,
 	})
@@ -98,6 +86,10 @@ func (m *usecase) GetIn(ctx context.Context, ids []uuid.UUID, accessibleTo optio
 	return result, nil
 }
 
+func (m *usecase) GetChannelPins(ctx context.Context, channelID uuid.UUID) ([]*model.Pin, error) {
+	return m.repo.GetPinnedMessageByChannelID(ctx, channelID)
+}
+
 func (o ListOptions) query() repository.MessagesQuery {
 	return repository.MessagesQuery{
 		Since:     o.Since,
@@ -110,7 +102,7 @@ func (o ListOptions) query() repository.MessagesQuery {
 }
 
 func (m *usecase) list(ctx context.Context, q repository.MessagesQuery) (ListResult, error) {
-	messages, more, err := m.R.GetMessages(ctx, q)
+	messages, more, err := m.repo.GetMessages(ctx, q)
 	if err != nil {
 		return ListResult{}, err
 	}
@@ -145,14 +137,14 @@ func (m *usecase) ListActivity(ctx context.Context, userID uuid.UUID, opts Activ
 	subscribedBy := optional.New(userID, !opts.All)
 
 	if opts.PerChannel {
-		return m.R.GetChannelLatestMessages(ctx, repository.ChannelLatestMessagesQuery{
+		return m.repo.GetChannelLatestMessages(ctx, repository.ChannelLatestMessagesQuery{
 			Limit:            opts.Limit,
 			Since:            since,
 			SubscribedByUser: subscribedBy,
 		})
 	}
 
-	messages, _, err := m.R.GetMessages(ctx, repository.MessagesQuery{
+	messages, _, err := m.repo.GetMessages(ctx, repository.MessagesQuery{
 		Limit:                    opts.Limit,
 		Since:                    since,
 		ChannelsSubscribedByUser: subscribedBy.ValueOrZero(),
@@ -172,80 +164,105 @@ func (m *usecase) CreateDM(ctx context.Context, from, to uuid.UUID, content stri
 	return m.create(ctx, ch.ID, from, content)
 }
 
-func (m *usecase) Create(ctx context.Context, channelID, userID uuid.UUID, content string) (*model.Message, error) {
-	// チャンネルがアーカイブされているかどうか確認
-	if archived, err := m.CM.IsArchivedChannel(ctx, channelID); err != nil {
-		return nil, err
-	} else if archived {
-		return nil, ErrChannelArchived
+func (m *usecase) checkChannel(ctx context.Context, id uuid.UUID) error {
+	ch, err := m.repo.GetChannelForShare(ctx, id)
+	if err != nil {
+		return channelLookupError(err)
 	}
-
-	return m.create(ctx, channelID, userID, content)
+	if ch.IsArchived() {
+		return ErrChannelArchived
+	}
+	return nil
 }
 
-func (m *usecase) create(ctx context.Context, channelID, userID uuid.UUID, content string) (*model.Message, error) {
-	// 作成
-	msg, err := m.R.CreateMessage(ctx, userID, channelID, content)
+func (m *usecase) Create(ctx context.Context, channelID, userID uuid.UUID, content string) (*model.Message, error) {
+	var result *repository.CreatedMessage
+	err := m.tx.WithinTransaction(ctx, func(ctx context.Context) error {
+		if err := m.checkChannel(ctx, channelID); err != nil {
+			return err
+		}
+		var err error
+		result, err = m.repo.CreateMessage(ctx, userID, channelID, content)
+		if err != nil {
+			return fmt.Errorf("failed to CreateMessage: %w", err)
+		}
+		return nil
+	})
 	if err != nil {
-		return nil, fmt.Errorf("failed to CreateMessage: %w", err)
+		return nil, err
 	}
-	// Repository が作成イベントにも使うメッセージと分離する。
-	return msg.Clone(), nil
+	return m.publishCreated(result), nil
+}
+
+func (m *usecase) publishCreated(result *repository.CreatedMessage) *model.Message {
+	msg := result.Message
+	parsed := messageutil.Parse(msg.Text)
+	cited := slices.Clone(parsed.Citation)
+	event.Publish(m.hub, event.MessageCreatedPayload{MessageID: msg.ID, Message: msg.Clone(), Thread: result.Thread, ParseResult: parsed, IsFirstThreadMessage: result.IsFirstThreadMessage})
+	if len(cited) > 0 {
+		event.Publish(m.hub, event.MessageCitedPayload{MessageID: msg.ID, Message: msg.Clone(), CitedIDs: cited})
+	}
+	return msg
+}
+
+func channelLookupError(err error) error {
+	if errors.Is(err, repository.ErrNotFound) {
+		return channel.ErrChannelNotFound
+	}
+	return fmt.Errorf("failed to GetChannel: %w", err)
+}
+
+// Lock the message before its channel. In particular, DeleteMessage must
+// lock the latest row before any consistent read (including preloads).
+func (m *usecase) withMessage(ctx context.Context, id uuid.UUID, fn func(context.Context, *model.Message) error) error {
+	return m.tx.WithinTransaction(ctx, func(ctx context.Context) error {
+		msg, err := getMessage(ctx, id, m.repo.GetMessageForUpdate)
+		if err != nil {
+			return err
+		}
+		if err := m.checkChannel(ctx, msg.ChannelID); err != nil {
+			return err
+		}
+		return fn(ctx, msg)
+	})
+}
+
+func messageWriteError(op string, err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, repository.ErrNotFound) {
+		return ErrNotFound
+	}
+	return fmt.Errorf("failed to %s: %w", op, err)
 }
 
 func (m *usecase) Edit(ctx context.Context, id uuid.UUID, content string) error {
-	// メッセージ取得
-	msg, err := m.Get(ctx, id)
+	var before, after *model.Message
+	err := m.withMessage(ctx, id, func(ctx context.Context, msg *model.Message) error {
+		before = msg
+		var err error
+		after, err = m.repo.UpdateMessage(ctx, id, content)
+		return messageWriteError("UpdateMessage", err)
+	})
 	if err != nil {
 		return err
 	}
-
-	// チャンネルがアーカイブされているかどうか確認
-	if archived, err := m.CM.IsArchivedChannel(ctx, msg.ChannelID); err != nil {
-		return err
-	} else if archived {
-		return ErrChannelArchived
-	}
-
-	// 更新
-	if err := m.R.UpdateMessage(ctx, id, content); err != nil {
-		switch err {
-		case repository.ErrNotFound:
-			return ErrNotFound
-		default:
-			return fmt.Errorf("failed to UpdateMessage: %w", err)
-		}
-	}
-	m.cache.Forget(id)
-
+	event.Publish(m.hub, event.MessageUpdatedPayload{MessageID: id, OldMessage: before, Message: after})
 	return nil
 }
 
 func (m *usecase) Delete(ctx context.Context, id uuid.UUID) error {
-	// メッセージ取得
-	msg, err := m.Get(ctx, id)
+	var deleted *repository.DeletedMessage
+	err := m.withMessage(ctx, id, func(ctx context.Context, _ *model.Message) error {
+		var err error
+		deleted, err = m.repo.DeleteMessage(ctx, id)
+		return messageWriteError("DeleteMessage", err)
+	})
 	if err != nil {
 		return err
 	}
-
-	// チャンネルがアーカイブされているかどうか確認
-	if archived, err := m.CM.IsArchivedChannel(ctx, msg.ChannelID); err != nil {
-		return err
-	} else if archived {
-		return ErrChannelArchived
-	}
-
-	// 削除
-	if err := m.R.DeleteMessage(ctx, id); err != nil {
-		switch err {
-		case repository.ErrNotFound:
-			return ErrNotFound
-		default:
-			return fmt.Errorf("failed to DeleteMessage: %w", err)
-		}
-	}
-	m.cache.Forget(id)
-
+	event.Publish(m.hub, event.MessageDeletedPayload{MessageID: id, Message: deleted.Message, DeletedUnreads: deleted.Unreads})
 	return nil
 }
 
@@ -413,19 +430,63 @@ func (m *usecase) RemoveStamps(ctx context.Context, id, stampID, requesterID uui
 	return nil
 }
 
-func (m *usecase) Wait(_ context.Context) error {
-	m.P.Wait()
-	return nil
+func (m *usecase) Wait() {
+	m.history.Wait()
 }
 
 func (m *usecase) recordChannelEvent(channelID uuid.UUID, eventType model.ChannelEventType, detail model.ChannelEventDetail, datetime time.Time) {
-	m.P.Add(1)
+	m.history.Add(1)
 	go func() {
-		defer m.P.Done()
+		defer m.history.Done()
 
-		err := m.R.RecordChannelEvent(context.Background(), channelID, eventType, detail, datetime)
+		err := m.tx.WithinTransaction(context.Background(), func(ctx context.Context) error {
+			return m.repo.RecordChannelEvent(ctx, channelID, eventType, detail, datetime)
+		})
 		if err != nil {
-			m.L.Warn("failed to record channel event", zap.Error(err), zap.Stringer("channelID", channelID), zap.Stringer("type", eventType), zap.Any("detail", detail), zap.Time("datetime", datetime))
+			m.logger.Warn("failed to record channel event", zap.Error(err), zap.Stringer("channelID", channelID), zap.Stringer("type", eventType), zap.Any("detail", detail), zap.Time("datetime", datetime))
 		}
 	}()
+}
+
+func (m *usecase) SetMessageUnreads(ctx context.Context, targets map[uuid.UUID]bool, messageID uuid.UUID) error {
+	var inserted []*model.Unread
+	// Avoid gap locks when two posts add unread rows for the same user.
+	err := m.tx.WithinTransaction(ctx, func(ctx context.Context) error {
+		var err error
+		inserted, err = m.repo.SetMessageUnreads(ctx, targets, messageID)
+		return err
+	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return err
+	}
+	for _, u := range inserted {
+		event.Publish(m.hub, event.MessageUnreadPayload{MessageID: messageID, UserID: u.UserID, Noticeable: u.Noticeable})
+	}
+	return nil
+}
+
+func (m *usecase) CanDelete(ctx context.Context, authorID, requesterID uuid.UUID) (bool, error) {
+	if authorID == requesterID {
+		return true, nil
+	}
+	author, err := m.repo.GetUser(ctx, authorID, false)
+	if err != nil {
+		return false, err
+	}
+	switch author.GetUserType() {
+	case model.UserTypeBot:
+		b, err := m.repo.GetBotByBotUserID(ctx, authorID)
+		if errors.Is(err, repository.ErrNotFound) {
+			return false, nil
+		}
+		return err == nil && b.CreatorID == requesterID, err
+	case model.UserTypeWebhook:
+		w, err := m.repo.GetWebhookByBotUserID(ctx, authorID)
+		if errors.Is(err, repository.ErrNotFound) {
+			return false, nil
+		}
+		return err == nil && w.GetCreatorID() == requesterID, err
+	default:
+		return false, nil
+	}
 }

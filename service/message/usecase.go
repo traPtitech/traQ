@@ -43,8 +43,9 @@ type ActivityOptions struct {
 }
 
 type Usecase interface {
-	// InvalidateCache 指定したIDのメッセージのキャッシュを破棄します
-	InvalidateCache(id uuid.UUID)
+	SetMessageUnreads(ctx context.Context, targets map[uuid.UUID]bool, messageID uuid.UUID) error
+	CanDelete(ctx context.Context, authorID, requesterID uuid.UUID) (bool, error)
+	GetChannelPins(ctx context.Context, channelID uuid.UUID) ([]*model.Pin, error)
 	// Get 指定したIDのメッセージを取得します
 	//
 	// 成功した場合、メッセージとnilを返します。
@@ -122,5 +123,6 @@ type Usecase interface {
 	// DBによるエラーを返すことがあります。
 	RemoveStamps(ctx context.Context, id, stampID, requesterID uuid.UUID, userIDs []uuid.UUID) error
 
-	Wait(ctx context.Context) error
+	// Wait はチャンネル履歴の記録完了を待ちます。
+	Wait()
 }

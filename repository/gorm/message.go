@@ -117,16 +117,16 @@ func (repo *Repository) UpdateMessage(ctx context.Context, messageID uuid.UUID, 
 }
 
 // DeleteMessage implements MessageRepository interface.
-func (repo *Repository) DeleteMessage(ctx context.Context, messageID uuid.UUID) error {
+func (repo *Repository) DeleteMessage(ctx context.Context, messageID uuid.UUID) (*repository.DeletedMessage, error) {
 	if messageID == uuid.Nil {
-		return repository.ErrNilID
+		return nil, repository.ErrNilID
 	}
 
 	var (
 		m       model.Message
 		unreads []*model.Unread
 	)
-	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := repo.withRequiredTx(ctx, func(tx *gorm.DB) error {
 		if err := forUpdate(tx).Where(&model.Message{ID: messageID}).First(&m).Error; err != nil {
 			return convertError(err)
 		}
@@ -148,7 +148,8 @@ func (repo *Repository) DeleteMessage(ctx context.Context, messageID uuid.UUID) 
 			return err
 		}
 
-		// 同じチャンネルでの投稿・削除と競合しないよう、最新メッセージを選び直す前に更新先をロックする。
+		// REPEATABLE READ で直前の投稿・削除を反映するため、呼び出し元も含めて
+		// このロックを取得するまでは通常の SELECT でスナップショットを確定させない。
 		if err := forUpdate(tx).Where("channel_id = ?", m.ChannelID).Find(&model.ChannelLatestMessage{}).Error; err != nil {
 			return err
 		}
@@ -170,14 +171,10 @@ func (repo *Repository) DeleteMessage(ctx context.Context, messageID uuid.UUID) 
 		}).Error
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
-	event.Publish(repo.hub, event.MessageDeletedPayload{
-		MessageID:      messageID,
-		Message:        &m,
-		DeletedUnreads: unreads,
-	})
-	return nil
+	repo.invalidateMessage(ctx, messageID)
+	return &repository.DeletedMessage{Message: &m, Unreads: unreads}, nil
 }
 
 func (repo *Repository) GetMessageForUpdate(ctx context.Context, messageID uuid.UUID) (*model.Message, error) {

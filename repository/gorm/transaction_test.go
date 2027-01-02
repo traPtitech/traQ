@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-sql-driver/mysql"
 	"github.com/gofrs/uuid"
 
 	"github.com/stretchr/testify/assert"
@@ -17,6 +18,7 @@ import (
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/service/channel"
+	"github.com/traPtitech/traQ/service/message"
 	"github.com/traPtitech/traQ/utils/optional"
 )
 
@@ -159,6 +161,73 @@ func TestThreadCommitInvalidatesParentAndCopiesRelations(t *testing.T) {
 	assert.Equal(t, u, again.Pin.UserID)
 	assert.Equal(t, created.ChannelID, again.Thread.ChannelID)
 	assert.Equal(t, 1, again.Stamps[0].Count)
+}
+
+type interleavedDelete struct {
+	repository.Repository
+	beforeDelete func()
+}
+
+func (r interleavedDelete) DeleteMessage(ctx context.Context, id uuid.UUID) (*repository.DeletedMessage, error) {
+	r.beforeDelete()
+	return r.Repository.DeleteMessage(ctx, id)
+}
+
+func TestDeleteMessageSeesConcurrentCommit(t *testing.T) {
+	t.Parallel()
+	r := isolatedEvents(t)
+	uid := mustMakeUser(t, r, rand, false).GetID()
+	other := messagesForTest(t, r)
+
+	// Commit a separate request after the usecase has read and checked the
+	// target, but before DeleteMessage locks the channel's latest row.
+	deleteWith := func(t *testing.T, id uuid.UUID, beforeDelete func()) {
+		t.Helper()
+		mm := message.NewUsecase(interleavedDelete{r, beforeDelete}, NewTxManager(r.db), zap.NewNop(), r.hub)
+		sub := r.hub.Subscribe(2, event.MessageDeleted)
+		defer r.hub.Unsubscribe(sub)
+		require.NoError(t, mm.Delete(t.Context(), id))
+		var deleted *model.Message
+		for len(sub.Receiver) > 0 {
+			p := event.MustPayload[event.MessageDeletedPayload]((<-sub.Receiver).Fields)
+			if p.MessageID == id {
+				deleted = p.Message
+			}
+		}
+		require.NotNil(t, deleted)
+		require.True(t, deleted.DeletedAt.Valid)
+		var stored model.Message
+		require.NoError(t, r.db.Unscoped().Take(&stored, "id = ?", id).Error)
+		require.True(t, deleted.DeletedAt.Time.Equal(stored.DeletedAt.Time))
+		_, err := r.GetMessageByID(t.Context(), id)
+		require.ErrorIs(t, err, repository.ErrNotFound)
+	}
+
+	t.Run("new post remains latest", func(t *testing.T) {
+		ch := mustMakeChannel(t, r, rand)
+		target := mustMakeMessage(t, r, uid, ch.ID)
+		var posted *model.Message
+		deleteWith(t, target.ID, func() {
+			var err error
+			posted, err = other.Create(t.Context(), ch.ID, uid, "new post")
+			require.NoError(t, err)
+		})
+
+		var latest model.ChannelLatestMessage
+		require.NoError(t, r.db.First(&latest, "channel_id = ?", ch.ID).Error)
+		assert.Equal(t, posted.ID, latest.MessageID)
+	})
+
+	t.Run("deleted predecessor stays deleted", func(t *testing.T) {
+		ch := mustMakeChannel(t, r, rand)
+		previous := mustMakeMessage(t, r, uid, ch.ID)
+		target := mustMakeMessage(t, r, uid, ch.ID)
+		deleteWith(t, target.ID, func() {
+			require.NoError(t, other.Delete(t.Context(), previous.ID))
+		})
+
+		assert.Zero(t, count(t, r.db.Model(&model.ChannelLatestMessage{}).Where("channel_id = ?", ch.ID)))
+	})
 }
 
 func TestChannelPatchRollsBackArchiveOnThreadNameConflict(t *testing.T) {
@@ -372,6 +441,49 @@ func TestSubscriptionChannelTypes(t *testing.T) {
 		require.ErrorIs(t, cm.SetThreadSubscriptionDefault(ctx, uid, id, 2), channel.ErrInvalidChannelType)
 	}
 	require.Empty(t, sub.Receiver)
+}
+
+type beforePost struct {
+	repository.Repository
+	before func()
+}
+
+func (r beforePost) CreateMessage(ctx context.Context, uid, cid uuid.UUID, text string) (*repository.CreatedMessage, error) {
+	r.before()
+	return r.Repository.CreateMessage(ctx, uid, cid, text)
+}
+
+func TestPostLocksChannelBeforeFirstThreadSnapshot(t *testing.T) {
+	t.Parallel()
+	r := isolatedEvents(t)
+	ctx := t.Context()
+	uid := mustMakeUser(t, r, rand, false).GetID()
+	parent := mustMakeChannel(t, r, rand)
+	thread := mustMakeThread(t, r, uid, parent.ID, "discussion", true)
+	other := messagesForTest(t, r)
+	sub := r.hub.Subscribe(2, event.MessageCreated)
+	// Interleave the first committed reply after the archive check. A
+	// consistent channel read here would cause both posts to report "first".
+	hook := beforePost{r, func() {
+		err := writes(r).run(ctx, func(other context.Context) error {
+			db, err := r.requireTx(other)
+			if err != nil {
+				return err
+			}
+			return db.Exec("SELECT id FROM channels WHERE id = ? FOR UPDATE NOWAIT", thread.ChannelID).Error
+		})
+		var mysqlErr *mysql.MySQLError
+		require.ErrorAs(t, err, &mysqlErr)
+		require.EqualValues(t, 1205, mysqlErr.Number)
+		_, err = other.Create(ctx, thread.ChannelID, uid, "first")
+		require.NoError(t, err)
+	}}
+	mm := message.NewUsecase(hook, NewTxManager(r.db), zap.NewNop(), r.hub)
+	_, err := mm.Create(ctx, thread.ChannelID, uid, "second")
+	require.NoError(t, err)
+	require.Len(t, sub.Receiver, 2)
+	assert.True(t, event.MustPayload[event.MessageCreatedPayload]((<-sub.Receiver).Fields).IsFirstThreadMessage)
+	assert.False(t, event.MustPayload[event.MessageCreatedPayload]((<-sub.Receiver).Fields).IsFirstThreadMessage)
 }
 
 func TestOrdinaryTransactionReadsDoNotLock(t *testing.T) {

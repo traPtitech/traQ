@@ -2,28 +2,29 @@ package message
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/golang/mock/gomock"
+	"github.com/leandro-lugaresi/hub"
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 
+	"github.com/stretchr/testify/require"
+	"github.com/traPtitech/traQ/event"
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
-	"github.com/traPtitech/traQ/service/channel/mock_channel"
+	"github.com/traPtitech/traQ/service/channel"
+	"github.com/traPtitech/traQ/testutils"
 	"github.com/traPtitech/traQ/utils/optional"
 )
 
-func setupM(ctrl *gomock.Controller) (Usecase, *mock_channel.MockUsecase, *Repo, *mock_channel.MockTree) {
-	cm := mock_channel.NewMockUsecase(ctrl)
-	tree := mock_channel.NewMockTree(ctrl)
-	cm.EXPECT().PublicChannelTree(gomock.Any()).Return(tree).AnyTimes()
+func setupM(ctrl *gomock.Controller) (Usecase, *Repo) {
 	repo := NewMockRepo(ctrl)
-	m, _ := NewUsecase(repo, cm, zap.NewNop())
-	return m, cm, repo, tree
+	m := NewUsecase(repo, testutils.TestTxManager{}, zap.NewNop(), hub.New())
+	return m, repo
 }
 
 func TestUsecase_Get(t *testing.T) {
@@ -32,7 +33,7 @@ func TestUsecase_Get(t *testing.T) {
 	t.Run("nil id", func(t *testing.T) {
 		t.Parallel()
 		ctrl := gomock.NewController(t)
-		m, _, _, _ := setupM(ctrl)
+		m, _ := setupM(ctrl)
 
 		_, err := m.Get(context.TODO(), uuid.Nil)
 		assert.EqualError(t, err, ErrNotFound.Error())
@@ -41,7 +42,7 @@ func TestUsecase_Get(t *testing.T) {
 	t.Run("found", func(t *testing.T) {
 		t.Parallel()
 		ctrl := gomock.NewController(t)
-		m, _, repo, _ := setupM(ctrl)
+		m, repo := setupM(ctrl)
 
 		msg := &model.Message{
 			ID:        uuid.NewV3(uuid.Nil, "m1"),
@@ -50,8 +51,8 @@ func TestUsecase_Get(t *testing.T) {
 			Text:      "test",
 			CreatedAt: time.Now(),
 			UpdatedAt: time.Now(),
-			Stamps:    []model.MessageStamp{{Count: 1}},
-			Pin:       &model.Pin{ID: uuid.NewV3(uuid.Nil, "pin")},
+			Stamps:    []model.MessageStamp{},
+			Pin:       nil,
 			Thread: &model.Thread{
 				ChannelID: uuid.NewV3(uuid.Nil, "c2"),
 				MessageID: uuid.NewV3(uuid.Nil, "m2"),
@@ -63,30 +64,24 @@ func TestUsecase_Get(t *testing.T) {
 			Return(msg, nil).
 			Times(1)
 
-		result, err := m.Get(t.Context(), msg.ID)
-		require.NoError(t, err)
-		require.Equal(t, msg, result)
-
-		// 初回取得時もキャッシュヒット時も、変更が次の取得結果に影響しない。
-		for range 2 {
-			result.Text = "changed"
-			result.Stamps[0].Count = 2
-			result.Pin.ID = uuid.Nil
-			result.Thread.ChannelID = uuid.Nil
-
-			result, err = m.Get(t.Context(), msg.ID)
-			require.NoError(t, err)
-			assert.Equal(t, "test", result.Text)
-			assert.EqualValues(t, 1, result.Stamps[0].Count)
-			assert.Equal(t, uuid.NewV3(uuid.Nil, "pin"), result.Pin.ID)
-			assert.Equal(t, uuid.NewV3(uuid.Nil, "c2"), result.Thread.ChannelID)
+		result, err := m.Get(context.TODO(), msg.ID)
+		if assert.NoError(t, err) {
+			assert.EqualValues(t, msg.ID, result.ID)
+			assert.EqualValues(t, msg.ChannelID, result.ChannelID)
+			assert.EqualValues(t, msg.UserID, result.UserID)
+			assert.EqualValues(t, msg.Text, result.Text)
+			assert.EqualValues(t, msg.CreatedAt, result.CreatedAt)
+			assert.EqualValues(t, msg.UpdatedAt, result.UpdatedAt)
+			assert.EqualValues(t, msg.Pin, result.Pin)
+			assert.EqualValues(t, msg.Stamps, result.Stamps)
 		}
+
 	})
 
 	t.Run("not found", func(t *testing.T) {
 		t.Parallel()
 		ctrl := gomock.NewController(t)
-		m, _, repo, _ := setupM(ctrl)
+		m, repo := setupM(ctrl)
 
 		id := uuid.NewV3(uuid.Nil, "m1")
 		repo.MockMessageRepository.
@@ -102,7 +97,7 @@ func TestUsecase_Get(t *testing.T) {
 
 func TestUsecase_GetIn(t *testing.T) {
 	t.Parallel()
-	m, _, repo, _ := setupM(gomock.NewController(t))
+	m, repo := setupM(gomock.NewController(t))
 
 	empty, err := m.GetIn(t.Context(), nil, optional.Of[uuid.UUID]{})
 	assert.NoError(t, err)
@@ -124,7 +119,7 @@ func TestUsecase_GetIn(t *testing.T) {
 
 func TestUsecase_ListResult(t *testing.T) {
 	t.Parallel()
-	m, _, repo, _ := setupM(gomock.NewController(t))
+	m, repo := setupM(gomock.NewController(t))
 	channelID := uuid.NewV3(uuid.Nil, "channel")
 	webhook := &model.WebhookBot{BotUserID: uuid.NewV3(uuid.Nil, "webhook")}
 	messages := []*model.Message{{ChannelID: channelID, UserID: webhook.BotUserID}}
@@ -147,7 +142,7 @@ func TestUsecase_ListResult(t *testing.T) {
 
 func TestUsecase_ListRequiresScope(t *testing.T) {
 	t.Parallel()
-	m, _, _, _ := setupM(gomock.NewController(t))
+	m, _ := setupM(gomock.NewController(t))
 
 	// repository では空の ID が絞り込みなしを意味するため、取得前に拒否する。
 	_, err := m.ListByChannel(t.Context(), uuid.Nil, ListOptions{})
@@ -165,10 +160,10 @@ func TestUsecase_Create(t *testing.T) {
 	t.Run("channel lookup error", func(t *testing.T) {
 		t.Parallel()
 		ctrl := gomock.NewController(t)
-		m, cm, _, _ := setupM(ctrl)
+		m, repo := setupM(ctrl)
 
 		cid := uuid.NewV3(uuid.Nil, "channel")
-		cm.EXPECT().IsArchivedChannel(gomock.Any(), cid).Return(false, assert.AnError)
+		repo.MockChannelRepository.EXPECT().GetChannelForShare(gomock.Any(), cid).Return(nil, assert.AnError)
 
 		_, err := m.Create(context.TODO(), cid, uuid.Nil, content)
 		assert.ErrorIs(t, err, assert.AnError)
@@ -177,10 +172,10 @@ func TestUsecase_Create(t *testing.T) {
 	t.Run("channel archived", func(t *testing.T) {
 		t.Parallel()
 		ctrl := gomock.NewController(t)
-		m, cm, _, _ := setupM(ctrl)
+		m, repo := setupM(ctrl)
 
 		cid := uuid.NewV3(uuid.Nil, "c1")
-		cm.EXPECT().IsArchivedChannel(gomock.Any(), cid).Return(true, nil).Times(1)
+		repo.MockChannelRepository.EXPECT().GetChannelForShare(gomock.Any(), cid).Return(&model.Channel{ID: cid}, nil).Times(1)
 
 		_, err := m.Create(context.TODO(), cid, uuid.NewV3(uuid.Nil, "u1"), content)
 		assert.EqualError(t, err, ErrChannelArchived.Error())
@@ -189,26 +184,29 @@ func TestUsecase_Create(t *testing.T) {
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
 		ctrl := gomock.NewController(t)
-		m, cm, repo, _ := setupM(ctrl)
+		m, repo := setupM(ctrl)
 
 		cid := uuid.NewV3(uuid.Nil, "c1")
 		uid := uuid.NewV3(uuid.Nil, "u1")
-		cm.EXPECT().IsArchivedChannel(gomock.Any(), cid).Return(false, nil).Times(1)
-		created := &model.Message{ID: uuid.NewV3(uuid.Nil, "m1"), UserID: uid, ChannelID: cid, Text: content}
-		repo.MockMessageRepository.EXPECT().
+		repo.MockChannelRepository.EXPECT().GetChannelForShare(gomock.Any(), cid).Return(&model.Channel{ID: cid, IsVisible: true}, nil).Times(1)
+		repo.MockMessageRepository.
+			EXPECT().
 			CreateMessage(gomock.Any(), uid, cid, content).
-			Return(created, nil)
+			Return(&repository.CreatedMessage{Message: &model.Message{ID: uuid.NewV3(uuid.Nil, "m1"), UserID: uid, ChannelID: cid, Text: content}}, nil).
+			Times(1)
 
-		msg, err := m.Create(t.Context(), cid, uid, content)
-		require.NoError(t, err)
-		assert.Equal(t, created, msg)
-		assert.NotSame(t, created, msg)
+		msg, err := m.Create(context.TODO(), cid, uid, content)
+		if assert.NoError(t, err) {
+			assert.EqualValues(t, cid, msg.ChannelID)
+			assert.EqualValues(t, uid, msg.UserID)
+			assert.EqualValues(t, content, msg.Text)
+		}
 
-		// キャッシュに取得
+		// 保存したメッセージを取得
 		repo.MockMessageRepository.
 			EXPECT().
 			GetMessageByID(gomock.Any(), msg.ID).
-			Return(created, nil).
+			Return(msg, nil).
 			Times(1)
 		result, err := m.Get(context.TODO(), msg.ID)
 		if assert.NoError(t, err) {
@@ -218,14 +216,6 @@ func TestUsecase_Create(t *testing.T) {
 			assert.EqualValues(t, content, result.Text)
 		}
 
-		// キャッシュからもう一度
-		result, err = m.Get(context.TODO(), msg.ID)
-		if assert.NoError(t, err) {
-			assert.EqualValues(t, msg.ID, result.ID)
-			assert.EqualValues(t, cid, result.ChannelID)
-			assert.EqualValues(t, uid, result.UserID)
-			assert.EqualValues(t, content, result.Text)
-		}
 	})
 }
 
@@ -287,12 +277,12 @@ func TestUsecase_Edit(t *testing.T) {
 	t.Run("message not found", func(t *testing.T) {
 		t.Parallel()
 		ctrl := gomock.NewController(t)
-		m, _, repo, _ := setupM(ctrl)
+		m, repo := setupM(ctrl)
 
 		id := uuid.NewV3(uuid.Nil, "m1")
 		repo.MockMessageRepository.
 			EXPECT().
-			GetMessageByID(gomock.Any(), id).
+			GetMessageForUpdate(gomock.Any(), id).
 			Return(nil, repository.ErrNotFound).
 			Times(1)
 
@@ -303,16 +293,16 @@ func TestUsecase_Edit(t *testing.T) {
 	t.Run("channel archived", func(t *testing.T) {
 		t.Parallel()
 		ctrl := gomock.NewController(t)
-		m, cm, repo, _ := setupM(ctrl)
+		m, repo := setupM(ctrl)
 
 		id := uuid.NewV3(uuid.Nil, "m1")
 		cid := uuid.NewV3(uuid.Nil, "c1")
 		repo.MockMessageRepository.
 			EXPECT().
-			GetMessageByID(gomock.Any(), id).
+			GetMessageForUpdate(gomock.Any(), id).
 			Return(&model.Message{ID: id, ChannelID: cid}, nil).
 			Times(1)
-		cm.EXPECT().IsArchivedChannel(gomock.Any(), cid).Return(true, nil).Times(1)
+		repo.MockChannelRepository.EXPECT().GetChannelForShare(gomock.Any(), cid).Return(&model.Channel{ID: cid}, nil).Times(1)
 
 		err := m.Edit(context.TODO(), id, newContent)
 		assert.EqualError(t, err, ErrChannelArchived.Error())
@@ -321,20 +311,20 @@ func TestUsecase_Edit(t *testing.T) {
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
 		ctrl := gomock.NewController(t)
-		m, cm, repo, _ := setupM(ctrl)
+		m, repo := setupM(ctrl)
 
 		id := uuid.NewV3(uuid.Nil, "m1")
 		cid := uuid.NewV3(uuid.Nil, "c1")
 		repo.MockMessageRepository.
 			EXPECT().
-			GetMessageByID(gomock.Any(), id).
+			GetMessageForUpdate(gomock.Any(), id).
 			Return(&model.Message{ID: id, ChannelID: cid}, nil).
 			Times(1)
-		cm.EXPECT().IsArchivedChannel(gomock.Any(), cid).Return(false, nil).Times(1)
+		repo.MockChannelRepository.EXPECT().GetChannelForShare(gomock.Any(), cid).Return(&model.Channel{ID: cid, IsVisible: true}, nil).Times(1)
 		repo.MockMessageRepository.
 			EXPECT().
 			UpdateMessage(gomock.Any(), id, newContent).
-			Return(nil).
+			Return(nil, nil).
 			Times(1)
 
 		err := m.Edit(context.TODO(), id, newContent)
@@ -348,12 +338,12 @@ func TestUsecase_Delete(t *testing.T) {
 	t.Run("message not found", func(t *testing.T) {
 		t.Parallel()
 		ctrl := gomock.NewController(t)
-		m, _, repo, _ := setupM(ctrl)
+		m, repo := setupM(ctrl)
 
 		id := uuid.NewV3(uuid.Nil, "m1")
 		repo.MockMessageRepository.
 			EXPECT().
-			GetMessageByID(gomock.Any(), id).
+			GetMessageForUpdate(gomock.Any(), id).
 			Return(nil, repository.ErrNotFound).
 			Times(1)
 
@@ -364,16 +354,16 @@ func TestUsecase_Delete(t *testing.T) {
 	t.Run("channel archived", func(t *testing.T) {
 		t.Parallel()
 		ctrl := gomock.NewController(t)
-		m, cm, repo, _ := setupM(ctrl)
+		m, repo := setupM(ctrl)
 
 		id := uuid.NewV3(uuid.Nil, "m1")
 		cid := uuid.NewV3(uuid.Nil, "c1")
 		repo.MockMessageRepository.
 			EXPECT().
-			GetMessageByID(gomock.Any(), id).
+			GetMessageForUpdate(gomock.Any(), id).
 			Return(&model.Message{ID: id, ChannelID: cid}, nil).
 			Times(1)
-		cm.EXPECT().IsArchivedChannel(gomock.Any(), cid).Return(true, nil).Times(1)
+		repo.MockChannelRepository.EXPECT().GetChannelForShare(gomock.Any(), cid).Return(&model.Channel{ID: cid}, nil).Times(1)
 
 		err := m.Delete(context.TODO(), id)
 		assert.EqualError(t, err, ErrChannelArchived.Error())
@@ -382,20 +372,20 @@ func TestUsecase_Delete(t *testing.T) {
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
 		ctrl := gomock.NewController(t)
-		m, cm, repo, _ := setupM(ctrl)
+		m, repo := setupM(ctrl)
 
 		id := uuid.NewV3(uuid.Nil, "m1")
 		cid := uuid.NewV3(uuid.Nil, "c1")
 		repo.MockMessageRepository.
 			EXPECT().
-			GetMessageByID(gomock.Any(), id).
+			GetMessageForUpdate(gomock.Any(), id).
 			Return(&model.Message{ID: id, ChannelID: cid}, nil).
 			Times(1)
-		cm.EXPECT().IsArchivedChannel(gomock.Any(), cid).Return(false, nil).Times(1)
+		repo.MockChannelRepository.EXPECT().GetChannelForShare(gomock.Any(), cid).Return(&model.Channel{ID: cid, IsVisible: true}, nil).Times(1)
 		repo.MockMessageRepository.
 			EXPECT().
 			DeleteMessage(gomock.Any(), id).
-			Return(nil).
+			Return(&repository.DeletedMessage{Message: &model.Message{ID: id, ChannelID: cid}}, nil).
 			Times(1)
 
 		err := m.Delete(context.TODO(), id)
@@ -796,4 +786,60 @@ func TestUsecase_RemoveStamps(t *testing.T) {
 		err := m.RemoveStamps(context.TODO(), id, sid, uid, nil)
 		assert.ErrorContains(t, err, "failed to RemoveStampsFromMessage")
 	})
+}
+
+func TestUsecaseErrorCompatibility(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	m, repo := setupM(gomock.NewController(t))
+	uid, cid, mid := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
+	missing := fmt.Errorf("lookup: %w", repository.ErrNotFound)
+	repo.MockChannelRepository.EXPECT().GetChannelForShare(ctx, cid).Return(nil, missing)
+	_, err := m.Create(ctx, cid, uid, "hello")
+	assert.ErrorIs(t, err, channel.ErrChannelNotFound)
+	repo.MockMessageRepository.EXPECT().GetMessageByID(ctx, mid).Return(nil, missing)
+	_, err = m.Get(ctx, mid)
+	assert.ErrorIs(t, err, ErrNotFound)
+	repo.MockMessageRepository.EXPECT().GetMessageForUpdate(ctx, mid).Return(&model.Message{ID: mid, ChannelID: cid}, nil).Times(2)
+	repo.MockChannelRepository.EXPECT().GetChannelForShare(ctx, cid).Return(&model.Channel{ID: cid, IsVisible: true}, nil).Times(2)
+	repo.MockMessageRepository.EXPECT().UpdateMessage(ctx, mid, "edited").Return(nil, missing)
+	assert.ErrorIs(t, m.Edit(ctx, mid, "edited"), ErrNotFound)
+	repo.MockMessageRepository.EXPECT().DeleteMessage(ctx, mid).Return(nil, missing)
+	assert.ErrorIs(t, m.Delete(ctx, mid), ErrNotFound)
+}
+
+func TestCreatedMessageOwnership(t *testing.T) {
+	t.Parallel()
+	h := hub.New()
+	defer h.Close()
+	sub := h.Subscribe(2, event.MessageCreated, event.MessageCited)
+	id := uuid.Must(uuid.NewV7())
+	m := &model.Message{Text: fmt.Sprintf(`!{"raw":"","type":"message","id":"%s"}`, id), Thread: &model.Thread{ChannelID: id}, Pin: &model.Pin{UserID: id}, Stamps: []model.MessageStamp{{Count: 1}}}
+	u := &usecase{hub: h}
+	result := u.publishCreated(&repository.CreatedMessage{Message: m})
+	result.Text = ""
+	result.Pin.UserID = uuid.Nil
+	result.Thread.ChannelID = uuid.Nil
+	result.Stamps[0].Count = 0
+	receive := func() hub.Fields {
+		select {
+		case ev := <-sub.Receiver:
+			return ev.Fields
+		case <-time.After(3 * time.Second):
+			t.Fatal("missing event")
+			return nil
+		}
+	}
+	created := event.MustPayload[event.MessageCreatedPayload](receive())
+	cited := event.MustPayload[event.MessageCitedPayload](receive())
+	require.NotEmpty(t, created.Message.Text)
+	require.Equal(t, id, created.Message.Pin.UserID)
+	require.Equal(t, id, created.Message.Thread.ChannelID)
+	require.Equal(t, 1, created.Message.Stamps[0].Count)
+	created.Message.Stamps[0].Count = 2
+	created.ParseResult.Citation[0] = uuid.Nil
+	require.Equal(t, 1, cited.Message.Stamps[0].Count)
+	require.Equal(t, []uuid.UUID{id}, cited.CitedIDs)
+	require.Nil(t, (&model.Message{}).Clone().Stamps)
+	require.NotNil(t, (&model.Message{Stamps: []model.MessageStamp{}}).Clone().Stamps)
 }
