@@ -2933,3 +2933,19 @@ func TestUsecase_IsArchivedChannel(t *testing.T) {
 		assert.ErrorIs(t, err, repoErr)
 	})
 }
+
+func TestResolverTreeMissReleasesLock(t *testing.T) {
+	t.Parallel()
+	repo := mock_repository.NewMockChannelRepository(gomock.NewController(t))
+	cm := newTestUsecase(t, repo)
+	repo.EXPECT().GetChannel(t.Context(), cNotFound).DoAndReturn(func(context.Context, uuid.UUID) (*model.Channel, error) {
+		if cm.tree.mu.TryLock() {
+			cm.tree.mu.Unlock()
+		} else {
+			t.Error("tree locked during database lookup")
+		}
+		return nil, fmt.Errorf("lookup: %w", repository.ErrNotFound)
+	})
+	_, err := cm.GetChannel(t.Context(), cNotFound)
+	require.ErrorIs(t, err, ErrChannelNotFound)
+}
