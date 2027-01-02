@@ -7,7 +7,10 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json/v2"
+	"io"
+	"mime/multipart"
 	"net/http"
+	"net/textproto"
 	"strings"
 	"sync"
 	"testing"
@@ -106,6 +109,35 @@ func silentWav(t *testing.T, seconds int) []byte {
 	write(uint32(dataSize))
 	buf.Write(make([]byte, dataSize))
 	return buf.Bytes()
+}
+
+func TestSoundboardContentType(t *testing.T) {
+	t.Parallel()
+
+	ogg := "OggS\x00" + strings.Repeat("\x00", 30)
+	for name, tt := range map[string]struct{ header, filename, data, want string }{
+		"ogg in the header":       {"application/ogg", "sound.ogg", ogg, "audio/ogg"},
+		"ogg with its codecs":     {"application/ogg; codecs=vorbis", "sound.ogg", ogg, "audio/ogg"},
+		"ogg in the data":         {"application/octet-stream", "sound", ogg, "audio/ogg"},
+		"wav in the header":       {"audio/wave", "sound.wav", "", "audio/wav"},
+		"wav in the data":         {"", "sound", "RIFF\x00\x00\x00\x00WAVEfmt ", "audio/wav"},
+		"extension":               {"application/octet-stream", "sound.MP3", "", "audio/mpeg"},
+		"others stay as they are": {"audio/flac", "sound.flac", "", "audio/flac"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			src := struct {
+				*strings.Reader
+				io.Closer
+			}{Reader: strings.NewReader(tt.data)}
+			got, err := soundboardContentType(src, &multipart.FileHeader{
+				Filename: tt.filename,
+				Header:   textproto.MIMEHeader{"Content-Type": {tt.header}},
+			})
+			require.NoError(t, err)
+			require.Equal(t, tt.want, got)
+		})
+	}
 }
 
 func TestHandlers_CreateSoundboardItem(t *testing.T) {
@@ -243,7 +275,7 @@ func TestHandlers_PlaySoundboardItem(t *testing.T) {
 		CreatorID: user.GetID(),
 	}))
 
-	roomID := uuid.Must(uuid.NewV4())
+	roomID := env.CreateChannel(t, rand).ID
 	env.QallRepo.AddRoomState(qall.RoomWithParticipants{RoomID: roomID, Participants: []qall.Participant{}})
 	env.QallRepo.AddParticipantToRoomState(
 		&livekit.Room{Name: roomID.String()},
@@ -263,15 +295,6 @@ func TestHandlers_PlaySoundboardItem(t *testing.T) {
 			Status(http.StatusBadRequest)
 	})
 
-	t.Run("not found (unknown sound)", func(t *testing.T) {
-		t.Parallel()
-		env.R(t).POST(path).
-			WithCookie(session.CookieName, s).
-			WithJSON(map[string]string{"soundId": uuid.Must(uuid.NewV7()).String(), "roomName": roomID.String()}).
-			Expect().
-			Status(http.StatusNotFound)
-	})
-
 	t.Run("forbidden (not a participant)", func(t *testing.T) {
 		t.Parallel()
 		env.R(t).POST(path).
@@ -281,14 +304,16 @@ func TestHandlers_PlaySoundboardItem(t *testing.T) {
 			Status(http.StatusForbidden)
 	})
 
+	// 参加者だと確かめた後に、音声がないと分かる
 	for _, field := range []string{"roomName", "roomId"} {
-		t.Run("accepts "+field, func(t *testing.T) {
+		t.Run("not found (unknown sound, "+field+")", func(t *testing.T) {
 			t.Parallel()
 			env.R(t).POST(path).
 				WithCookie(session.CookieName, s).
-				WithJSON(map[string]string{"soundId": soundID.String(), field: roomID.String()}).
+				WithJSON(map[string]string{"soundId": uuid.Must(uuid.NewV7()).String(), field: roomID.String()}).
 				Expect().
-				Status(http.StatusInternalServerError)
+				Status(http.StatusNotFound).
+				JSON().Object().Value("message").IsEqual("sound not found")
 		})
 	}
 }
@@ -298,21 +323,18 @@ func TestHandlers_PlaySoundboardItem_KnownOnlyToLiveKit(t *testing.T) {
 
 	env := Setup(t, common1)
 	user := env.CreateUser(t, rand)
-	soundID := uuid.Must(uuid.NewV7())
-	require.NoError(t, env.Repository.CreateSoundboardItem(context.TODO(), repository.CreateSoundboardItemArgs{
-		SoundID:   soundID,
-		SoundName: "play",
-		CreatorID: user.GetID(),
-	}))
 
-	for state, status := range map[livekit.ParticipantInfo_State]int{
-		livekit.ParticipantInfo_JOINED: http.StatusForbidden,
-		// 参加者として扱われるが、テスト用のストレージは音声のURLを作れない
-		livekit.ParticipantInfo_ACTIVE: http.StatusInternalServerError,
+	for state, want := range map[livekit.ParticipantInfo_State]struct {
+		status  int
+		message string
+	}{
+		livekit.ParticipantInfo_JOINED: {http.StatusForbidden, "you are not a participant of the room"},
+		// 参加者だと確かめた後に、音声がないと分かる
+		livekit.ParticipantInfo_ACTIVE: {http.StatusNotFound, "sound not found"},
 	} {
 		t.Run(state.String(), func(t *testing.T) {
 			t.Parallel()
-			roomID := uuid.Must(uuid.NewV4())
+			roomID := env.CreateChannel(t, rand).ID
 			env.LiveKit.addRoom(roomID.String(), "", &livekit.ParticipantInfo{
 				Identity: user.GetID().String() + "_" + uuid.Must(uuid.NewV7()).String(),
 				Name:     user.GetID().String(),
@@ -320,9 +342,10 @@ func TestHandlers_PlaySoundboardItem_KnownOnlyToLiveKit(t *testing.T) {
 			})
 			env.R(t).POST("/api/v3/qall/soundboard/play").
 				WithCookie(session.CookieName, env.S(t, user.GetID())).
-				WithJSON(map[string]string{"soundId": soundID.String(), "roomId": roomID.String()}).
+				WithJSON(map[string]string{"soundId": uuid.Must(uuid.NewV7()).String(), "roomId": roomID.String()}).
 				Expect().
-				Status(status)
+				Status(want.status).
+				JSON().Object().Value("message").IsEqual(want.message)
 		})
 	}
 }
@@ -341,7 +364,7 @@ func TestHandlers_PlaySoundboardItem_NameOfAnotherUser(t *testing.T) {
 	for name, known := range map[string]bool{"known to traQ": true, "known only to LiveKit": false} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			roomID := uuid.Must(uuid.NewV4())
+			roomID := env.CreateChannel(t, rand).ID
 			env.LiveKit.addRoom(roomID.String(), "", info)
 			if known {
 				env.QallRepo.AddParticipantToRoomState(&livekit.Room{Name: roomID.String()}, info)
@@ -379,9 +402,9 @@ func TestHandlers_PatchRoomParticipants(t *testing.T) {
 	ownerSession := env.S(t, owner.GetID())
 	listenerSession := env.S(t, listener.GetID())
 
-	webinarID := uuid.Must(uuid.NewV4())
+	webinarID := env.CreateChannel(t, rand).ID
 	env.QallRepo.AddRoomState(qall.RoomStateFromLiveKit(webinarID, openedRoom(webinarID, webinarMetadata(t, owner.GetID()))))
-	normalID := uuid.Must(uuid.NewV4())
+	normalID := env.CreateChannel(t, rand).ID
 	env.QallRepo.AddRoomState(qall.RoomStateFromLiveKit(normalID, openedRoom(normalID, `{"isWebinar":false}`)))
 
 	path := func(roomID uuid.UUID) string { return "/api/v3/qall/rooms/" + roomID.String() + "/participants" }
@@ -472,7 +495,7 @@ func TestHandlers_PlaySoundboardItem_Webinar(t *testing.T) {
 		CreatorID: owner.GetID(),
 	}))
 
-	roomID := uuid.Must(uuid.NewV4())
+	roomID := env.CreateChannel(t, rand).ID
 	room := &livekit.Room{Name: roomID.String(), Metadata: `{"isWebinar":true,"publishers":["` + owner.GetID().String() + `"]}`}
 	listenerInfo := participantInfo(listener.GetID(), false)
 	env.LiveKit.addRoom(room.Name, room.Metadata, listenerInfo)
@@ -500,7 +523,7 @@ func TestHandlers_PlaySoundboardItem_RoomFinishedDuringTheCheck(t *testing.T) {
 	for name, knownFromWebhook := range map[string]bool{"unknown room": false, "room known only from a webhook": true} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			roomID := uuid.Must(uuid.NewV4())
+			roomID := env.CreateChannel(t, rand).ID
 			metadata := webinarMetadata(t, owner.GetID())
 			ownerInfo := participantInfo(owner.GetID(), true)
 			env.LiveKit.addRoom(roomID.String(), metadata, ownerInfo)
@@ -526,7 +549,7 @@ func TestHandlers_LoadRoomState_JoinReceivedDuringTheLookup(t *testing.T) {
 
 	t.Run("the room was opened again", func(t *testing.T) {
 		t.Parallel()
-		roomID := uuid.Must(uuid.NewV4())
+		roomID := env.CreateChannel(t, rand).ID
 		owner := uuid.Must(uuid.NewV7())
 		joined, other := participantInfo(owner, true), participantInfo(uuid.Must(uuid.NewV7()), false)
 		env.LiveKit.finishRoomOnList(roomID.String(), func() {
@@ -545,7 +568,7 @@ func TestHandlers_LoadRoomState_JoinReceivedDuringTheLookup(t *testing.T) {
 
 	t.Run("the room is still missing", func(t *testing.T) {
 		t.Parallel()
-		roomID := uuid.Must(uuid.NewV4())
+		roomID := env.CreateChannel(t, rand).ID
 		owner := uuid.Must(uuid.NewV7())
 		env.LiveKit.finishRoomOnList(roomID.String(), func() {
 			env.QallRepo.AddParticipantToRoomState(&livekit.Room{Name: roomID.String(), Metadata: webinarMetadata(t, owner)}, participantInfo(owner, true))
@@ -558,6 +581,19 @@ func TestHandlers_LoadRoomState_JoinReceivedDuringTheLookup(t *testing.T) {
 	})
 }
 
+func TestHandlers_LoadRoomState_IgnoresRoomsThatAreNotPublicChannels(t *testing.T) {
+	t.Parallel()
+
+	env := Setup(t, common1)
+	roomID, owner := uuid.Must(uuid.NewV4()), uuid.Must(uuid.NewV7())
+	env.LiveKit.addRoom(roomID.String(), webinarMetadata(t, owner), participantInfo(owner, true))
+
+	state, err := newQallHandlers(context.Background(), env).loadRoomState(context.Background(), roomID)
+	require.NoError(t, err)
+	assert.Nil(t, state)
+	assert.Nil(t, env.QallRepo.GetRoomState(roomID.String()))
+}
+
 func TestHandlers_LeavesWebinarsWithoutASavedListUnchanged(t *testing.T) {
 	t.Parallel()
 
@@ -567,7 +603,7 @@ func TestHandlers_LeavesWebinarsWithoutASavedListUnchanged(t *testing.T) {
 	t.Run("join webhook", func(t *testing.T) {
 		t.Parallel()
 		speaking, silent := participantInfo(owner.GetID(), true), participantInfo(owner.GetID(), false)
-		roomID := uuid.Must(uuid.NewV4())
+		roomID := env.CreateChannel(t, rand).ID
 		env.LiveKit.addRoom(roomID.String(), webinarMetadata(t), speaking, silent)
 		postParticipantJoined(t, env, roomID, webinarMetadata(t), speaking)
 		postParticipantJoined(t, env, roomID, webinarMetadata(t), silent)
@@ -577,7 +613,7 @@ func TestHandlers_LeavesWebinarsWithoutASavedListUnchanged(t *testing.T) {
 	t.Run("loading the room", func(t *testing.T) {
 		t.Parallel()
 		speaking, silent := participantInfo(owner.GetID(), true), participantInfo(owner.GetID(), false)
-		roomID := uuid.Must(uuid.NewV4())
+		roomID := env.CreateChannel(t, rand).ID
 		env.LiveKit.addRoom(roomID.String(), webinarMetadata(t), speaking, silent)
 		state, err := newQallHandlers(context.Background(), env).loadRoomState(context.Background(), roomID)
 		require.NoError(t, err)
@@ -833,7 +869,7 @@ func TestHandlers_PatchRoomParticipants_Success(t *testing.T) {
 	env := Setup(t, common1)
 	owner := env.CreateUser(t, rand)
 	listener := env.CreateUser(t, rand)
-	roomID := uuid.Must(uuid.NewV4())
+	roomID := env.CreateChannel(t, rand).ID
 	listenerInfo := participantInfo(listener.GetID(), false)
 	listenerInfo.Name = "renamed"
 	env.LiveKit.addRoom(roomID.String(), webinarMetadata(t, owner.GetID()), participantInfo(owner.GetID(), true), listenerInfo)
@@ -874,7 +910,7 @@ func TestHandlers_PatchRoomParticipants_RetriesFailedUpdates(t *testing.T) {
 	env := Setup(t, common1)
 	owner := env.CreateUser(t, rand)
 	next := env.CreateUser(t, rand)
-	roomID := uuid.Must(uuid.NewV4())
+	roomID := env.CreateChannel(t, rand).ID
 	ownerInfo := participantInfo(owner.GetID(), true)
 	env.LiveKit.addRoom(roomID.String(), webinarMetadata(t, owner.GetID(), next.GetID()), ownerInfo, participantInfo(next.GetID(), true))
 	env.LiveKit.failUpdates(roomID.String(), 1)
@@ -894,7 +930,7 @@ func TestHandlers_PatchRoomParticipants_LoadsRoomsKnownOnlyFromWebhooks(t *testi
 	env := Setup(t, common1)
 	owner := env.CreateUser(t, rand)
 	speaker := env.CreateUser(t, rand)
-	roomID := uuid.Must(uuid.NewV4())
+	roomID := env.CreateChannel(t, rand).ID
 	metadata := webinarMetadata(t, owner.GetID(), speaker.GetID())
 	ownerInfo := participantInfo(owner.GetID(), true)
 	speakerInfo := participantInfo(speaker.GetID(), true)
@@ -923,7 +959,7 @@ func TestHandlers_PatchRoomParticipants_KeepsAnActivePublisher(t *testing.T) {
 
 	patch := func(t *testing.T, publishers ...uuid.UUID) (*httpexpect.Response, uuid.UUID) {
 		t.Helper()
-		roomID := uuid.Must(uuid.NewV4())
+		roomID := env.CreateChannel(t, rand).ID
 		env.LiveKit.addRoom(roomID.String(), webinarMetadata(t, publishers...), participantInfo(owner.GetID(), true))
 		return patchParticipants(t, env, owner.GetID(), roomID, roomParticipantUpdate{UserID: owner.GetID().String(), CanPublish: new(false)}), roomID
 	}
@@ -949,7 +985,7 @@ func TestHandlers_PatchRoomParticipants_AppliesTheFinalValueOnce(t *testing.T) {
 	env := Setup(t, common1)
 	owner := env.CreateUser(t, rand)
 	listener := env.CreateUser(t, rand)
-	roomID := uuid.Must(uuid.NewV4())
+	roomID := env.CreateChannel(t, rand).ID
 	listenerInfo := participantInfo(listener.GetID(), false)
 	env.LiveKit.addRoom(roomID.String(), webinarMetadata(t, owner.GetID()), participantInfo(owner.GetID(), true), listenerInfo)
 
@@ -977,9 +1013,9 @@ func TestHandlers_EnforcesSpeakingPermissionsOfRoomsLoadedAtStartup(t *testing.T
 	owner := uuid.Must(uuid.NewV7())
 	removedInfo := participantInfo(uuid.Must(uuid.NewV7()), true)
 	ownerInfo := participantInfo(owner, true)
-	roomID := uuid.Must(uuid.NewV4())
+	roomID := env.CreateChannel(t, rand).ID
 	env.LiveKit.addRoom(roomID.String(), webinarMetadata(t, owner), ownerInfo, removedInfo)
-	legacyID := uuid.Must(uuid.NewV4())
+	legacyID := env.CreateChannel(t, rand).ID
 	legacyInfo := participantInfo(owner, true)
 	env.LiveKit.addRoom(legacyID.String(), webinarMetadata(t), legacyInfo, participantInfo(owner, false))
 
@@ -996,7 +1032,7 @@ func TestHandlers_RetrySpeakingPermission_ContinuesUntilItSucceeds(t *testing.T)
 	t.Parallel()
 
 	env := Setup(t, common1)
-	roomID := uuid.Must(uuid.NewV4())
+	roomID := env.CreateChannel(t, rand).ID
 	metadata := webinarMetadata(t, uuid.Must(uuid.NewV7()))
 	removedInfo := participantInfo(uuid.Must(uuid.NewV7()), true)
 	env.LiveKit.addRoom(roomID.String(), metadata, removedInfo)
@@ -1015,7 +1051,7 @@ func TestHandlers_RetrySpeakingPermission_DoesNotTrustTheKnownPermission(t *test
 	t.Parallel()
 
 	env := Setup(t, common1)
-	roomID := uuid.Must(uuid.NewV4())
+	roomID := env.CreateChannel(t, rand).ID
 	metadata := webinarMetadata(t, uuid.Must(uuid.NewV7()))
 	removedInfo := participantInfo(uuid.Must(uuid.NewV7()), true)
 	env.LiveKit.addRoom(roomID.String(), metadata, removedInfo)
@@ -1029,9 +1065,10 @@ func TestHandlers_RetrySpeakingPermission_DoesNotTrustTheKnownPermission(t *test
 
 func newQallHandlers(lifetime context.Context, env *Env) *Handlers {
 	return &Handlers{
-		QallRepo: env.QallRepo,
-		Logger:   zap.NewNop(),
-		Lifetime: lifetime,
+		ChannelManager: env.CM,
+		QallRepo:       env.QallRepo,
+		Logger:         zap.NewNop(),
+		Lifetime:       lifetime,
 		Config: Config{
 			LiveKitHost:      env.liveKitServer.URL,
 			LiveKitAPIKey:    "key",
@@ -1046,7 +1083,7 @@ func TestHandlers_RetrySpeakingPermission_StopsWithTheServer(t *testing.T) {
 	env := Setup(t, common1)
 	owner := env.CreateUser(t, rand)
 	removed := env.CreateUser(t, rand)
-	roomID := uuid.Must(uuid.NewV4())
+	roomID := env.CreateChannel(t, rand).ID
 	metadata := webinarMetadata(t, owner.GetID())
 	removedInfo := participantInfo(removed.GetID(), true)
 	env.LiveKit.addRoom(roomID.String(), metadata, removedInfo)
@@ -1067,7 +1104,7 @@ func TestHandlers_PatchRoomMetadata_Webinar(t *testing.T) {
 	env := Setup(t, common1)
 	owner := env.CreateUser(t, rand)
 	listener := env.CreateUser(t, rand)
-	roomID := uuid.Must(uuid.NewV4())
+	roomID := env.CreateChannel(t, rand).ID
 	env.LiveKit.addRoom(roomID.String(), webinarMetadata(t, owner.GetID()), participantInfo(owner.GetID(), true), participantInfo(listener.GetID(), false))
 	path := "/api/v3/qall/rooms/" + roomID.String() + "/metadata"
 
@@ -1095,7 +1132,7 @@ func TestHandlers_LiveKitWebhook_EnforcesSpeakingPermission(t *testing.T) {
 	env := Setup(t, common1)
 	owner := env.CreateUser(t, rand)
 	removed := env.CreateUser(t, rand)
-	roomID := uuid.Must(uuid.NewV4())
+	roomID := env.CreateChannel(t, rand).ID
 	metadata := webinarMetadata(t, owner.GetID())
 	stale := participantInfo(removed.GetID(), true)
 	env.LiveKit.addRoom(roomID.String(), metadata, participantInfo(owner.GetID(), true), stale)
@@ -1168,7 +1205,7 @@ func TestHandlers_LiveKitWebhook_RejoinWhileBeingRemoved(t *testing.T) {
 	env := Setup(t, common1)
 	owner := env.CreateUser(t, rand)
 	speaker := env.CreateUser(t, rand)
-	roomID := uuid.Must(uuid.NewV4())
+	roomID := env.CreateChannel(t, rand).ID
 	metadata := webinarMetadata(t, owner.GetID(), speaker.GetID())
 	env.LiveKit.addRoom(roomID.String(), metadata, participantInfo(owner.GetID(), true), participantInfo(speaker.GetID(), true))
 

@@ -14,6 +14,7 @@ import (
 	"github.com/livekit/protocol/livekit"
 	lksdk "github.com/livekit/server-sdk-go/v2"
 	"github.com/traPtitech/traQ/event"
+	"github.com/traPtitech/traQ/service/channel"
 	"github.com/twitchtv/twirp"
 )
 
@@ -23,11 +24,12 @@ const removalRetention = 10 * time.Minute
 
 // Repository はRoomStateManagerインターフェースの実装
 type Repository struct {
-	LiveKitHost string
-	APIKey      string
-	APISecret   string
-	RoomState   []RoomWithParticipants
-	Hub         *hub.Hub
+	LiveKitHost    string
+	APIKey         string
+	APISecret      string
+	RoomState      []RoomWithParticipants
+	Hub            *hub.Hub
+	ChannelManager channel.Manager
 
 	mu      sync.RWMutex
 	version uint64
@@ -160,27 +162,35 @@ func (r *Repository) AddParticipantToRoomState(room *livekit.Room, participant *
 	}
 	p := ParticipantFromLiveKit(participant)
 
+	// チャンネルの更新を待つことがあるので、ロックの外で確かめる
+	roomID, ok := r.channelOfRoom(room.Name)
+	if !ok {
+		return
+	}
+
 	r.update(func() bool {
 		i := r.indexOfRoom(room.Name)
 		if i < 0 {
-			roomID, ok := parseRoomName(room.Name)
-			if !ok {
-				return false
-			}
 			state := RoomStateFromLiveKit(roomID, room)
 			state.Partial = true
 			r.RoomState = append(r.RoomState, state)
 			i = len(r.RoomState) - 1
 		}
 
-		participants := r.RoomState[i].Participants
-		if j := slices.IndexFunc(participants, func(q Participant) bool { return q.Identity == p.Identity }); j >= 0 {
-			participants[j] = p
-		} else {
-			r.RoomState[i].Participants = append(participants, p)
-		}
 		r.RoomState[i].SID = room.Sid
 		r.RoomState[i].LastJoinedAt = time.Now()
+
+		participants := r.RoomState[i].Participants
+		j := slices.IndexFunc(participants, func(q Participant) bool { return q.Identity == p.Identity })
+		if j < 0 {
+			r.RoomState[i].Participants = append(participants, p)
+			return true
+		}
+		// 同じ接続のイベントの再送で、その後に変わった発言権限などを参加したときの値に戻さない
+		if participants[j].SID == p.SID {
+			return false
+		}
+		participants[j] = p
 		return true
 	})
 }
@@ -366,7 +376,7 @@ func (r *Repository) GetRoomsWithParticipantsByLiveKitServer(ctx context.Context
 
 	roomWithParticipants := make([]RoomWithParticipants, 0, len(roomResp.Rooms))
 	for _, rm := range roomResp.Rooms {
-		roomID, ok := parseRoomName(rm.Name)
+		roomID, ok := r.channelOfRoom(rm.Name)
 		if !ok {
 			continue
 		}
@@ -411,6 +421,13 @@ func (r *Repository) GetRoomState(roomID string) *RoomWithParticipants {
 func parseRoomName(name string) (uuid.UUID, bool) {
 	id, err := uuid.FromString(name)
 	return id, err == nil && id.String() == name
+}
+
+// channelOfRoom はルームの名前が、このtraQのパブリックチャンネルのものであればそのIDを返す。
+// LiveKitには、ほかの環境のtraQが作ったルームもあることがある
+func (r *Repository) channelOfRoom(name string) (uuid.UUID, bool) {
+	id, ok := parseRoomName(name)
+	return id, ok && r.ChannelManager.IsPublicChannel(context.Background(), id)
 }
 
 func (r *Repository) indexOfRoom(roomID string) int {
@@ -466,6 +483,7 @@ func ParticipantFromLiveKit(p *livekit.ParticipantInfo) Participant {
 		Name:       p.Name,
 		Attributes: &attributes,
 		CanPublish: p.GetPermission().GetCanPublish(),
+		SID:        p.Sid,
 	}
 }
 
@@ -520,12 +538,13 @@ func cloneRoomState(room RoomWithParticipants) RoomWithParticipants {
 }
 
 // NewRoomStateManager は新しいRoomStateManagerを作成する
-func NewRoomStateManager(liveKitHost, apiKey, apiSecret string, hub *hub.Hub) RoomStateManager {
+func NewRoomStateManager(liveKitHost, apiKey, apiSecret string, hub *hub.Hub, cm channel.Manager) RoomStateManager {
 	return &Repository{
-		LiveKitHost: liveKitHost,
-		APIKey:      apiKey,
-		APISecret:   apiSecret,
-		RoomState:   make([]RoomWithParticipants, 0),
-		Hub:         hub,
+		LiveKitHost:    liveKitHost,
+		APIKey:         apiKey,
+		APISecret:      apiSecret,
+		RoomState:      make([]RoomWithParticipants, 0),
+		Hub:            hub,
+		ChannelManager: cm,
 	}
 }

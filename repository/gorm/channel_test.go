@@ -6,9 +6,11 @@ import (
 	"testing"
 
 	"github.com/gofrs/uuid"
+	"github.com/leandro-lugaresi/hub"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/traPtitech/traQ/event"
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/utils/optional"
@@ -186,6 +188,69 @@ func TestGormRepository_ChangeChannelSubscription(t *testing.T) {
 			assert.Equal(1, count(t, getDB(repo).Model(model.UserSubscribeChannel{}).Where(&model.UserSubscribeChannel{ChannelID: ch.ID})))
 		}
 	})
+}
+
+func TestGormRepository_ChangeChannelSubscriptionEvents(t *testing.T) {
+	t.Parallel()
+
+	base, _, _, user, ch := setupWithUserAndChannel(t, common, false)
+	uid := user.GetID()
+	other := mustMakeUser(t, base, rand, true).GetID()
+
+	// 並列実行中の他のテストからイベントが混ざるのを防ぐ。
+	repo := *base.(*Repository)
+	repo.hub = hub.New()
+	defer repo.hub.Close()
+
+	settings := repo.hub.Subscribe(4, event.SubscriptionChanged)
+	subscribers := repo.hub.Subscribe(4, event.ChannelSubscribersChanged)
+
+	change := func(levels map[uuid.UUID]model.ChannelSubscribeLevel, keepOff bool, changed, notificationChanged []uuid.UUID) {
+		t.Helper()
+
+		_, _, err := repo.ChangeChannelSubscription(t.Context(), ch.ID, repository.ChangeChannelSubscriptionArgs{
+			Subscription: levels,
+			KeepOffLevel: keepOff,
+		})
+		require.NoError(t, err)
+
+		if len(changed) > 0 {
+			require.Len(t, settings.Receiver, 1)
+			p := event.MustPayload[event.SubscriptionChangedPayload]((<-settings.Receiver).Fields)
+			assert.Equal(t, ch.ID, p.ChannelID)
+			assert.Equal(t, event.SubscriptionTypeChannel, p.Type)
+			assert.ElementsMatch(t, changed, p.UserIDs)
+		} else {
+			assert.Empty(t, settings.Receiver)
+		}
+
+		if len(notificationChanged) > 0 {
+			require.Len(t, subscribers.Receiver, 1)
+			p := event.MustPayload[event.ChannelSubscribersChangedPayload]((<-subscribers.Receiver).Fields)
+			assert.Equal(t, ch.ID, p.ChannelID)
+			assert.ElementsMatch(t, notificationChanged, p.SubscriberIDs)
+		} else {
+			assert.Empty(t, subscribers.Receiver)
+		}
+	}
+
+	mark := map[uuid.UUID]model.ChannelSubscribeLevel{uid: model.ChannelSubscribeLevelMark}
+	none := map[uuid.UUID]model.ChannelSubscribeLevel{uid: model.ChannelSubscribeLevelNone}
+	change(mark, false, []uuid.UUID{uid}, nil)
+	change(mark, false, nil, nil)
+	change(none, true, nil, nil)
+	change(none, false, []uuid.UUID{uid}, nil)
+
+	change(map[uuid.UUID]model.ChannelSubscribeLevel{
+		uid:                     model.ChannelSubscribeLevelMark,
+		other:                   model.ChannelSubscribeLevelMarkAndNotify,
+		uuid.Must(uuid.NewV7()): model.ChannelSubscribeLevelMark,
+	}, false, []uuid.UUID{uid, other}, []uuid.UUID{other})
+
+	change(map[uuid.UUID]model.ChannelSubscribeLevel{
+		uid:   model.ChannelSubscribeLevelMark,
+		other: model.ChannelSubscribeLevelMark,
+	}, false, []uuid.UUID{other}, []uuid.UUID{other})
 }
 
 func TestGormRepository_GetChannelStats(t *testing.T) {

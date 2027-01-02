@@ -267,6 +267,8 @@ func TestCheckAudioDuration(t *testing.T) {
 		require.NoError(t, err)
 		seconds, err := getMp3Duration(data)
 		assert.NoError(t, err)
-		assert.InDelta(t, 1, seconds, 0.15)
+		assert.Greater(t, seconds, 1.0)
+		assert.NoError(t, checkAudioDuration(data, "audio/mpeg", 1))
+		assert.ErrorContains(t, checkAudioDuration(data, "audio/mpeg", 0.8), "too long")
 	})
 }

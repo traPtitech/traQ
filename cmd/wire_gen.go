@@ -94,7 +94,7 @@ func newServer(ctx context.Context, hub2 *hub.Hub, db *gorm.DB, repo repository.
 	if err != nil {
 		return nil, err
 	}
-	roomStateManager := provideQallRoomStateManager(c2, hub2)
+	roomStateManager := provideQallRoomStateManager(c2, hub2, manager)
 	soundboard, err := provideQallSoundboard(repo, fs, logger, hub2)
 	if err != nil {
 		return nil, err

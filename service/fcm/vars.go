@@ -43,13 +43,14 @@ var (
 
 // Payload FCMペイロード
 type Payload struct {
-	Type  string
-	Title string
-	Body  string
-	Icon  string
-	Path  string
-	Tag   string
-	Image optional.Of[string]
+	Type      string
+	ChannelID string
+	Title     string
+	Body      string
+	Icon      string
+	Path      string
+	Tag       string
+	Image     optional.Of[string]
 }
 
 // SetBodyWithEllipsis 100文字を超える場合は...で省略

@@ -41,6 +41,9 @@ type Participant struct {
 
 	// Name 表示名
 	Name string `json:"name"`
+
+	// SID LiveKitへの接続ごとに変わるID
+	SID string `json:"-"`
 }
 
 // UserIDFromIdentity はtraQが発行したidentity(ユーザーID_RandomUUID)からユーザーIDを取り出す

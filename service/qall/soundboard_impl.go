@@ -126,6 +126,9 @@ func (m *soundboardManager) DeleteSoundboardItem(ctx context.Context, soundID uu
 	return nil
 }
 
+// mp3PaddingSeconds はエンコーダーがMP3の前後に足す無音の長さの上限。サンプリングレートが低いほど長く、16kHzで約0.13秒になる
+const mp3PaddingSeconds = 0.15
+
 // checkAudioDuration は拡張子(ext)に基づいて対応ライブラリを使い、秒数をチェックする
 // mp3 / wav / ogg に対応し、それ以外は "we only support mp3, wav, ogg" エラー
 func checkAudioDuration(fileBytes []byte, contentType string, maxSeconds float64) error {
@@ -135,7 +138,7 @@ func checkAudioDuration(fileBytes []byte, contentType string, maxSeconds float64
 		if err != nil {
 			return fmt.Errorf("mp3 decode error: %w", err)
 		}
-		if dur > maxSeconds {
+		if dur > maxSeconds+mp3PaddingSeconds {
 			return fmt.Errorf("audio is too long (%.1f sec). Must be <= %.0f", dur, maxSeconds)
 		}
 		return nil
