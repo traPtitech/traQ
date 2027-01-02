@@ -2,6 +2,7 @@ package ogp
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"time"
 
@@ -26,7 +27,8 @@ type fetchResult struct {
 
 type usecaseImpl struct {
 	parser *ogpparser.Parser
-	repo   repository.Repository
+	repo   repository.OgpCacheRepository
+	tx     repository.TxManager
 	logger *zap.Logger
 
 	cachePurger *jitterbug.Ticker
@@ -35,10 +37,11 @@ type usecaseImpl struct {
 	inMemCache  *sc.Cache[string, fetchResult]
 }
 
-func NewUsecase(repo repository.Repository, logger *zap.Logger, config Config) (Usecase, error) {
+func NewUsecase(repo repository.OgpCacheRepository, tx repository.TxManager, logger *zap.Logger, config Config) Usecase {
 	s := &usecaseImpl{
 		parser: ogpparser.NewParser(config, logger),
 		repo:   repo,
+		tx:     tx,
 		logger: logger,
 
 		cachePurger: jitterbug.New(time.Hour*24, &jitterbug.Uniform{
@@ -48,13 +51,11 @@ func NewUsecase(repo repository.Repository, logger *zap.Logger, config Config) (
 		purgerDone:  make(chan struct{}),
 	}
 	s.inMemCache = sc.NewMust(s.getMetaOrCreate, inMemCacheTime, inMemCacheTime, sc.WithLRUBackend(inMemCacheSize))
-	if err := s.start(); err != nil {
-		return nil, err
-	}
-	return s, nil
+	s.start()
+	return s
 }
 
-func (s *usecaseImpl) start() error {
+func (s *usecaseImpl) start() {
 	go func() {
 		defer close(s.purgerDone)
 		for {
@@ -63,7 +64,7 @@ func (s *usecaseImpl) start() error {
 				if !ok {
 					return
 				}
-				if err := s.repo.DeleteStaleOgpCache(context.Background()); err != nil {
+				if err := s.tx.WithinTransaction(context.Background(), s.repo.DeleteStaleOgpCache); err != nil {
 					s.logger.Error("an error occurred while deleting stale ogp caches", zap.Error(err))
 				}
 			case <-s.serviceDone:
@@ -72,8 +73,7 @@ func (s *usecaseImpl) start() error {
 		}
 	}()
 
-	s.logger.Info("OGP service started")
-	return nil
+	s.logger.Info("OGP cache purger started")
 }
 
 func (s *usecaseImpl) Shutdown() error {
@@ -84,6 +84,9 @@ func (s *usecaseImpl) Shutdown() error {
 }
 
 func (s *usecaseImpl) GetMeta(ctx context.Context, url *url.URL) (ogp *model.Ogp, expiresAt time.Time, err error) {
+	if s.tx.InTransaction(ctx) {
+		return nil, time.Time{}, repository.ErrNestedTx
+	}
 	res, err := s.inMemCache.Get(ctx, url.String())
 	if err != nil {
 		return nil, time.Time{}, err
@@ -94,7 +97,7 @@ func (s *usecaseImpl) GetMeta(ctx context.Context, url *url.URL) (ogp *model.Ogp
 // getMetaOrCreate OGP情報をDBのキャッシュから取得し、存在しなかった場合はリクエストを飛ばし新たに作成します。
 func (s *usecaseImpl) getMetaOrCreate(ctx context.Context, urlStr string) (res fetchResult, err error) {
 	cache, err := s.repo.GetOgpCache(ctx, urlStr)
-	if err != nil && err != repository.ErrNotFound {
+	if err != nil && !errors.Is(err, repository.ErrNotFound) {
 		return fetchResult{}, err
 	}
 
@@ -111,7 +114,7 @@ func (s *usecaseImpl) getMetaOrCreate(ctx context.Context, urlStr string) (res f
 		return fetchResult{nil, cache.ExpiresAt}, nil
 	}
 	if isCacheExpired {
-		if err := s.repo.DeleteOgpCache(ctx, urlStr); err != nil && err != repository.ErrNotFound {
+		if err := s.tx.WithinTransaction(ctx, func(ctx context.Context) error { return s.repo.DeleteOgpCache(ctx, urlStr) }); err != nil && !errors.Is(err, repository.ErrNotFound) {
 			return fetchResult{}, err
 		}
 	}
@@ -134,7 +137,11 @@ func (s *usecaseImpl) getMetaOrCreate(ctx context.Context, urlStr string) (res f
 		return fetchResult{content, time.Now().Add(inMemCacheTime)}, nil
 	}
 
-	cache, err = s.repo.CreateOgpCache(ctx, urlStr, content, duration)
+	err = s.tx.WithinTransaction(ctx, func(ctx context.Context) error {
+		var err error
+		cache, err = s.repo.CreateOgpCache(ctx, urlStr, content, duration)
+		return err
+	})
 	if err != nil {
 		return fetchResult{}, err
 	}
@@ -159,12 +166,18 @@ func cacheDuration(meta *ogpparser.DefaultPageMeta, err error) time.Duration {
 }
 
 func (s *usecaseImpl) DeleteCache(ctx context.Context, url *url.URL) error {
-	err := s.repo.DeleteOgpCache(ctx, url.String())
-	// キャッシュが見つからなかった場合でも、削除されてはいるので正常とみなす
-	if err != nil && err != repository.ErrNotFound {
-		return err
-	}
+	key := url.String()
+	err := s.tx.WithinTransaction(ctx, func(ctx context.Context) error {
+		err := s.repo.DeleteOgpCache(ctx, key)
+		// キャッシュが見つからなかった場合でも、削除されてはいるので正常とみなす
+		if err != nil && !errors.Is(err, repository.ErrNotFound) {
+			return err
+		}
 
-	s.inMemCache.Forget(url.String())
-	return nil
+		return nil
+	})
+	if err == nil {
+		s.inMemCache.Forget(key)
+	}
+	return err
 }

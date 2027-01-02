@@ -23,7 +23,7 @@ type OgpCacheRepository interface {
 	// DBによるエラーを返すことがあります。
 	GetOgpCache(ctx context.Context, url string) (c *model.OgpCache, err error)
 
-	// DeleteOgpCache 指定したURLのOGPキャッシュを削除します
+	// DeleteOgpCache 指定したURLのOGPキャッシュを1件削除します
 	//
 	// 成功した場合、nilを返します。
 	// 存在しなかった場合、ErrNotFoundを返します。

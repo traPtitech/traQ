@@ -698,4 +698,8 @@ func TestOtherWritesRequireTransaction(t *testing.T) {
 		require.ErrorIs(t, err, repository.ErrTxRequired)
 	}
 	check(r.CreateMessageReport(ctx, id, id, "reason"))
+	_, err := r.CreateOgpCache(ctx, "https://example.com", nil, time.Minute)
+	check(err)
+	check(r.DeleteOgpCache(ctx, "https://example.com"))
+	check(r.DeleteStaleOgpCache(ctx))
 }

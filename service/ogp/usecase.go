@@ -19,6 +19,7 @@ type Usecase interface {
 	Shutdown() error
 
 	// GetMeta 指定したURLのメタタグをパースした結果を返します。
+	// HTTP 通信と共有キャッシュ更新を伴うため、トランザクション外から呼び出します。
 	//
 	// 成功した場合、*model.Ogp、expiresAt、nil を返します。
 	// URLに対応する情報が存在しない場合、nil、expiresAt、nilを返します。
