@@ -6,14 +6,17 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/gofrs/uuid"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 
 	"github.com/traPtitech/traQ/event"
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
+	"github.com/traPtitech/traQ/service/bot"
 	"github.com/traPtitech/traQ/service/session"
 	"github.com/traPtitech/traQ/service/stamp"
+	"github.com/traPtitech/traQ/service/webhook"
 	"github.com/traPtitech/traQ/utils/optional"
 	"github.com/traPtitech/traQ/utils/random"
 )
@@ -115,6 +118,72 @@ func TestStampCachesFollowCommit(t *testing.T) {
 		return abort
 	}), abort)
 	check(ctx, newName, false)
+}
+
+func TestIndirectUserCacheInvalidation(t *testing.T) {
+	for _, kind := range []string{"bot", "webhook"} {
+		t.Run(kind, func(t *testing.T) {
+			ctx := t.Context()
+			r := isolatedEvents(t)
+			tx := NewTxManager(r.db)
+			uid := mustMakeUser(t, r, rand, false).GetID()
+			var id uuid.UUID
+			var update func(repository.TxManager) error
+			var remove func() error
+			if kind == "bot" {
+				uc := bot.NewUsecase(r, tx, r.hub)
+				b, _, err := uc.Create(ctx, bot.CreateArgs{Name: random.AlphaNumeric(10), DisplayName: "before", CreatorID: uid, Mode: model.BotModeHTTP})
+				require.NoError(t, err)
+				id = b.BotUserID
+				update = func(m repository.TxManager) error {
+					return bot.NewUsecase(r, m, r.hub).Update(ctx, b.ID, bot.UpdateArgs{DisplayName: optional.From("after"), Bio: optional.From("updated")})
+				}
+				remove = func() error { return uc.Delete(ctx, b.ID) }
+			} else {
+				uc := webhook.NewUsecase(r, tx, r.hub)
+				w, err := uc.Create(ctx, webhook.CreateArgs{Name: "before", CreatorID: uid, ChannelID: mustMakeChannel(t, r, rand).ID, IconFileID: mustMakeDummyFile(t, r, false).ID})
+				require.NoError(t, err)
+				id = w.GetBotUserID()
+				update = func(m repository.TxManager) error {
+					return webhook.NewUsecase(r, m, r.hub).Update(ctx, w.GetID(), webhook.UpdateArgs{Name: optional.From("after")})
+				}
+				remove = func() error { return uc.Delete(ctx, w.GetID()) }
+			}
+			check := func(c context.Context, name string, active bool) {
+				t.Helper()
+				for _, profile := range []bool{false, true} {
+					u, err := r.GetUser(c, id, profile)
+					require.NoError(t, err)
+					require.Equal(t, name, u.GetDisplayName())
+					require.Equal(t, active, u.IsActive())
+					if kind == "bot" && profile && name == "after" {
+						require.Equal(t, "updated", u.GetBio())
+					}
+				}
+			}
+			check(ctx, "before", true)
+			sub := r.hub.Subscribe(4, event.UserUpdated, event.BotUpdated, event.WebhookUpdated)
+			abort := errors.New("abort")
+			observer := observedTx{TxManager: tx, before: func(inner context.Context) error {
+				require.Empty(t, sub.Receiver)
+				check(inner, "after", true)
+				check(ctx, "before", true)
+				return abort
+			}, after: func() { check(ctx, "before", true) }}
+			require.ErrorIs(t, update(observer), abort)
+			require.Empty(t, sub.Receiver)
+			observer.before = func(context.Context) error { return nil }
+			observer.after = func() {
+				require.Empty(t, sub.Receiver)
+				check(ctx, "after", true)
+			}
+			require.NoError(t, update(observer))
+			require.Len(t, sub.Receiver, 2)
+			require.Equal(t, event.UserUpdated, (<-sub.Receiver).Name)
+			require.NoError(t, remove())
+			check(ctx, "after", false)
+		})
+	}
 }
 
 func TestSessionTransactionBoundary(t *testing.T) {

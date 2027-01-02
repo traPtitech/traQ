@@ -8,16 +8,20 @@ import (
 	"github.com/gofrs/uuid"
 	"gorm.io/gorm"
 
-	"github.com/traPtitech/traQ/event"
 	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/service/rbac/role"
 )
 
 // CreateWebhook implements WebhookRepository interface.
-func (repo *Repository) CreateWebhook(ctx context.Context, name, description string, channelID, iconFileID, creatorID uuid.UUID, secret string) (model.Webhook, error) {
+func (repo *Repository) CreateWebhook(ctx context.Context, name, description string, channelID, iconFileID, creatorID uuid.UUID, secret string) (*model.WebhookBot, error) {
 	if len(name) == 0 || utf8.RuneCountInString(name) > 32 {
 		return nil, repository.ArgError("name", "Name must be non-empty and shorter than 33 characters")
+	}
+
+	tx, err := repo.requireTx(ctx)
+	if err != nil {
+		return nil, err
 	}
 
 	uid := uuid.Must(uuid.NewV7())
@@ -41,126 +45,104 @@ func (repo *Repository) CreateWebhook(ctx context.Context, name, description str
 		CreatorID:   creatorID,
 	}
 
-	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// チャンネル検証
-		var ch model.Channel
-		if err := forUpdate(tx).First(&ch, &model.Channel{ID: channelID}).Error; err != nil {
-			if err == gorm.ErrRecordNotFound {
-				return repository.ArgError("channelID", "the Channel is not found")
-			}
-			return err
+	// チャンネル検証
+	var ch model.Channel
+	if err := forUpdate(tx).First(&ch, &model.Channel{ID: channelID}).Error; err != nil {
+		if err == gorm.ErrRecordNotFound {
+			return nil, repository.ArgError("channelID", "the Channel is not found")
 		}
-		if !ch.CanReceiveWebhookMessage() {
-			return repository.ArgError("channelID", "private channels are not allowed")
-		}
+		return nil, err
+	}
+	if !ch.CanReceiveWebhookMessage() {
+		return nil, repository.ArgError("channelID", "private channels are not allowed")
+	}
 
-		// Create user, user_profile
-		if err := tx.Create(u).Error; err != nil {
-			return err
-		}
-		// Create webhook_bot
-		return tx.Create(wb).Error
-	})
-	if err != nil {
+	// Create user, user_profile
+	if err := tx.Create(u).Error; err != nil {
+		return nil, err
+	}
+	// Create webhook_bot
+	if err := tx.Create(wb).Error; err != nil {
 		return nil, err
 	}
 	wb.BotUser = *u
-	event.Publish(repo.hub, event.UserCreatedPayload{
-		UserID: u.ID,
-		User:   u,
-	})
-	event.Publish(repo.hub, event.WebhookCreatedPayload{
-		WebhookID: wb.ID,
-		Webhook:   wb,
-	})
 	return wb, nil
 }
 
 // UpdateWebhook implements WebhookRepository interface.
-func (repo *Repository) UpdateWebhook(ctx context.Context, id uuid.UUID, args repository.UpdateWebhookArgs) error {
+func (repo *Repository) UpdateWebhook(ctx context.Context, id uuid.UUID, args repository.UpdateWebhookArgs) (repository.WebhookUpdateResult, error) {
 	if id == uuid.Nil {
-		return repository.ErrNilID
+		return repository.WebhookUpdateResult{}, repository.ErrNilID
 	}
-	var (
-		w           model.WebhookBot
-		updated     bool
-		userUpdated bool
-	)
-	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := forUpdate(tx).Where(&model.WebhookBot{ID: id}).First(&w).Error; err != nil {
-			return convertError(err)
-		}
-
-		changes := map[string]interface{}{}
-		if args.Description.Valid {
-			changes["description"] = args.Description.V
-		}
-		if args.ChannelID.Valid {
-			// チャンネル検証
-			var ch model.Channel
-			if err := forUpdate(tx).First(&ch, &model.Channel{ID: args.ChannelID.V}).Error; err != nil {
-				if err == gorm.ErrRecordNotFound {
-					return repository.ArgError("args.ChannelID", "the Channel is not found")
-				}
-				return err
-			}
-			if !ch.CanReceiveWebhookMessage() {
-				return repository.ArgError("args.ChannelID", "private channels are not allowed")
-			}
-
-			changes["channel_id"] = args.ChannelID.V
-		}
-		if args.Secret.Valid {
-			changes["secret"] = args.Secret.V
-		}
-		if args.CreatorID.Valid {
-			// 作成者検証
-			var user model.User
-			if err := forUpdate(tx).First(&user, "id = ?", args.CreatorID.V).Error; err != nil {
-				if err == gorm.ErrRecordNotFound {
-					return repository.ArgError("args.CreatorID", "the Creator is not found")
-				}
-				return err
-			}
-			if !user.IsActive() || user.IsBot() {
-				return repository.ArgError("args.CreatorID", "invalid User")
-			}
-
-			changes["creator_id"] = args.CreatorID.V
-		}
-		if len(changes) > 0 {
-			if err := tx.Model(&model.WebhookBot{ID: id}).Updates(changes).Error; err != nil {
-				return err
-			}
-			updated = true
-		}
-
-		if args.Name.Valid {
-			if len(args.Name.V) == 0 || utf8.RuneCountInString(args.Name.V) > 32 {
-				return repository.ArgError("args.Name", "Name must be non-empty and shorter than 33 characters")
-			}
-
-			if err := tx.Model(&model.User{ID: w.BotUserID}).Update("display_name", args.Name.V).Error; err != nil {
-				return err
-			}
-			userUpdated = true
-		}
-		return nil
-	})
+	tx, err := repo.requireTx(ctx)
 	if err != nil {
-		return err
+		return repository.WebhookUpdateResult{}, err
 	}
-	if userUpdated {
-		event.Publish(repo.hub, event.UserUpdatedPayload{
-			UserID: w.BotUserID,
-		})
+	var w model.WebhookBot
+	if err := forUpdate(tx).Where(&model.WebhookBot{ID: id}).First(&w).Error; err != nil {
+		return repository.WebhookUpdateResult{}, convertError(err)
 	}
-	if updated || userUpdated {
-		event.Publish(repo.hub, event.WebhookUpdatedPayload{
-			WebhookID: w.ID,
-		})
+
+	changes := map[string]interface{}{}
+	if args.Description.Valid {
+		changes["description"] = args.Description.V
 	}
-	return nil
+	if args.ChannelID.Valid {
+		// チャンネル検証
+		var ch model.Channel
+		if err := forUpdate(tx).First(&ch, &model.Channel{ID: args.ChannelID.V}).Error; err != nil {
+			if err == gorm.ErrRecordNotFound {
+				return repository.WebhookUpdateResult{}, repository.ArgError("args.ChannelID", "the Channel is not found")
+			}
+			return repository.WebhookUpdateResult{}, err
+		}
+		if !ch.CanReceiveWebhookMessage() {
+			return repository.WebhookUpdateResult{}, repository.ArgError("args.ChannelID", "private channels are not allowed")
+		}
+
+		changes["channel_id"] = args.ChannelID.V
+	}
+	if args.Secret.Valid {
+		changes["secret"] = args.Secret.V
+	}
+	if args.CreatorID.Valid {
+		// 作成者検証
+		var user model.User
+		if err := forUpdate(tx).First(&user, "id = ?", args.CreatorID.V).Error; err != nil {
+			if err == gorm.ErrRecordNotFound {
+				return repository.WebhookUpdateResult{}, repository.ArgError("args.CreatorID", "the Creator is not found")
+			}
+			return repository.WebhookUpdateResult{}, err
+		}
+		if !user.IsActive() || user.IsBot() {
+			return repository.WebhookUpdateResult{}, repository.ArgError("args.CreatorID", "invalid User")
+		}
+
+		changes["creator_id"] = args.CreatorID.V
+	}
+	if len(changes) > 0 {
+		if err := tx.Model(&model.WebhookBot{ID: id}).Updates(changes).Error; err != nil {
+			return repository.WebhookUpdateResult{}, err
+		}
+	}
+
+	if args.Name.Valid {
+		if len(args.Name.V) == 0 || utf8.RuneCountInString(args.Name.V) > 32 {
+			return repository.WebhookUpdateResult{}, repository.ArgError("args.Name", "Name must be non-empty and shorter than 33 characters")
+		}
+
+		if err := tx.Model(&model.User{ID: w.BotUserID}).Update("display_name", args.Name.V).Error; err != nil {
+			return repository.WebhookUpdateResult{}, err
+		}
+	}
+	if args.Name.Valid {
+		repo.invalidateUser(ctx, w.BotUserID)
+	}
+	return repository.WebhookUpdateResult{
+		BotUserID:      w.BotUserID,
+		WebhookUpdated: len(changes) > 0,
+		UserUpdated:    args.Name.Valid,
+	}, nil
 }
 
 // DeleteWebhook implements WebhookRepository interface.
@@ -168,24 +150,20 @@ func (repo *Repository) DeleteWebhook(ctx context.Context, id uuid.UUID) error {
 	if id == uuid.Nil {
 		return repository.ErrNilID
 	}
-	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var b model.WebhookBot
-		if err := forUpdate(tx).Take(&b, &model.WebhookBot{ID: id}).Error; err != nil {
-			return convertError(err)
-		}
-
-		if err := tx.Delete(&model.WebhookBot{ID: id}).Error; err != nil {
-			return err
-		}
-		return tx.Model(&model.User{}).Where(&model.User{ID: b.BotUserID}).Update("status", model.UserAccountStatusDeactivated).Error
-	})
+	tx, err := repo.requireTx(ctx)
 	if err != nil {
 		return err
 	}
-	event.Publish(repo.hub, event.WebhookDeletedPayload{
-		WebhookID: id,
-	})
-	return nil
+	var b model.WebhookBot
+	if err := forUpdate(tx).Take(&b, &model.WebhookBot{ID: id}).Error; err != nil {
+		return convertError(err)
+	}
+
+	if err := tx.Delete(&model.WebhookBot{ID: id}).Error; err != nil {
+		return err
+	}
+	repo.invalidateUser(ctx, b.BotUserID)
+	return tx.Model(&model.User{}).Where(&model.User{ID: b.BotUserID}).Update("status", model.UserAccountStatusDeactivated).Error
 }
 
 // GetWebhook implements WebhookRepository interface.
@@ -194,7 +172,7 @@ func (repo *Repository) GetWebhook(ctx context.Context, id uuid.UUID) (model.Web
 		return nil, repository.ErrNotFound
 	}
 	b := &model.WebhookBot{}
-	if err := repo.db.WithContext(ctx).Preload("BotUser").Where(&model.WebhookBot{ID: id}).Take(b).Error; err != nil {
+	if err := repo.dbFor(ctx).Preload("BotUser").Where(&model.WebhookBot{ID: id}).Take(b).Error; err != nil {
 		return nil, convertError(err)
 	}
 	return b, nil
@@ -206,7 +184,7 @@ func (repo *Repository) GetWebhookByBotUserID(ctx context.Context, id uuid.UUID)
 		return nil, repository.ErrNotFound
 	}
 	b := &model.WebhookBot{}
-	if err := repo.db.WithContext(ctx).Preload("BotUser").Where(&model.WebhookBot{BotUserID: id}).Take(b).Error; err != nil {
+	if err := repo.dbFor(ctx).Preload("BotUser").Where(&model.WebhookBot{BotUserID: id}).Take(b).Error; err != nil {
 		return nil, convertError(err)
 	}
 	return b, nil
@@ -215,7 +193,7 @@ func (repo *Repository) GetWebhookByBotUserID(ctx context.Context, id uuid.UUID)
 // GetAllWebhooks implements WebhookRepository interface.
 func (repo *Repository) GetAllWebhooks(ctx context.Context) (arr []model.Webhook, err error) {
 	var webhooks []*model.WebhookBot
-	err = repo.db.WithContext(ctx).Preload("BotUser").Find(&webhooks).Error
+	err = repo.dbFor(ctx).Preload("BotUser").Find(&webhooks).Error
 	if err != nil {
 		return nil, err
 	}
@@ -234,7 +212,7 @@ func (repo *Repository) GetWebhooksByCreator(ctx context.Context, creatorID uuid
 	}
 
 	var webhooks []*model.WebhookBot
-	err = repo.db.WithContext(ctx).Preload("BotUser").Where(&model.WebhookBot{CreatorID: creatorID}).Find(&webhooks).Error
+	err = repo.dbFor(ctx).Preload("BotUser").Where(&model.WebhookBot{CreatorID: creatorID}).Find(&webhooks).Error
 	if err != nil {
 		return nil, err
 	}
