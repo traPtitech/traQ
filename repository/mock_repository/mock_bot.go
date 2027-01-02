@@ -39,11 +39,12 @@ func (m *MockBotRepository) EXPECT() *MockBotRepositoryMockRecorder {
 }
 
 // AddBotToChannel mocks base method.
-func (m *MockBotRepository) AddBotToChannel(ctx context.Context, botID, channelID uuid.UUID) error {
+func (m *MockBotRepository) AddBotToChannel(ctx context.Context, botID, channelID uuid.UUID) (bool, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "AddBotToChannel", ctx, botID, channelID)
-	ret0, _ := ret[0].(error)
-	return ret0
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
 }
 
 // AddBotToChannel indicates an expected call of AddBotToChannel.
@@ -53,11 +54,12 @@ func (mr *MockBotRepositoryMockRecorder) AddBotToChannel(ctx, botID, channelID i
 }
 
 // ChangeBotState mocks base method.
-func (m *MockBotRepository) ChangeBotState(ctx context.Context, id uuid.UUID, state model.BotState) error {
+func (m *MockBotRepository) ChangeBotState(ctx context.Context, id uuid.UUID, state model.BotState) (bool, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "ChangeBotState", ctx, id, state)
-	ret0, _ := ret[0].(error)
-	return ret0
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
 }
 
 // ChangeBotState indicates an expected call of ChangeBotState.
@@ -67,10 +69,10 @@ func (mr *MockBotRepositoryMockRecorder) ChangeBotState(ctx, id, state interface
 }
 
 // CreateBot mocks base method.
-func (m *MockBotRepository) CreateBot(ctx context.Context, name, displayName, description string, iconFileID, creatorID uuid.UUID, mode model.BotMode, state model.BotState, webhookURL string) (*model.Bot, error) {
+func (m *MockBotRepository) CreateBot(ctx context.Context, name, displayName, description string, iconFileID, creatorID uuid.UUID, mode model.BotMode, state model.BotState, webhookURL string) (*repository.CreatedBot, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "CreateBot", ctx, name, displayName, description, iconFileID, creatorID, mode, state, webhookURL)
-	ret0, _ := ret[0].(*model.Bot)
+	ret0, _ := ret[0].(*repository.CreatedBot)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
@@ -200,12 +202,13 @@ func (mr *MockBotRepositoryMockRecorder) PurgeBotEventLogs(ctx, before interface
 }
 
 // ReissueBotTokens mocks base method.
-func (m *MockBotRepository) ReissueBotTokens(ctx context.Context, id uuid.UUID) (*model.Bot, error) {
+func (m *MockBotRepository) ReissueBotTokens(ctx context.Context, id uuid.UUID) (*model.Bot, *model.OAuth2Token, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "ReissueBotTokens", ctx, id)
 	ret0, _ := ret[0].(*model.Bot)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
+	ret1, _ := ret[1].(*model.OAuth2Token)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
 }
 
 // ReissueBotTokens indicates an expected call of ReissueBotTokens.
@@ -215,11 +218,12 @@ func (mr *MockBotRepositoryMockRecorder) ReissueBotTokens(ctx, id interface{}) *
 }
 
 // RemoveBotFromChannel mocks base method.
-func (m *MockBotRepository) RemoveBotFromChannel(ctx context.Context, botID, channelID uuid.UUID) error {
+func (m *MockBotRepository) RemoveBotFromChannel(ctx context.Context, botID, channelID uuid.UUID) (bool, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "RemoveBotFromChannel", ctx, botID, channelID)
-	ret0, _ := ret[0].(error)
-	return ret0
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
 }
 
 // RemoveBotFromChannel indicates an expected call of RemoveBotFromChannel.
@@ -229,11 +233,12 @@ func (mr *MockBotRepositoryMockRecorder) RemoveBotFromChannel(ctx, botID, channe
 }
 
 // UpdateBot mocks base method.
-func (m *MockBotRepository) UpdateBot(ctx context.Context, id uuid.UUID, args repository.UpdateBotArgs) error {
+func (m *MockBotRepository) UpdateBot(ctx context.Context, id uuid.UUID, args repository.UpdateBotArgs) (repository.BotUpdateResult, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "UpdateBot", ctx, id, args)
-	ret0, _ := ret[0].(error)
-	return ret0
+	ret0, _ := ret[0].(repository.BotUpdateResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
 }
 
 // UpdateBot indicates an expected call of UpdateBot.
