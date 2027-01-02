@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/traPtitech/traQ/model"
 	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/utils/optional"
 	random2 "github.com/traPtitech/traQ/utils/random"
@@ -21,14 +22,18 @@ func TestRepositoryImpl_CreateUserGroup(t *testing.T) {
 
 	// Success
 	a := random2.AlphaNumeric(20)
-	if g, err := repo.CreateUserGroup(context.TODO(), a, "", "", user.GetID(), file.ID); assert.NoError(t, err) {
+	if g, err := runInTx(t, repo, func(ctx context.Context) (*model.UserGroup, error) {
+		return repo.CreateUserGroup(ctx, a, "", "", user.GetID(), file.ID)
+	}); assert.NoError(t, err) {
 		assert.NotNil(t, g)
 	}
 
 	t.Run("duplicate", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := repo.CreateUserGroup(context.TODO(), a, "", "", user.GetID(), file.ID)
+		_, err := runInTx(t, repo, func(ctx context.Context) (*model.UserGroup, error) {
+			return repo.CreateUserGroup(ctx, a, "", "", user.GetID(), file.ID)
+		})
 		assert.EqualError(t, err, repository.ErrAlreadyExists.Error())
 	})
 }
@@ -36,11 +41,15 @@ func TestRepositoryImpl_CreateUserGroup(t *testing.T) {
 func TestRepositoryImpl_UpdateUserGroup(t *testing.T) {
 	t.Parallel()
 	repo, _, _, user := setupWithUser(t, common3, false)
+	tx := NewTxManager(getDB(repo))
 
 	t.Run("nil id", func(t *testing.T) {
 		t.Parallel()
 
-		assert.EqualError(t, repo.UpdateUserGroup(context.TODO(), uuid.Nil, repository.UpdateUserGroupArgs{}), repository.ErrNilID.Error())
+		assert.EqualError(t, tx.WithinTransaction(t.Context(), func(ctx context.Context) error {
+			_, err := repo.UpdateUserGroup(ctx, uuid.Nil, repository.UpdateUserGroupArgs{})
+			return err
+		}), repository.ErrNilID.Error())
 	})
 
 	t.Run("success", func(t *testing.T) {
@@ -49,10 +58,13 @@ func TestRepositoryImpl_UpdateUserGroup(t *testing.T) {
 		g := mustMakeUserGroup(t, repo, rand, user.GetID())
 
 		a := random2.AlphaNumeric(20)
-		if assert.NoError(repo.UpdateUserGroup(context.TODO(), g.ID, repository.UpdateUserGroupArgs{
-			Name:        optional.From(a),
-			Description: optional.From(a),
-			Type:        optional.From(a),
+		if assert.NoError(tx.WithinTransaction(t.Context(), func(ctx context.Context) error {
+			_, err := repo.UpdateUserGroup(ctx, g.ID, repository.UpdateUserGroupArgs{
+				Name:        optional.From(a),
+				Description: optional.From(a),
+				Type:        optional.From(a),
+			})
+			return err
 		})) {
 			g, err := repo.GetUserGroup(context.TODO(), g.ID)
 			require.NoError(err)
@@ -66,19 +78,28 @@ func TestRepositoryImpl_UpdateUserGroup(t *testing.T) {
 		t.Parallel()
 		g := mustMakeUserGroup(t, repo, rand, user.GetID())
 
-		assert.NoError(t, repo.UpdateUserGroup(context.TODO(), g.ID, repository.UpdateUserGroupArgs{}))
+		assert.NoError(t, tx.WithinTransaction(t.Context(), func(ctx context.Context) error {
+			_, err := repo.UpdateUserGroup(ctx, g.ID, repository.UpdateUserGroupArgs{})
+			return err
+		}))
 	})
 
 	t.Run("not found(UUIDv4)", func(t *testing.T) {
 		t.Parallel()
 
-		assert.EqualError(t, repo.UpdateUserGroup(context.TODO(), uuid.Must(uuid.NewV4()), repository.UpdateUserGroupArgs{}), repository.ErrNotFound.Error())
+		assert.EqualError(t, tx.WithinTransaction(t.Context(), func(ctx context.Context) error {
+			_, err := repo.UpdateUserGroup(ctx, uuid.Must(uuid.NewV4()), repository.UpdateUserGroupArgs{})
+			return err
+		}), repository.ErrNotFound.Error())
 	})
 
 	t.Run("not found(UUIDv7)", func(t *testing.T) {
 		t.Parallel()
 
-		assert.EqualError(t, repo.UpdateUserGroup(context.TODO(), uuid.Must(uuid.NewV7()), repository.UpdateUserGroupArgs{}), repository.ErrNotFound.Error())
+		assert.EqualError(t, tx.WithinTransaction(t.Context(), func(ctx context.Context) error {
+			_, err := repo.UpdateUserGroup(ctx, uuid.Must(uuid.NewV7()), repository.UpdateUserGroupArgs{})
+			return err
+		}), repository.ErrNotFound.Error())
 	})
 
 	t.Run("duplicate", func(t *testing.T) {
@@ -87,20 +108,27 @@ func TestRepositoryImpl_UpdateUserGroup(t *testing.T) {
 		mustMakeUserGroup(t, repo, a, user.GetID())
 		g := mustMakeUserGroup(t, repo, rand, user.GetID())
 
-		assert.EqualError(t, repo.UpdateUserGroup(context.TODO(), g.ID, repository.UpdateUserGroupArgs{Name: optional.From(a)}), repository.ErrAlreadyExists.Error())
+		assert.EqualError(t, tx.WithinTransaction(t.Context(), func(ctx context.Context) error {
+			_, err := repo.UpdateUserGroup(ctx, g.ID, repository.UpdateUserGroupArgs{Name: optional.From(a)})
+			return err
+		}), repository.ErrAlreadyExists.Error())
 	})
 }
 
 func TestRepositoryImpl_UpdateUserGroupConcurrently(t *testing.T) {
 	t.Parallel()
 	repo, assert, require, user := setupWithUser(t, common3, false)
+	tx := NewTxManager(getDB(repo))
 	g := mustMakeUserGroup(t, repo, rand, user.GetID())
 	args := []repository.UpdateUserGroupArgs{
 		{Description: optional.From("updated")},
 		{Type: optional.From("group")},
 	}
 	runConcurrently(len(args), func(i int) {
-		assert.NoError(repo.UpdateUserGroup(t.Context(), g.ID, args[i]))
+		assert.NoError(tx.WithinTransaction(t.Context(), func(ctx context.Context) error {
+			_, err := repo.UpdateUserGroup(ctx, g.ID, args[i])
+			return err
+		}))
 	})
 	group, err := repo.GetUserGroup(t.Context(), g.ID)
 	require.NoError(err)
@@ -111,30 +139,39 @@ func TestRepositoryImpl_UpdateUserGroupConcurrently(t *testing.T) {
 func TestRepositoryImpl_DeleteUserGroup(t *testing.T) {
 	t.Parallel()
 	repo, _, _, user := setupWithUser(t, common3, false)
+	tx := NewTxManager(getDB(repo))
 
 	t.Run("nil id", func(t *testing.T) {
 		t.Parallel()
 
-		assert.Error(t, repo.DeleteUserGroup(context.TODO(), uuid.Nil))
+		assert.Error(t, tx.WithinTransaction(t.Context(), func(ctx context.Context) error {
+			return repo.DeleteUserGroup(ctx, uuid.Nil)
+		}))
 	})
 
 	t.Run("not found(UUIDv4)", func(t *testing.T) {
 		t.Parallel()
 
-		assert.EqualError(t, repo.DeleteUserGroup(context.TODO(), uuid.Must(uuid.NewV4())), repository.ErrNotFound.Error())
+		assert.EqualError(t, tx.WithinTransaction(t.Context(), func(ctx context.Context) error {
+			return repo.DeleteUserGroup(ctx, uuid.Must(uuid.NewV4()))
+		}), repository.ErrNotFound.Error())
 	})
 
 	t.Run("not found(UUIDv7)", func(t *testing.T) {
 		t.Parallel()
 
-		assert.EqualError(t, repo.DeleteUserGroup(context.TODO(), uuid.Must(uuid.NewV7())), repository.ErrNotFound.Error())
+		assert.EqualError(t, tx.WithinTransaction(t.Context(), func(ctx context.Context) error {
+			return repo.DeleteUserGroup(ctx, uuid.Must(uuid.NewV7()))
+		}), repository.ErrNotFound.Error())
 	})
 
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
 		g := mustMakeUserGroup(t, repo, rand, user.GetID())
 
-		assert.NoError(t, repo.DeleteUserGroup(context.TODO(), g.ID))
+		assert.NoError(t, tx.WithinTransaction(t.Context(), func(ctx context.Context) error {
+			return repo.DeleteUserGroup(ctx, g.ID)
+		}))
 	})
 }
 
@@ -315,25 +352,35 @@ func TestRepositoryImpl_GetAllUserGroups(t *testing.T) {
 func TestRepositoryImpl_AddUserToGroup(t *testing.T) {
 	t.Parallel()
 	repo, _, _, user := setupWithUser(t, common3, false)
+	tx := NewTxManager(getDB(repo))
 
 	g := mustMakeUserGroup(t, repo, rand, user.GetID())
 
 	t.Run("nil id", func(t *testing.T) {
 		t.Parallel()
 
-		assert.EqualError(t, repo.AddUserToGroup(context.TODO(), uuid.Nil, g.ID, ""), repository.ErrNilID.Error())
+		assert.EqualError(t, tx.WithinTransaction(t.Context(), func(ctx context.Context) error {
+			_, err := repo.AddUserToGroup(ctx, uuid.Nil, g.ID, "")
+			return err
+		}), repository.ErrNilID.Error())
 	})
 
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
 
-		assert.NoError(t, repo.AddUserToGroup(context.TODO(), user.GetID(), g.ID, ""))
+		assert.NoError(t, tx.WithinTransaction(t.Context(), func(ctx context.Context) error {
+			_, err := repo.AddUserToGroup(ctx, user.GetID(), g.ID, "")
+			return err
+		}))
 
 		g, err := repo.GetUserGroup(context.TODO(), g.ID)
 		require.NoError(t, err)
 		assert.True(t, g.IsMember(user.GetID()))
 
-		assert.NoError(t, repo.AddUserToGroup(context.TODO(), user.GetID(), g.ID, ""))
+		assert.NoError(t, tx.WithinTransaction(t.Context(), func(ctx context.Context) error {
+			_, err := repo.AddUserToGroup(ctx, user.GetID(), g.ID, "")
+			return err
+		}))
 	})
 
 	t.Run("success concurrently", func(t *testing.T) {
@@ -345,7 +392,10 @@ func TestRepositoryImpl_AddUserToGroup(t *testing.T) {
 			wg.Add(1)
 			go func(t *testing.T) {
 				defer wg.Done()
-				assert.NoError(t, repo.AddUserToGroup(context.TODO(), user.GetID(), g.ID, ""))
+				assert.NoError(t, tx.WithinTransaction(t.Context(), func(ctx context.Context) error {
+					_, err := repo.AddUserToGroup(ctx, user.GetID(), g.ID, "")
+					return err
+				}))
 			}(t)
 		}
 
@@ -356,6 +406,7 @@ func TestRepositoryImpl_AddUserToGroup(t *testing.T) {
 func TestRepositoryImpl_RemoveUserFromGroup(t *testing.T) {
 	t.Parallel()
 	repo, _, _, user := setupWithUser(t, common3, false)
+	tx := NewTxManager(getDB(repo))
 
 	g := mustMakeUserGroup(t, repo, rand, user.GetID())
 	mustAddUserToGroup(t, repo, user.GetID(), g.ID)
@@ -363,30 +414,43 @@ func TestRepositoryImpl_RemoveUserFromGroup(t *testing.T) {
 	t.Run("nil id", func(t *testing.T) {
 		t.Parallel()
 
-		assert.EqualError(t, repo.RemoveUserFromGroup(context.TODO(), uuid.Nil, g.ID), repository.ErrNilID.Error())
+		assert.EqualError(t, tx.WithinTransaction(t.Context(), func(ctx context.Context) error {
+			_, err := repo.RemoveUserFromGroup(ctx, uuid.Nil, g.ID)
+			return err
+		}), repository.ErrNilID.Error())
 	})
 
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
 
-		assert.NoError(t, repo.RemoveUserFromGroup(context.TODO(), user.GetID(), g.ID))
+		assert.NoError(t, tx.WithinTransaction(t.Context(), func(ctx context.Context) error {
+			_, err := repo.RemoveUserFromGroup(ctx, user.GetID(), g.ID)
+			return err
+		}))
 
 		g, err := repo.GetUserGroup(context.TODO(), g.ID)
 		require.NoError(t, err)
 		assert.False(t, g.IsMember(user.GetID()))
 
-		assert.NoError(t, repo.RemoveUserFromGroup(context.TODO(), user.GetID(), g.ID))
+		assert.NoError(t, tx.WithinTransaction(t.Context(), func(ctx context.Context) error {
+			_, err := repo.RemoveUserFromGroup(ctx, user.GetID(), g.ID)
+			return err
+		}))
 	})
 }
 
 func TestRepositoryImpl_RemoveUsersFromGroupConcurrently(t *testing.T) {
 	t.Parallel()
 	repo, assert, require, user := setupWithUser(t, common3, false)
+	tx := NewTxManager(getDB(repo))
 	g := mustMakeUserGroup(t, repo, rand, user.GetID())
 	mustAddUserToGroup(t, repo, user.GetID(), g.ID)
 
 	runConcurrently(2, func(_ int) {
-		assert.NoError(repo.RemoveUsersFromGroup(t.Context(), g.ID))
+		assert.NoError(tx.WithinTransaction(t.Context(), func(ctx context.Context) error {
+			_, err := repo.RemoveUsersFromGroup(ctx, g.ID)
+			return err
+		}))
 	})
 
 	group, err := repo.GetUserGroup(t.Context(), g.ID)
@@ -397,6 +461,7 @@ func TestRepositoryImpl_RemoveUsersFromGroupConcurrently(t *testing.T) {
 func TestRepositoryImpl_AddUserToGroupAdmin(t *testing.T) {
 	t.Parallel()
 	repo, _, _, user := setupWithUser(t, common3, false)
+	tx := NewTxManager(getDB(repo))
 	user2 := mustMakeUser(t, repo, rand, false)
 
 	g := mustMakeUserGroup(t, repo, rand, user.GetID())
@@ -404,45 +469,67 @@ func TestRepositoryImpl_AddUserToGroupAdmin(t *testing.T) {
 	t.Run("nil id", func(t *testing.T) {
 		t.Parallel()
 
-		assert.EqualError(t, repo.AddUserToGroupAdmin(context.TODO(), uuid.Nil, g.ID), repository.ErrNilID.Error())
+		assert.EqualError(t, tx.WithinTransaction(t.Context(), func(ctx context.Context) error {
+			_, err := repo.AddUserToGroupAdmin(ctx, uuid.Nil, g.ID)
+			return err
+		}), repository.ErrNilID.Error())
 	})
 
 	t.Run("not found(UUIDv4)", func(t *testing.T) {
 		t.Parallel()
 
-		assert.EqualError(t, repo.AddUserToGroupAdmin(context.TODO(), user2.GetID(), uuid.Must(uuid.NewV4())), repository.ErrNotFound.Error())
+		assert.EqualError(t, tx.WithinTransaction(t.Context(), func(ctx context.Context) error {
+			_, err := repo.AddUserToGroupAdmin(ctx, user2.GetID(), uuid.Must(uuid.NewV4()))
+			return err
+		}), repository.ErrNotFound.Error())
 	})
 
 	t.Run("not found(UUIDv7)", func(t *testing.T) {
 		t.Parallel()
 
-		assert.EqualError(t, repo.AddUserToGroupAdmin(context.TODO(), user2.GetID(), uuid.Must(uuid.NewV7())), repository.ErrNotFound.Error())
+		assert.EqualError(t, tx.WithinTransaction(t.Context(), func(ctx context.Context) error {
+			_, err := repo.AddUserToGroupAdmin(ctx, user2.GetID(), uuid.Must(uuid.NewV7()))
+			return err
+		}), repository.ErrNotFound.Error())
 	})
 
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
 
-		assert.NoError(t, repo.AddUserToGroupAdmin(context.TODO(), user2.GetID(), g.ID))
+		assert.NoError(t, tx.WithinTransaction(t.Context(), func(ctx context.Context) error {
+			_, err := repo.AddUserToGroupAdmin(ctx, user2.GetID(), g.ID)
+			return err
+		}))
 
 		g, err := repo.GetUserGroup(context.TODO(), g.ID)
 		require.NoError(t, err)
 		assert.True(t, g.IsAdmin(user.GetID()))
 		assert.True(t, g.IsAdmin(user2.GetID()))
 
-		assert.NoError(t, repo.AddUserToGroupAdmin(context.TODO(), user2.GetID(), g.ID))
+		assert.NoError(t, tx.WithinTransaction(t.Context(), func(ctx context.Context) error {
+			_, err := repo.AddUserToGroupAdmin(ctx, user2.GetID(), g.ID)
+			return err
+		}))
 	})
 }
 
 func TestRepositoryImpl_RemoveUserFromGroupAdminConcurrently(t *testing.T) {
 	t.Parallel()
 	repo, assert, require, user := setupWithUser(t, common3, false)
+	tx := NewTxManager(getDB(repo))
 	group := mustMakeUserGroup(t, repo, rand, user.GetID())
 	admins := []uuid.UUID{user.GetID(), mustMakeUser(t, repo, rand, false).GetID()}
-	require.NoError(repo.AddUserToGroupAdmin(t.Context(), admins[1], group.ID))
+	require.NoError(tx.WithinTransaction(t.Context(), func(ctx context.Context) error {
+		_, err := repo.AddUserToGroupAdmin(ctx, admins[1], group.ID)
+		return err
+	}))
 
 	errs := make([]error, len(admins))
 	runConcurrently(len(admins), func(i int) {
-		errs[i] = repo.RemoveUserFromGroupAdmin(t.Context(), admins[i], group.ID)
+		errs[i] = tx.WithinTransaction(t.Context(), func(ctx context.Context) error {
+			_, err := repo.RemoveUserFromGroupAdmin(ctx, admins[i], group.ID)
+			return err
+		})
 	})
 
 	assert.ElementsMatch([]error{nil, repository.ErrForbidden}, errs)
@@ -454,46 +541,135 @@ func TestRepositoryImpl_RemoveUserFromGroupAdminConcurrently(t *testing.T) {
 func TestRepositoryImpl_RemoveUserFromGroupAdmin(t *testing.T) {
 	t.Parallel()
 	repo, _, _, user := setupWithUser(t, common3, false)
+	tx := NewTxManager(getDB(repo))
 	user2 := mustMakeUser(t, repo, rand, false)
 
 	g := mustMakeUserGroup(t, repo, rand, user.GetID())
-	require.NoError(t, repo.AddUserToGroupAdmin(context.TODO(), user2.GetID(), g.ID))
+	require.NoError(t, tx.WithinTransaction(t.Context(), func(ctx context.Context) error {
+		_, err := repo.AddUserToGroupAdmin(ctx, user2.GetID(), g.ID)
+		return err
+	}))
 
 	t.Run("nil id", func(t *testing.T) {
 		t.Parallel()
 
-		assert.EqualError(t, repo.RemoveUserFromGroupAdmin(context.TODO(), uuid.Nil, g.ID), repository.ErrNilID.Error())
+		assert.EqualError(t, tx.WithinTransaction(t.Context(), func(ctx context.Context) error {
+			_, err := repo.RemoveUserFromGroupAdmin(ctx, uuid.Nil, g.ID)
+			return err
+		}), repository.ErrNilID.Error())
 	})
 
 	t.Run("not found(UUIDv4)", func(t *testing.T) {
 		t.Parallel()
 
-		assert.EqualError(t, repo.RemoveUserFromGroupAdmin(context.TODO(), user2.GetID(), uuid.Must(uuid.NewV4())), repository.ErrNotFound.Error())
+		assert.EqualError(t, tx.WithinTransaction(t.Context(), func(ctx context.Context) error {
+			_, err := repo.RemoveUserFromGroupAdmin(ctx, user2.GetID(), uuid.Must(uuid.NewV4()))
+			return err
+		}), repository.ErrNotFound.Error())
 	})
 
 	t.Run("not found(UUIDv7)", func(t *testing.T) {
 		t.Parallel()
 
-		assert.EqualError(t, repo.RemoveUserFromGroupAdmin(context.TODO(), user2.GetID(), uuid.Must(uuid.NewV7())), repository.ErrNotFound.Error())
+		assert.EqualError(t, tx.WithinTransaction(t.Context(), func(ctx context.Context) error {
+			_, err := repo.RemoveUserFromGroupAdmin(ctx, user2.GetID(), uuid.Must(uuid.NewV7()))
+			return err
+		}), repository.ErrNotFound.Error())
 	})
 
 	t.Run("cannot remove last admin", func(t *testing.T) {
 		t.Parallel()
 		g2 := mustMakeUserGroup(t, repo, rand, user.GetID())
 
-		assert.EqualError(t, repo.RemoveUserFromGroupAdmin(context.TODO(), user.GetID(), g2.ID), repository.ErrForbidden.Error())
+		assert.EqualError(t, tx.WithinTransaction(t.Context(), func(ctx context.Context) error {
+			_, err := repo.RemoveUserFromGroupAdmin(ctx, user.GetID(), g2.ID)
+			return err
+		}), repository.ErrForbidden.Error())
 	})
 
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
 
-		assert.NoError(t, repo.RemoveUserFromGroupAdmin(context.TODO(), user2.GetID(), g.ID))
+		assert.NoError(t, tx.WithinTransaction(t.Context(), func(ctx context.Context) error {
+			_, err := repo.RemoveUserFromGroupAdmin(ctx, user2.GetID(), g.ID)
+			return err
+		}))
 
 		g, err := repo.GetUserGroup(context.TODO(), g.ID)
 		require.NoError(t, err)
 		assert.True(t, g.IsAdmin(user.GetID()))
 		assert.False(t, g.IsAdmin(user2.GetID()))
 
-		assert.NoError(t, repo.RemoveUserFromGroupAdmin(context.TODO(), user2.GetID(), g.ID))
+		assert.NoError(t, tx.WithinTransaction(t.Context(), func(ctx context.Context) error {
+			_, err := repo.RemoveUserFromGroupAdmin(ctx, user2.GetID(), g.ID)
+			return err
+		}))
 	})
+}
+
+func TestRepositoryImpl_UserGroupRequiresTransaction(t *testing.T) {
+	t.Parallel()
+	repo, _, require, user := setupWithUser(t, common3, false)
+	ctx := t.Context()
+	id := user.GetID()
+	other := mustMakeUser(t, repo, rand, false).GetID()
+	group := mustMakeUserGroup(t, repo, rand, id)
+	mustAddUserToGroup(t, repo, id, group.ID)
+	name := random2.AlphaNumeric(20)
+	_, err := repo.CreateUserGroup(ctx, name, "", "", id, group.Icon)
+	require.ErrorIs(err, repository.ErrTxRequired)
+	_, err = repo.GetUserGroupByName(ctx, name)
+	require.ErrorIs(err, repository.ErrNotFound)
+	_, err = repo.UpdateUserGroup(ctx, group.ID, repository.UpdateUserGroupArgs{Name: optional.From(name)})
+	require.ErrorIs(err, repository.ErrTxRequired)
+	_, err = repo.AddUserToGroup(ctx, other, group.ID, "")
+	require.ErrorIs(err, repository.ErrTxRequired)
+	_, err = repo.AddUsersToGroup(ctx, []model.UserGroupMember{{GroupID: group.ID, UserID: other}}, group.ID)
+	require.ErrorIs(err, repository.ErrTxRequired)
+	_, err = repo.RemoveUserFromGroup(ctx, id, group.ID)
+	require.ErrorIs(err, repository.ErrTxRequired)
+	_, err = repo.RemoveUsersFromGroup(ctx, group.ID)
+	require.ErrorIs(err, repository.ErrTxRequired)
+	_, err = repo.AddUserToGroupAdmin(ctx, other, group.ID)
+	require.ErrorIs(err, repository.ErrTxRequired)
+	_, err = repo.RemoveUserFromGroupAdmin(ctx, id, group.ID)
+	require.ErrorIs(err, repository.ErrTxRequired)
+	require.ErrorIs(repo.DeleteUserGroup(ctx, group.ID), repository.ErrTxRequired)
+	got, err := repo.GetUserGroup(ctx, group.ID)
+	require.NoError(err)
+	require.Equal(group.Name, got.Name)
+	require.Equal([]uuid.UUID{id}, got.AdminIDArray())
+	require.Len(got.Members, 1)
+	require.True(got.IsMember(id))
+}
+
+func TestRepositoryImpl_GetUserGroupsWithoutIcon(t *testing.T) {
+	t.Parallel()
+	repo, _, _, user := setupWithUser(t, common3, false)
+	g := mustMakeUserGroup(t, repo, rand, user.GetID())
+	tx := NewTxManager(getDB(repo))
+	err := tx.WithinTransaction(t.Context(), func(ctx context.Context) error {
+		db, err := repo.(*Repository).requireTx(ctx)
+		if err != nil {
+			return err
+		}
+		// 旧データと同じく icon が NULL のグループを用意する。
+		if err := db.Model(&model.UserGroup{ID: g.ID}).UpdateColumn("icon", nil).Error; err != nil {
+			return err
+		}
+		groups, err := repo.GetUserGroupsWithoutIcon(ctx)
+		require.NoError(t, err)
+		require.Len(t, groups, 1)
+		require.Equal(t, g.ID, groups[0].ID)
+		require.Equal(t, g.Name, groups[0].Name)
+		_, err = repo.UpdateUserGroup(ctx, g.ID, repository.UpdateUserGroupArgs{Icon: optional.From(g.Icon)})
+		if err != nil {
+			return err
+		}
+		groups, err = repo.GetUserGroupsWithoutIcon(ctx)
+		require.NoError(t, err)
+		require.Empty(t, groups)
+		return nil
+	})
+	require.NoError(t, err)
 }
