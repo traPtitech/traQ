@@ -700,6 +700,7 @@ func TestOtherWritesRequireTransaction(t *testing.T) {
 	_, err := r.CreateStamp(ctx, repository.CreateStampArgs{Name: "uncommitted", FileID: id})
 	check(err)
 	check(r.DeleteStamp(ctx, id))
+	check(r.CreateUserRoles(ctx, &model.UserRole{}))
 	check(r.CreateMessageReport(ctx, id, id, "reason"))
 	check(r.CreateSoundboardItem(ctx, repository.CreateSoundboardItemArgs{SoundID: id, CreatorID: id}))
 	check(r.UpdateSoundboardCreatorID(ctx, id, id))

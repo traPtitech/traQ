@@ -21,7 +21,7 @@ func TestGormRepository_CreateUserRoles(t *testing.T) {
 	r2.Inheritances = append(r2.Inheritances, r3)
 	r3.Inheritances = append(r3.Inheritances, r4)
 
-	err := repo.CreateUserRoles(context.TODO(), r1, r2, r3, r4)
+	err := NewTxManager(getDB(repo)).WithinTransaction(t.Context(), func(ctx context.Context) error { return repo.CreateUserRoles(ctx, r1, r2, r3, r4) })
 	assert.NoError(err)
 }
 
@@ -38,7 +38,7 @@ func TestGormRepository_GetAllUserRoles(t *testing.T) {
 	r2.Inheritances = append(r2.Inheritances, r3)
 	r3.Inheritances = append(r3.Inheritances, r4)
 
-	err := repo.CreateUserRoles(context.TODO(), r1, r2, r3, r4)
+	err := NewTxManager(getDB(repo)).WithinTransaction(t.Context(), func(ctx context.Context) error { return repo.CreateUserRoles(ctx, r1, r2, r3, r4) })
 	require.NoError(err)
 
 	roles, err := repo.GetAllUserRoles(context.TODO())
