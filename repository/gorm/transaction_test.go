@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
 
 	"github.com/traPtitech/traQ/event"
 	"github.com/traPtitech/traQ/model"
@@ -200,6 +201,61 @@ func TestChannelPatchRollsBackArchiveOnThreadNameConflict(t *testing.T) {
 	assert.EqualValues(t, 0, cached.VisibleThreadCount)
 }
 
+// Stop between locking the message and locking its channel. Both requests
+// use real connections, so a premature consistent read fixes a stale RR view.
+type afterMessageLock struct {
+	repository.Repository
+	locked chan struct{}
+	resume chan struct{}
+}
+
+func (r afterMessageLock) GetMessageForUpdate(ctx context.Context, id uuid.UUID) (*model.Message, error) {
+	m, err := r.Repository.GetMessageForUpdate(ctx, id)
+	r.locked <- struct{}{}
+	<-r.resume
+	return m, err
+}
+
+func TestThreadInitialSubscriptionAfterConcurrentDefault(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r := isolatedEvents(t)
+	uid := mustMakeUser(t, r, rand, false).GetID()
+	parent := mustMakeChannel(t, r, rand)
+	msg := mustMakeMessage(t, r, uid, parent.ID)
+	gate := afterMessageLock{r, make(chan struct{}), make(chan struct{})}
+	cm, err := channel.NewUsecase(gate, NewTxManager(r.db), zap.NewNop(), r.hub)
+	require.NoError(t, err)
+	defer cm.Wait()
+	var th *model.Thread
+	done := make(chan error, 1)
+	err = writes(r).run(ctx, func(txCtx context.Context) error {
+		if _, err := r.SetThreadSubscriptionDefault(txCtx, uid, parent.ID, model.ChannelSubscribeLevelMarkAndNotify); err != nil {
+			return err
+		}
+		go func() {
+			var createErr error
+			th, createErr = cm.CreateThreadChannel(ctx, "discussion", msg.ID, uid)
+			done <- createErr
+		}()
+		select {
+		case <-gate.locked:
+			return nil // Commit the default before the parent channel lock.
+		case err := <-done:
+			t.Fatalf("creation returned before locking the parent message: %v", err)
+			return err
+		}
+	})
+	close(gate.resume)
+	require.NoError(t, err)
+	require.NoError(t, <-done)
+	setting, err := r.GetThreadSubscription(ctx, uid, th.ChannelID)
+	assert.ErrorIs(t, err, repository.ErrNotFound, "expected inheritance, got %+v", setting)
+	users, err := r.GetThreadSubscribers(ctx, th.ChannelID)
+	require.NoError(t, err)
+	assert.Contains(t, users, uid)
+}
+
 func TestTransactionRejectsForeignAndExpiredContexts(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -261,6 +317,14 @@ func TestChannelAndMessageWritesRequireTransaction(t *testing.T) {
 	check(err)
 	_, err = r.UpdateThread(ctx, id, repository.UpdateThreadArgs{})
 	check(err)
+	_, _, err = r.ChangeChannelSubscription(ctx, id, repository.ChangeChannelSubscriptionArgs{})
+	check(err)
+	_, _, _, err = r.ChangeThreadSubscription(ctx, id, repository.ChangeChannelSubscriptionArgs{})
+	check(err)
+	_, err = r.SetThreadSubscription(ctx, id, id, 1)
+	check(err)
+	_, err = r.SetThreadSubscriptionDefault(ctx, id, id, 1)
+	check(err)
 	_, err = r.ReadChannel(ctx, repository.ReadChannelQuery{UserID: id, ChannelID: id})
 	check(err)
 }
@@ -282,6 +346,26 @@ func TestArchivedParentPreventsThreadUpdate(t *testing.T) {
 	current, err := r.GetChannel(ctx, thread.ChannelID)
 	require.NoError(t, err)
 	assert.True(t, current.IsArchived())
+}
+
+func TestSubscriptionChannelTypes(t *testing.T) {
+	t.Parallel()
+	r := isolatedEvents(t)
+	ctx := t.Context()
+	uid := mustMakeUser(t, r, rand, false).GetID()
+	parent := mustMakeChannel(t, r, rand)
+	thread := mustMakeThread(t, r, uid, parent.ID, "discussion", true)
+	cm := channelsForTest(t, r)
+	dm, err := cm.GetDMChannel(ctx, uid, uid)
+	require.NoError(t, err)
+	sub := r.hub.Subscribe(4, event.ThreadSubscribersChanged, event.ThreadDefaultSubscribersChanged)
+	for _, id := range []uuid.UUID{parent.ID, dm.ID} {
+		require.ErrorIs(t, cm.SetThreadSubscription(ctx, uid, id, 2), channel.ErrInvalidChannelType)
+	}
+	for _, id := range []uuid.UUID{thread.ChannelID, dm.ID} {
+		require.ErrorIs(t, cm.SetThreadSubscriptionDefault(ctx, uid, id, 2), channel.ErrInvalidChannelType)
+	}
+	require.Empty(t, sub.Receiver)
 }
 
 func TestOrdinaryTransactionReadsDoNotLock(t *testing.T) {

@@ -1921,96 +1921,54 @@ func TestUsecase_UpdateThread(t *testing.T) {
 	})
 }
 
-func TestUsecase_ChangeChannelSubscriptions(t *testing.T) {
+func TestUsecase_SetChannelSubscription(t *testing.T) {
 	t.Parallel()
-
-	uid1 := uuid.NewV3(uuid.Nil, "u1")
-	uid2 := uuid.NewV3(uuid.Nil, "u2")
-
-	t.Run("ErrInvalidChannel", func(t *testing.T) {
-		t.Parallel()
-		ctrl := gomock.NewController(t)
-		repo := mock_repository.NewMockChannelRepository(ctrl)
-		cm := initCM(t, repo)
-
-		err := cm.ChangeChannelSubscriptions(context.TODO(), cNotFound, map[uuid.UUID]model.ChannelSubscribeLevel{}, false, uuid.Nil)
-		assert.EqualError(t, err, ErrInvalidChannel.Error())
-	})
-
-	t.Run("ErrForcedNotification", func(t *testing.T) {
-		t.Parallel()
-		ctrl := gomock.NewController(t)
-		repo := mock_repository.NewMockChannelRepository(ctrl)
-		cm := initCM(t, repo)
-
-		err := cm.ChangeChannelSubscriptions(context.TODO(), cE, map[uuid.UUID]model.ChannelSubscribeLevel{}, false, uuid.Nil)
-		assert.EqualError(t, err, ErrForcedNotification.Error())
-	})
-
-	t.Run("repository error", func(t *testing.T) {
-		t.Parallel()
-		ctrl := gomock.NewController(t)
-		repo := mock_repository.NewMockChannelRepository(ctrl)
-		cm := initCM(t, repo)
-
-		mockErr := errors.New("mock error")
-		repo.EXPECT().
-			ChangeChannelSubscription(gomock.Any(), gomock.Any(), gomock.Any()).
-			Return(nil, nil, mockErr).
-			AnyTimes()
-
-		err := cm.ChangeChannelSubscriptions(context.TODO(), cA, map[uuid.UUID]model.ChannelSubscribeLevel{}, false, uuid.Nil)
-		if assert.Error(t, err) {
-			assert.Equal(t, mockErr, errors.Unwrap(err))
-		}
-	})
-
-	t.Run("success", func(t *testing.T) {
-		t.Parallel()
-
-		cases := []struct {
-			ID            uuid.UUID
-			Subscriptions map[uuid.UUID]model.ChannelSubscribeLevel
-		}{
-			{ID: cAB, Subscriptions: map[uuid.UUID]model.ChannelSubscribeLevel{uid1: model.ChannelSubscribeLevelMarkAndNotify, uid2: model.ChannelSubscribeLevelNone}},
-			{ID: cABC, Subscriptions: map[uuid.UUID]model.ChannelSubscribeLevel{uid1: model.ChannelSubscribeLevelMark, uid2: model.ChannelSubscribeLevelMarkAndNotify}},
-		}
-		for i, c := range cases {
-			t.Run(strconv.Itoa(i), func(t *testing.T) {
-				ctrl := gomock.NewController(t)
-				repo := mock_repository.NewMockChannelRepository(ctrl)
-				cm := initCM(t, repo)
-
-				on := make([]uuid.UUID, 0)
-				off := make([]uuid.UUID, 0)
-				for u, level := range c.Subscriptions {
-					switch level {
-					case model.ChannelSubscribeLevelMarkAndNotify:
-						on = append(on, u)
-					case model.ChannelSubscribeLevelNone:
-						off = append(off, u)
-					}
-				}
-
-				repo.EXPECT().
-					ChangeChannelSubscription(gomock.Any(), c.ID, gomock.Any()).
-					Return(on, off, nil).
-					AnyTimes()
-				repo.EXPECT().
-					RecordChannelEvent(gomock.Any(), c.ID, model.ChannelEventSubscribersChanged, model.ChannelEventDetail{
-						"userId": uid1,
-						"on":     on,
-						"off":    off,
-					}, gomock.Any()).
-					Return(nil).
-					Times(1)
-
-				err := cm.ChangeChannelSubscriptions(context.TODO(), c.ID, c.Subscriptions, false, uid1)
-				cm.P.Wait()
-				assert.NoError(t, err)
-			})
-		}
-	})
+	uid := mustGenerateUUID()
+	for _, tc := range []struct {
+		name string
+		id   uuid.UUID
+		kind model.ChannelType
+		want error
+	}{
+		{"missing", cNotFound, "", ErrChannelNotFound},
+		{"DM", mustGenerateUUID(), model.ChannelTypeDM, ErrInvalidChannel},
+		{"thread", mustGenerateUUID(), model.ChannelTypeThread, ErrInvalidChannel},
+		{"forced", cE, "", ErrForcedNotification},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := mock_repository.NewMockChannelRepository(gomock.NewController(t))
+			cm := newTestUsecase(t, repo)
+			if tc.id == cNotFound {
+				repo.EXPECT().GetChannel(gomock.Any(), tc.id).Return(nil, repository.ErrNotFound)
+			} else if tc.id != cE {
+				repo.EXPECT().GetChannel(gomock.Any(), tc.id).Return(&model.Channel{ID: tc.id, Type: tc.kind}, nil)
+			}
+			require.ErrorIs(t, cm.SetChannelSubscription(t.Context(), uid, tc.id, model.ChannelSubscribeLevelMark), tc.want)
+		})
+	}
+	failure := errors.New("write failed")
+	for _, tc := range []struct {
+		name    string
+		level   model.ChannelSubscribeLevel
+		on, off []uuid.UUID
+		err     error
+	}{
+		{"notify", model.ChannelSubscribeLevelMarkAndNotify, []uuid.UUID{uid}, nil, nil},
+		{"none", model.ChannelSubscribeLevelNone, nil, []uuid.UUID{uid}, nil},
+		{"mark", model.ChannelSubscribeLevelMark, nil, nil, nil},
+		{"failure", model.ChannelSubscribeLevelMark, nil, nil, failure},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := mock_repository.NewMockChannelRepository(gomock.NewController(t))
+			cm := newTestUsecase(t, repo)
+			repo.EXPECT().ChangeChannelSubscription(gomock.Any(), cA, repository.ChangeChannelSubscriptionArgs{Subscription: map[uuid.UUID]model.ChannelSubscribeLevel{uid: tc.level}}).Return(tc.on, tc.off, tc.err)
+			if len(tc.on)+len(tc.off) > 0 {
+				repo.EXPECT().RecordChannelEvent(gomock.Any(), cA, model.ChannelEventSubscribersChanged, model.ChannelEventDetail{"userId": uid, "on": tc.on, "off": tc.off}, gomock.Any()).Return(nil)
+			}
+			require.ErrorIs(t, cm.SetChannelSubscription(t.Context(), uid, cA, tc.level), tc.err)
+			cm.Wait()
+		})
+	}
 }
 
 func TestUsecase_ArchiveChannel(t *testing.T) {
@@ -2583,7 +2541,7 @@ func TestUsecase_GetChannelSubscribers(t *testing.T) {
 		t.Parallel()
 
 		repo := mock_repository.NewMockChannelRepository(gomock.NewController(t))
-		cm := initCM(t, repo)
+		cm := newTestUsecase(t, repo)
 		id := mustGenerateUUID()
 
 		repo.EXPECT().GetChannelSubscriptions(gomock.Any(), repository.ChannelSubscriptionQuery{}.SetChannel(cA).SetLevel(model.ChannelSubscribeLevelMarkAndNotify)).Return([]*model.UserSubscribeChannel{{UserID: id}}, nil)
@@ -2597,7 +2555,7 @@ func TestUsecase_GetChannelSubscribers(t *testing.T) {
 		t.Parallel()
 
 		repo := mock_repository.NewMockChannelRepository(gomock.NewController(t))
-		cm := initCM(t, repo)
+		cm := newTestUsecase(t, repo)
 
 		repo.EXPECT().GetChannelSubscriptions(gomock.Any(), gomock.Any()).Return(nil, nil)
 
@@ -2611,7 +2569,7 @@ func TestUsecase_GetChannelSubscribers(t *testing.T) {
 		t.Parallel()
 
 		repo := mock_repository.NewMockChannelRepository(gomock.NewController(t))
-		cm := initCM(t, repo)
+		cm := newTestUsecase(t, repo)
 		id := mustGenerateUUID()
 
 		repo.EXPECT().GetChannel(gomock.Any(), cEKL).Return(&model.Channel{ID: cEKL, Type: model.ChannelTypeThread}, nil)
@@ -2626,7 +2584,7 @@ func TestUsecase_GetChannelSubscribers(t *testing.T) {
 		t.Parallel()
 
 		repo := mock_repository.NewMockChannelRepository(gomock.NewController(t))
-		cm := initCM(t, repo)
+		cm := newTestUsecase(t, repo)
 
 		repo.EXPECT().GetChannel(gomock.Any(), cNotFound).Return(nil, repository.ErrNotFound)
 
@@ -2638,7 +2596,7 @@ func TestUsecase_GetChannelSubscribers(t *testing.T) {
 		t.Parallel()
 
 		repo := mock_repository.NewMockChannelRepository(gomock.NewController(t))
-		cm := initCM(t, repo)
+		cm := newTestUsecase(t, repo)
 
 		repo.EXPECT().GetChannel(gomock.Any(), cNotFound).Return(&model.Channel{ID: cNotFound, Type: model.ChannelTypeDM}, nil)
 
@@ -2650,7 +2608,7 @@ func TestUsecase_GetChannelSubscribers(t *testing.T) {
 		t.Parallel()
 
 		repo := mock_repository.NewMockChannelRepository(gomock.NewController(t))
-		cm := initCM(t, repo)
+		cm := newTestUsecase(t, repo)
 
 		_, err := cm.GetChannelSubscribers(context.Background(), cE)
 		assert.ErrorIs(t, err, ErrForcedNotification)
@@ -2660,7 +2618,7 @@ func TestUsecase_GetChannelSubscribers(t *testing.T) {
 		t.Parallel()
 
 		repo := mock_repository.NewMockChannelRepository(gomock.NewController(t))
-		cm := initCM(t, repo)
+		cm := newTestUsecase(t, repo)
 		repoErr := errors.New("repository error")
 
 		repo.EXPECT().GetChannelSubscriptions(gomock.Any(), gomock.Any()).Return(nil, repoErr)
@@ -2673,7 +2631,7 @@ func TestUsecase_GetChannelSubscribers(t *testing.T) {
 		t.Parallel()
 
 		repo := mock_repository.NewMockChannelRepository(gomock.NewController(t))
-		cm := initCM(t, repo)
+		cm := newTestUsecase(t, repo)
 		repoErr := errors.New("repository error")
 
 		repo.EXPECT().GetChannel(gomock.Any(), cEKL).Return(&model.Channel{ID: cEKL, Type: model.ChannelTypeThread}, nil)
@@ -2691,7 +2649,7 @@ func TestUsecase_SetChannelSubscribers(t *testing.T) {
 		t.Parallel()
 
 		repo := mock_repository.NewMockChannelRepository(gomock.NewController(t))
-		cm := initCM(t, repo)
+		cm := newTestUsecase(t, repo)
 		added := mustGenerateUUID()
 		removed := mustGenerateUUID()
 		updater := mustGenerateUUID()
@@ -2709,14 +2667,14 @@ func TestUsecase_SetChannelSubscribers(t *testing.T) {
 		t.Parallel()
 
 		repo := mock_repository.NewMockChannelRepository(gomock.NewController(t))
-		cm := initCM(t, repo)
+		cm := newTestUsecase(t, repo)
 		added := mustGenerateUUID()
 		removed := mustGenerateUUID()
 		updater := mustGenerateUUID()
 		args := repository.ChangeChannelSubscriptionArgs{Subscription: map[uuid.UUID]model.ChannelSubscribeLevel{added: model.ChannelSubscribeLevelMarkAndNotify}, KeepOffLevel: true, Replace: true}
 
 		repo.EXPECT().GetChannel(gomock.Any(), cEKL).Return(&model.Channel{ID: cEKL, Type: model.ChannelTypeThread}, nil)
-		repo.EXPECT().ChangeThreadSubscription(gomock.Any(), cEKL, args).Return([]uuid.UUID{added}, []uuid.UUID{removed}, nil)
+		repo.EXPECT().ChangeThreadSubscription(gomock.Any(), cEKL, args).Return([]uuid.UUID{added}, []uuid.UUID{removed}, []uuid.UUID{added, removed}, nil)
 		repo.EXPECT().RecordChannelEvent(gomock.Any(), cEKL, model.ChannelEventSubscribersChanged, model.ChannelEventDetail{"userId": updater, "on": []uuid.UUID{added}, "off": []uuid.UUID{removed}}, gomock.Any()).Return(nil)
 
 		err := cm.SetChannelSubscribers(context.Background(), cEKL, []uuid.UUID{added}, updater)
@@ -2728,7 +2686,7 @@ func TestUsecase_SetChannelSubscribers(t *testing.T) {
 		t.Parallel()
 
 		repo := mock_repository.NewMockChannelRepository(gomock.NewController(t))
-		cm := initCM(t, repo)
+		cm := newTestUsecase(t, repo)
 
 		repo.EXPECT().GetChannel(gomock.Any(), cNotFound).Return(nil, repository.ErrNotFound)
 
@@ -2740,7 +2698,7 @@ func TestUsecase_SetChannelSubscribers(t *testing.T) {
 		t.Parallel()
 
 		repo := mock_repository.NewMockChannelRepository(gomock.NewController(t))
-		cm := initCM(t, repo)
+		cm := newTestUsecase(t, repo)
 
 		repo.EXPECT().GetChannel(gomock.Any(), cNotFound).Return(&model.Channel{ID: cNotFound, Type: model.ChannelTypeDM}, nil)
 
@@ -2752,7 +2710,7 @@ func TestUsecase_SetChannelSubscribers(t *testing.T) {
 		t.Parallel()
 
 		repo := mock_repository.NewMockChannelRepository(gomock.NewController(t))
-		cm := initCM(t, repo)
+		cm := newTestUsecase(t, repo)
 
 		err := cm.SetChannelSubscribers(context.Background(), cE, nil, uuid.Nil)
 		assert.ErrorIs(t, err, ErrForcedNotification)
@@ -2762,11 +2720,11 @@ func TestUsecase_SetChannelSubscribers(t *testing.T) {
 		t.Parallel()
 
 		repo := mock_repository.NewMockChannelRepository(gomock.NewController(t))
-		cm := initCM(t, repo)
+		cm := newTestUsecase(t, repo)
 		repoErr := errors.New("repository error")
 
 		repo.EXPECT().GetChannel(gomock.Any(), cEKL).Return(&model.Channel{ID: cEKL, Type: model.ChannelTypeThread}, nil)
-		repo.EXPECT().ChangeThreadSubscription(gomock.Any(), cEKL, gomock.Any()).Return(nil, nil, repoErr)
+		repo.EXPECT().ChangeThreadSubscription(gomock.Any(), cEKL, gomock.Any()).Return(nil, nil, nil, repoErr)
 
 		err := cm.SetChannelSubscribers(context.Background(), cEKL, nil, uuid.Nil)
 		assert.ErrorIs(t, err, repoErr)
@@ -2780,7 +2738,7 @@ func TestUsecase_EditChannelSubscribers(t *testing.T) {
 		t.Parallel()
 
 		repo := mock_repository.NewMockChannelRepository(gomock.NewController(t))
-		cm := initCM(t, repo)
+		cm := newTestUsecase(t, repo)
 		added := mustGenerateUUID()
 		removed := mustGenerateUUID()
 		unchanged := mustGenerateUUID()
@@ -2799,7 +2757,7 @@ func TestUsecase_EditChannelSubscribers(t *testing.T) {
 		t.Parallel()
 
 		repo := mock_repository.NewMockChannelRepository(gomock.NewController(t))
-		cm := initCM(t, repo)
+		cm := newTestUsecase(t, repo)
 		added := mustGenerateUUID()
 		removed := mustGenerateUUID()
 		unchanged := mustGenerateUUID()
@@ -2807,7 +2765,7 @@ func TestUsecase_EditChannelSubscribers(t *testing.T) {
 		args := repository.ChangeChannelSubscriptionArgs{Subscription: map[uuid.UUID]model.ChannelSubscribeLevel{added: model.ChannelSubscribeLevelMarkAndNotify, removed: model.ChannelSubscribeLevelNone}, KeepOffLevel: true}
 
 		repo.EXPECT().GetChannel(gomock.Any(), cEKL).Return(&model.Channel{ID: cEKL, Type: model.ChannelTypeThread}, nil)
-		repo.EXPECT().ChangeThreadSubscription(gomock.Any(), cEKL, args).Return([]uuid.UUID{added}, []uuid.UUID{removed}, nil)
+		repo.EXPECT().ChangeThreadSubscription(gomock.Any(), cEKL, args).Return([]uuid.UUID{added}, []uuid.UUID{removed}, []uuid.UUID{added, removed}, nil)
 		repo.EXPECT().RecordChannelEvent(gomock.Any(), cEKL, model.ChannelEventSubscribersChanged, model.ChannelEventDetail{"userId": updater, "on": []uuid.UUID{added}, "off": []uuid.UUID{removed}}, gomock.Any()).Return(nil)
 
 		err := cm.EditChannelSubscribers(context.Background(), cEKL, []uuid.UUID{added, unchanged, added}, []uuid.UUID{removed, unchanged, removed}, updater)
@@ -2819,7 +2777,7 @@ func TestUsecase_EditChannelSubscribers(t *testing.T) {
 		t.Parallel()
 
 		repo := mock_repository.NewMockChannelRepository(gomock.NewController(t))
-		cm := initCM(t, repo)
+		cm := newTestUsecase(t, repo)
 
 		repo.EXPECT().GetChannel(gomock.Any(), cNotFound).Return(nil, repository.ErrNotFound)
 
@@ -2831,7 +2789,7 @@ func TestUsecase_EditChannelSubscribers(t *testing.T) {
 		t.Parallel()
 
 		repo := mock_repository.NewMockChannelRepository(gomock.NewController(t))
-		cm := initCM(t, repo)
+		cm := newTestUsecase(t, repo)
 
 		repo.EXPECT().GetChannel(gomock.Any(), cNotFound).Return(&model.Channel{ID: cNotFound, Type: model.ChannelTypeDM}, nil)
 
@@ -2843,7 +2801,7 @@ func TestUsecase_EditChannelSubscribers(t *testing.T) {
 		t.Parallel()
 
 		repo := mock_repository.NewMockChannelRepository(gomock.NewController(t))
-		cm := initCM(t, repo)
+		cm := newTestUsecase(t, repo)
 
 		err := cm.EditChannelSubscribers(context.Background(), cE, nil, nil, uuid.Nil)
 		assert.ErrorIs(t, err, ErrForcedNotification)
@@ -2853,11 +2811,11 @@ func TestUsecase_EditChannelSubscribers(t *testing.T) {
 		t.Parallel()
 
 		repo := mock_repository.NewMockChannelRepository(gomock.NewController(t))
-		cm := initCM(t, repo)
+		cm := newTestUsecase(t, repo)
 		repoErr := errors.New("repository error")
 
 		repo.EXPECT().GetChannel(gomock.Any(), cEKL).Return(&model.Channel{ID: cEKL, Type: model.ChannelTypeThread}, nil)
-		repo.EXPECT().ChangeThreadSubscription(gomock.Any(), cEKL, gomock.Any()).Return(nil, nil, repoErr)
+		repo.EXPECT().ChangeThreadSubscription(gomock.Any(), cEKL, gomock.Any()).Return(nil, nil, nil, repoErr)
 
 		err := cm.EditChannelSubscribers(context.Background(), cEKL, nil, nil, uuid.Nil)
 		assert.ErrorIs(t, err, repoErr)
