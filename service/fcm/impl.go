@@ -100,76 +100,38 @@ func (c *clientImpl) send(targetUserIDs set.UUID, p *Payload, withUnreadCount bo
 			Body:  p.Body,
 		}
 	)
-	if withUnreadCount {
-		for uid, tokens := range tokensMap {
-			unread := c.unreadCounter.Get(uid)
-			data := map[string]string{
-				"type":   p.Type,
-				"title":  p.Title,
-				"body":   p.Body,
-				"path":   p.Path,
-				"tag":    p.Tag,
-				"icon":   p.Icon,
-				"unread": strconv.Itoa(unread),
-			}
-			if p.Image.Valid {
-				data["image"] = p.Image.V
-			}
-			apns := &messaging.APNSConfig{
-				Headers: apnsHeaders,
-				Payload: &messaging.APNSPayload{
-					Aps: &messaging.Aps{
-						Alert:    apnsPayloadApsAlert,
-						Sound:    "default",
-						ThreadID: p.Tag,
-						Badge:    &unread,
-					},
-				},
-			}
-
-			for _, token := range tokens {
-				messages = append(messages, &messaging.Message{
-					Data:    data,
-					Android: defaultAndroidConfig,
-					Webpush: defaultWebpushConfig,
-					APNS:    apns,
-					Token:   token,
-				})
-			}
-		}
-	} else {
+	for uid, tokens := range tokensMap {
 		data := map[string]string{
-			"type":  p.Type,
-			"title": p.Title,
-			"body":  p.Body,
-			"path":  p.Path,
-			"tag":   p.Tag,
-			"icon":  p.Icon,
+			"recipientId": uid.String(),
+			"channelId":   p.ChannelID,
+			"type":        p.Type,
+			"title":       p.Title,
+			"body":        p.Body,
+			"path":        p.Path,
+			"tag":         p.Tag,
+			"icon":        p.Icon,
 		}
 		if p.Image.Valid {
 			data["image"] = p.Image.V
 		}
-		apns := &messaging.APNSConfig{
-			Headers: apnsHeaders,
-			Payload: &messaging.APNSPayload{
-				Aps: &messaging.Aps{
-					Alert:    apnsPayloadApsAlert,
-					Sound:    "default",
-					ThreadID: p.Tag,
-				},
-			},
+
+		aps := &messaging.Aps{Alert: apnsPayloadApsAlert, Sound: "default", ThreadID: p.Tag}
+		if withUnreadCount {
+			unread := c.unreadCounter.Get(uid)
+			data["unread"] = strconv.Itoa(unread)
+			aps.Badge = &unread
 		}
 
-		for _, tokens := range tokensMap {
-			for _, token := range tokens {
-				messages = append(messages, &messaging.Message{
-					Data:    data,
-					Android: defaultAndroidConfig,
-					Webpush: defaultWebpushConfig,
-					APNS:    apns,
-					Token:   token,
-				})
-			}
+		apns := &messaging.APNSConfig{Headers: apnsHeaders, Payload: &messaging.APNSPayload{Aps: aps}}
+
+		for _, token := range tokens {
+			messages = append(messages, &messaging.Message{
+				Data:    data,
+				Android: defaultAndroidConfig,
+				Webpush: defaultWebpushConfig,
+				APNS:    apns,
+				Token:   token,
+			})
 		}
 	}
 

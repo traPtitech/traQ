@@ -2750,11 +2750,19 @@ paths:
           + `updatedAt`: 閲覧状態の更新日時
 
         ### `CHANNEL_SUBSCRIBERS_CHANGED`
-        チャンネルの購読者が変化した。
+        チャンネルの通知対象ユーザーが変化した。
 
-        対象: 該当チャンネルを閲覧しているユーザー
+        対象: 該当チャンネルを閲覧しているユーザー・通知のオンとオフが切り替わったユーザー
 
         + `id`: 変化したチャンネルのId
+
+        ### `MY_SUBSCRIPTION_CHANGED`
+        自分の購読レベルが変化した。「なし」と「未読管理」の間の変更も含む。
+
+        対象: 購読レベルが変化したユーザーの全セッション
+
+        + `type`: 購読設定の種類（`channel`: チャンネルの購読設定）
+        + `id`: 購読レベルが変化したチャンネルのId
 
         ### `MESSAGE_CREATED`
         メッセージが投稿された。
@@ -4959,8 +4967,7 @@ components:
         parentId:
           type: string
           format: uuid
-          description: 親チャンネルUUID
-          nullable: true
+          description: 親チャンネルUUID。ルートチャンネルの場合は `00000000-0000-0000-0000-000000000000` を返します。
         archived:
           type: boolean
           description: チャンネルがアーカイブされているかどうか

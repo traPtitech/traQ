@@ -194,6 +194,12 @@ const (
 	// 		channel_id: uuid.UUID
 	// 		subscriber_ids: []uuid.UUID
 	ChannelSubscribersChanged = "channel.subscribers_changed"
+	// SubscriptionChanged ユーザーの購読レベルが変化した
+	// 	Fields:
+	// 		channel_id: uuid.UUID
+	// 		user_ids: []uuid.UUID
+	// 		type: SubscriptionType
+	SubscriptionChanged = "subscription.changed"
 
 	// StampCreated スタンプが作成された
 	// 	Fields:

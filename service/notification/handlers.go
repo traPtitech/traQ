@@ -38,6 +38,7 @@ var handlerMap = map[string]eventHandler{
 	event.ChannelRead:               channelReadHandler,
 	event.ChannelViewersChanged:     channelViewersChangedHandler,
 	event.ChannelSubscribersChanged: channelSubscribersChangedHandler,
+	event.SubscriptionChanged:       subscriptionChangedHandler,
 	event.UserCreated:               userCreatedHandler,
 	event.UserUpdated:               userUpdatedHandler,
 	event.UserIconUpdated:           userIconUpdatedHandler,
@@ -104,11 +105,14 @@ func messageCreatedHandler(ns *Service, ev hub.Message) {
 		return
 	}
 
+	channelID := chID.String()
 	fcmPayload := &fcm.Payload{
-		Type: "new_message",
-		Icon: fmt.Sprintf("%s/api/v3/public/icon/%s", ns.origin, strings.ReplaceAll(mUser.GetName(), "#", "%23")),
-		Tag:  "c:" + m.ChannelID.String(),
+		Type:      "new_message",
+		ChannelID: channelID,
+		Icon:      fmt.Sprintf("%s/api/v3/public/icon/%s", ns.origin, strings.ReplaceAll(mUser.GetName(), "#", "%23")),
+		Tag:       "c:" + channelID,
 	}
+
 	wsEventType := "MESSAGE_CREATED"
 	wsPayloadNotCited := map[string]interface{}{
 		"id":        m.ID,
@@ -455,6 +459,15 @@ func channelSubscribersChangedHandler(ns *Service, ev hub.Message) {
 			"id": cid,
 		},
 		ws.Or(ws.TargetChannelViewers(cid), ws.TargetUsers(uids...)),
+	)
+}
+
+func subscriptionChangedHandler(ns *Service, ev hub.Message) {
+	p := event.MustPayload[event.SubscriptionChangedPayload](ev.Fields)
+	ns.messageWriter.WriteMessage(
+		"MY_SUBSCRIPTION_CHANGED",
+		map[string]interface{}{"type": p.Type, "id": p.ChannelID},
+		ws.TargetUserSets(set.UUIDSetFromArray(p.UserIDs)),
 	)
 }
 

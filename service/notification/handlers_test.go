@@ -435,6 +435,7 @@ func TestMessageCreatedNotification(t *testing.T) {
 			require.Len(t, sends, 1)
 			assert.ElementsMatch(t, []uuid.UUID{notifyUserID}, sends[0].targets.Array())
 			assert.Equal(t, "new_message", sends[0].payload.Type)
+			assert.Equal(t, chID.String(), sends[0].payload.ChannelID)
 			assert.Equal(t, "#general", sends[0].payload.Title)
 			assert.Equal(t, "/channels/general", sends[0].payload.Path)
 			assert.Equal(t, "Author: hello", sends[0].payload.Body)
@@ -493,6 +494,8 @@ func TestMessageCreatedNotification(t *testing.T) {
 			sends := fcmClient.snapshot()
 			require.Len(t, sends, 1)
 			assert.ElementsMatch(t, []uuid.UUID{peerID}, sends[0].targets.Array())
+			assert.Equal(t, chID.String(), sends[0].payload.ChannelID)
+			assert.Equal(t, "c:"+chID.String(), sends[0].payload.Tag)
 			assert.Equal(t, "@Author", sends[0].payload.Title)
 			assert.Equal(t, "/users/author", sends[0].payload.Path)
 			assert.Equal(t, "hi", sends[0].payload.Body)
@@ -841,6 +844,34 @@ func TestChannelSubscribersChangedNotification(t *testing.T) {
 		assert.ElementsMatch(t, []string{"viewer", "subscriber"}, targetKeys(messages[0].target,
 			fakeSession{key: "viewer", userID: newID(), viewing: chID},
 			fakeSession{key: "subscriber", userID: subscriber},
+			fakeSession{key: "other", userID: newID()}))
+	})
+}
+
+// ---- MY_SUBSCRIPTION_CHANGED ----
+
+func TestMySubscriptionChangedNotification(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		chID, first, second := newID(), newID(), newID()
+		h, writer := startService(notificationDeps{})
+		defer h.Close()
+
+		event.Publish(h, event.SubscriptionChangedPayload{
+			ChannelID: chID,
+			UserIDs:   []uuid.UUID{first, second},
+			Type:      event.SubscriptionTypeChannel,
+		})
+		synctest.Wait()
+
+		messages := writer.snapshot()
+		require.Len(t, messages, 1)
+		assert.Equal(t, "MY_SUBSCRIPTION_CHANGED", messages[0].typeName)
+		assert.JSONEq(t, `{"type":"channel","id":"`+chID.String()+`"}`, messages[0].body)
+		assert.ElementsMatch(t, []string{"desktop", "mobile", "second"}, targetKeys(messages[0].target,
+			fakeSession{key: "desktop", userID: first, viewing: chID},
+			fakeSession{key: "mobile", userID: first, viewing: newID()},
+			fakeSession{key: "second", userID: second},
+			fakeSession{key: "viewer", userID: newID(), viewing: chID},
 			fakeSession{key: "other", userID: newID()}))
 	})
 }
