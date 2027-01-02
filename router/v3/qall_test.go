@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"io"
+	"mime/multipart"
 	"net/http"
+	"net/textproto"
 	"strings"
 	"testing"
 
@@ -96,6 +99,35 @@ func silentWav(t *testing.T, seconds int) []byte {
 	write(uint32(dataSize))
 	buf.Write(make([]byte, dataSize))
 	return buf.Bytes()
+}
+
+func TestSoundboardContentType(t *testing.T) {
+	t.Parallel()
+
+	ogg := "OggS\x00" + strings.Repeat("\x00", 30)
+	for name, tt := range map[string]struct{ header, filename, data, want string }{
+		"ogg in the header":       {"application/ogg", "sound.ogg", ogg, "audio/ogg"},
+		"ogg with its codecs":     {"application/ogg; codecs=vorbis", "sound.ogg", ogg, "audio/ogg"},
+		"ogg in the data":         {"application/octet-stream", "sound", ogg, "audio/ogg"},
+		"wav in the header":       {"audio/wave", "sound.wav", "", "audio/wav"},
+		"wav in the data":         {"", "sound", "RIFF\x00\x00\x00\x00WAVEfmt ", "audio/wav"},
+		"extension":               {"application/octet-stream", "sound.MP3", "", "audio/mpeg"},
+		"others stay as they are": {"audio/flac", "sound.flac", "", "audio/flac"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			src := struct {
+				*strings.Reader
+				io.Closer
+			}{Reader: strings.NewReader(tt.data)}
+			got, err := soundboardContentType(src, &multipart.FileHeader{
+				Filename: tt.filename,
+				Header:   textproto.MIMEHeader{"Content-Type": {tt.header}},
+			})
+			require.NoError(t, err)
+			require.Equal(t, tt.want, got)
+		})
+	}
 }
 
 func TestHandlers_CreateSoundboardItem(t *testing.T) {
@@ -233,7 +265,7 @@ func TestHandlers_PlaySoundboardItem(t *testing.T) {
 		CreatorID: user.GetID(),
 	}))
 
-	roomID := uuid.Must(uuid.NewV4())
+	roomID := env.CreateChannel(t, rand).ID
 	env.QallRepo.AddRoomState(qall.RoomWithParticipants{RoomID: roomID, Participants: []qall.Participant{}})
 	env.QallRepo.AddParticipantToRoomState(
 		&livekit.Room{Name: roomID.String()},
@@ -253,15 +285,6 @@ func TestHandlers_PlaySoundboardItem(t *testing.T) {
 			Status(http.StatusBadRequest)
 	})
 
-	t.Run("not found (unknown sound)", func(t *testing.T) {
-		t.Parallel()
-		env.R(t).POST(path).
-			WithCookie(session.CookieName, s).
-			WithJSON(map[string]string{"soundId": uuid.Must(uuid.NewV7()).String(), "roomName": roomID.String()}).
-			Expect().
-			Status(http.StatusNotFound)
-	})
-
 	t.Run("forbidden (not a participant)", func(t *testing.T) {
 		t.Parallel()
 		env.R(t).POST(path).
@@ -271,14 +294,16 @@ func TestHandlers_PlaySoundboardItem(t *testing.T) {
 			Status(http.StatusForbidden)
 	})
 
+	// 参加者だと確かめた後に、音声がないと分かる
 	for _, field := range []string{"roomName", "roomId"} {
-		t.Run("accepts "+field, func(t *testing.T) {
+		t.Run("not found (unknown sound, "+field+")", func(t *testing.T) {
 			t.Parallel()
 			env.R(t).POST(path).
 				WithCookie(session.CookieName, s).
-				WithJSON(map[string]string{"soundId": soundID.String(), field: roomID.String()}).
+				WithJSON(map[string]string{"soundId": uuid.Must(uuid.NewV7()).String(), field: roomID.String()}).
 				Expect().
-				Status(http.StatusInternalServerError)
+				Status(http.StatusNotFound).
+				JSON().Object().Value("message").IsEqual("sound not found")
 		})
 	}
 }
@@ -288,21 +313,18 @@ func TestHandlers_PlaySoundboardItem_KnownOnlyToLiveKit(t *testing.T) {
 
 	env := Setup(t, common1)
 	user := env.CreateUser(t, rand)
-	soundID := uuid.Must(uuid.NewV7())
-	require.NoError(t, env.Repository.CreateSoundboardItem(context.TODO(), repository.CreateSoundboardItemArgs{
-		SoundID:   soundID,
-		SoundName: "play",
-		CreatorID: user.GetID(),
-	}))
 
-	for state, status := range map[livekit.ParticipantInfo_State]int{
-		livekit.ParticipantInfo_JOINED: http.StatusForbidden,
-		// 参加者として扱われるが、テスト用のストレージは音声のURLを作れない
-		livekit.ParticipantInfo_ACTIVE: http.StatusInternalServerError,
+	for state, want := range map[livekit.ParticipantInfo_State]struct {
+		status  int
+		message string
+	}{
+		livekit.ParticipantInfo_JOINED: {http.StatusForbidden, "you are not a participant of the room"},
+		// 参加者だと確かめた後に、音声がないと分かる
+		livekit.ParticipantInfo_ACTIVE: {http.StatusNotFound, "sound not found"},
 	} {
 		t.Run(state.String(), func(t *testing.T) {
 			t.Parallel()
-			roomID := uuid.Must(uuid.NewV4())
+			roomID := env.CreateChannel(t, rand).ID
 			env.LiveKit.addRoom(roomID.String(), "", &livekit.ParticipantInfo{
 				Identity: user.GetID().String() + "_" + uuid.Must(uuid.NewV7()).String(),
 				Name:     user.GetID().String(),
@@ -310,9 +332,10 @@ func TestHandlers_PlaySoundboardItem_KnownOnlyToLiveKit(t *testing.T) {
 			})
 			env.R(t).POST("/api/v3/qall/soundboard/play").
 				WithCookie(session.CookieName, env.S(t, user.GetID())).
-				WithJSON(map[string]string{"soundId": soundID.String(), "roomId": roomID.String()}).
+				WithJSON(map[string]string{"soundId": uuid.Must(uuid.NewV7()).String(), "roomId": roomID.String()}).
 				Expect().
-				Status(status)
+				Status(want.status).
+				JSON().Object().Value("message").IsEqual(want.message)
 		})
 	}
 }
@@ -331,7 +354,7 @@ func TestHandlers_PlaySoundboardItem_NameOfAnotherUser(t *testing.T) {
 	for name, known := range map[string]bool{"known to traQ": true, "known only to LiveKit": false} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			roomID := uuid.Must(uuid.NewV4())
+			roomID := env.CreateChannel(t, rand).ID
 			env.LiveKit.addRoom(roomID.String(), "", info)
 			if known {
 				env.QallRepo.AddParticipantToRoomState(&livekit.Room{Name: roomID.String()}, info)

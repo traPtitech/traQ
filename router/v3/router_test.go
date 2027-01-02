@@ -129,7 +129,7 @@ func TestMain(m *testing.M) {
 		var liveKitServer *httptest.Server
 		env.LiveKit, liveKitServer = newFakeLiveKit()
 		env.liveKitServer = liveKitServer
-		env.QallRepo = qall.NewRoomStateManager(liveKitServer.URL, "key", "secret-secret-secret-secret-secret", nil)
+		env.QallRepo = qall.NewRoomStateManager(liveKitServer.URL, "key", "secret-secret-secret-secret-secret", nil, env.CM)
 
 		// テスト用サーバー作成
 		e := echo.New()

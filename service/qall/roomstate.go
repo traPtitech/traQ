@@ -33,6 +33,9 @@ type Participant struct {
 
 	// Name 表示名
 	Name string `json:"name"`
+
+	// SID LiveKitへの接続ごとに変わるID
+	SID string `json:"-"`
 }
 
 // RoomWithParticipants defines model for RoomWithParticipants.

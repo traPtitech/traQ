@@ -611,8 +611,8 @@ func provideRouterConfig(c *Config) *router.Config {
 	}
 }
 
-func provideQallRoomStateManager(c *Config, h *hub.Hub) qall.RoomStateManager {
-	return qall.NewRoomStateManager(c.LiveKit.Host, c.LiveKit.APIKey, c.LiveKit.APISecret, h)
+func provideQallRoomStateManager(c *Config, h *hub.Hub, cm channel.Manager) qall.RoomStateManager {
+	return qall.NewRoomStateManager(c.LiveKit.Host, c.LiveKit.APIKey, c.LiveKit.APISecret, h, cm)
 }
 
 func provideQallSoundboard(repo repository.Repository, fs storage.FileStorage, logger *zap.Logger, h *hub.Hub) (qall.Soundboard, error) {

@@ -9,20 +9,27 @@ import (
 	"time"
 
 	"github.com/gofrs/uuid"
+	"github.com/golang/mock/gomock"
 	"github.com/leandro-lugaresi/hub"
 	"github.com/livekit/protocol/livekit"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/traPtitech/traQ/event"
+	"github.com/traPtitech/traQ/service/channel"
+	"github.com/traPtitech/traQ/service/channel/mock_channel"
 )
+
+type everyChannel struct{ channel.Manager }
+
+func (everyChannel) IsPublicChannel(context.Context, uuid.UUID) bool { return true }
 
 func connected(identity, name string) *livekit.ParticipantInfo {
 	return &livekit.ParticipantInfo{Identity: identity, Name: name, State: livekit.ParticipantInfo_ACTIVE}
 }
 
 func newTestRepository() *Repository {
-	return NewRoomStateManager("", "", "", nil).(*Repository)
+	return NewRoomStateManager("", "", "", nil, everyChannel{}).(*Repository)
 }
 
 func TestParseMetadata(t *testing.T) {
@@ -70,8 +77,9 @@ func TestRepository_AddParticipantToRoomState_Merge(t *testing.T) {
 	t.Run("does not duplicate the same identity", func(t *testing.T) {
 		t.Parallel()
 		r := newTestRepository()
-		r.AddParticipantToRoomState(room, &livekit.ParticipantInfo{Identity: "a", Name: "a"})
+		r.AddParticipantToRoomState(room, &livekit.ParticipantInfo{Sid: "PA_1", Identity: "a", Name: "a"})
 		r.AddParticipantToRoomState(room, &livekit.ParticipantInfo{
+			Sid:        "PA_2",
 			Identity:   "a",
 			Name:       "a",
 			Permission: &livekit.ParticipantPermission{CanPublish: true},
@@ -81,6 +89,24 @@ func TestRepository_AddParticipantToRoomState_Merge(t *testing.T) {
 		require.NotNil(t, state)
 		require.Len(t, state.Participants, 1)
 		assert.True(t, state.Participants[0].CanPublish)
+	})
+
+	t.Run("keeps the permission changed after the join when the event is sent again", func(t *testing.T) {
+		t.Parallel()
+		r := newTestRepository()
+		joined := &livekit.ParticipantInfo{
+			Sid:        "PA_1",
+			Identity:   "a",
+			Permission: &livekit.ParticipantPermission{CanPublish: true},
+		}
+		r.AddParticipantToRoomState(room, joined)
+		r.UpdateParticipantCanPublish(roomID.String(), "a", false)
+		r.AddParticipantToRoomState(room, joined)
+
+		state := r.GetRoomState(roomID.String())
+		require.NotNil(t, state)
+		require.Len(t, state.Participants, 1)
+		assert.False(t, state.Participants[0].CanPublish)
 	})
 
 	t.Run("ignores rooms that are not channel ids", func(t *testing.T) {
@@ -172,7 +198,7 @@ func TestRepository_PublishesOutsideTheLock(t *testing.T) {
 
 	h := hub.New()
 	sub := h.Subscribe(0, event.QallRoomStateChanged)
-	r := NewRoomStateManager("", "", "", h).(*Repository)
+	r := NewRoomStateManager("", "", "", h, everyChannel{}).(*Repository)
 
 	added := make(chan struct{})
 	go func() {
@@ -209,7 +235,7 @@ func TestRepository_PublishesInTheOrderOfTheChanges(t *testing.T) {
 	const rooms = 200
 	h := hub.New()
 	sub := h.Subscribe(rooms, event.QallRoomStateChanged)
-	r := NewRoomStateManager("", "", "", h).(*Repository)
+	r := NewRoomStateManager("", "", "", h, everyChannel{}).(*Repository)
 
 	var wg sync.WaitGroup
 	for range rooms {
@@ -239,7 +265,7 @@ func TestRepository_InitializeRoomStateMergesKnownRooms(t *testing.T) {
 	server := httptest.NewServer(livekit.NewRoomServiceServer(fake))
 	t.Cleanup(server.Close)
 
-	r := NewRoomStateManager(server.URL, "key", "secret-secret-secret-secret-secret", nil).(*Repository)
+	r := NewRoomStateManager(server.URL, "key", "secret-secret-secret-secret-secret", nil, everyChannel{}).(*Repository)
 	r.AddParticipantToRoomState(&livekit.Room{Name: known.String()}, &livekit.ParticipantInfo{Identity: "current", Name: "current"})
 
 	require.NoError(t, r.InitializeRoomState(context.Background()))
@@ -290,7 +316,7 @@ func TestRepository_InitializeRoomStateSkipsRemovalsDuringTheLoad(t *testing.T) 
 	server := httptest.NewServer(livekit.NewRoomServiceServer(fake))
 	t.Cleanup(server.Close)
 
-	r := NewRoomStateManager(server.URL, "key", "secret-secret-secret-secret-secret", nil).(*Repository)
+	r := NewRoomStateManager(server.URL, "key", "secret-secret-secret-secret-secret", nil, everyChannel{}).(*Repository)
 	fake.onListParticipants = func(string) {
 		r.RemoveRoomState(ended.String())
 		r.RemoveParticipant(active.String(), "left")
@@ -319,7 +345,7 @@ func TestRepository_LoadsOnlyConnectedParticipants(t *testing.T) {
 	}}
 	server := httptest.NewServer(livekit.NewRoomServiceServer(fake))
 	t.Cleanup(server.Close)
-	r := NewRoomStateManager(server.URL, "key", "secret-secret-secret-secret-secret", nil).(*Repository)
+	r := NewRoomStateManager(server.URL, "key", "secret-secret-secret-secret-secret", nil, everyChannel{}).(*Repository)
 
 	require.NoError(t, r.InitializeRoomState(context.Background()))
 
@@ -370,12 +396,50 @@ func TestRepository_IgnoresRoomsWithAnotherSpellingOfTheID(t *testing.T) {
 		}}
 		server := httptest.NewServer(livekit.NewRoomServiceServer(fake))
 		t.Cleanup(server.Close)
-		r := NewRoomStateManager(server.URL, "key", "secret-secret-secret-secret-secret", nil).(*Repository)
+		r := NewRoomStateManager(server.URL, "key", "secret-secret-secret-secret-secret", nil, everyChannel{}).(*Repository)
 		fake.onListParticipants = func(string) { r.RemoveRoomState(upper) }
 
 		require.NoError(t, r.InitializeRoomState(context.Background()))
 
 		assert.Len(t, r.GetState(), 1)
 		assert.Equal(t, []string{"a"}, identities(r))
+	})
+}
+
+func TestRepository_IgnoresRoomsThatAreNotPublicChannels(t *testing.T) {
+	t.Parallel()
+
+	own := uuid.Must(uuid.NewV4())
+	other := uuid.Must(uuid.NewV4())
+	fake := &fakeRoomService{rooms: map[string][]*livekit.ParticipantInfo{
+		own.String():   {connected("a", "a")},
+		other.String(): {connected("b", "b")},
+	}}
+	server := httptest.NewServer(livekit.NewRoomServiceServer(fake))
+	t.Cleanup(server.Close)
+	cm := mock_channel.NewMockManager(gomock.NewController(t))
+	cm.EXPECT().IsPublicChannel(gomock.Any(), own).Return(true).AnyTimes()
+	cm.EXPECT().IsPublicChannel(gomock.Any(), other).Return(false).AnyTimes()
+	rooms := func(r RoomStateManager) []uuid.UUID {
+		ids := []uuid.UUID{}
+		for _, room := range r.GetState() {
+			ids = append(ids, room.RoomID)
+		}
+		return ids
+	}
+
+	t.Run("loading", func(t *testing.T) {
+		t.Parallel()
+		r := NewRoomStateManager(server.URL, "key", "secret-secret-secret-secret-secret", nil, cm)
+		require.NoError(t, r.InitializeRoomState(context.Background()))
+		assert.Equal(t, []uuid.UUID{own}, rooms(r))
+	})
+
+	t.Run("events", func(t *testing.T) {
+		t.Parallel()
+		r := NewRoomStateManager("", "", "", nil, cm)
+		r.AddParticipantToRoomState(&livekit.Room{Name: other.String()}, connected("b", "b"))
+		r.AddParticipantToRoomState(&livekit.Room{Name: own.String()}, connected("a", "a"))
+		assert.Equal(t, []uuid.UUID{own}, rooms(r))
 	})
 }

@@ -104,10 +104,21 @@ var soundboardExtensionTypes = map[string]string{
 	".oga":  "audio/ogg",
 }
 
+func normalizeSoundboardType(mimeType string) string {
+	switch mimeType {
+	case "audio/wave":
+		return "audio/wav"
+	case "application/ogg":
+		return "audio/ogg"
+	default:
+		return mimeType
+	}
+}
+
 func soundboardContentType(src multipart.File, header *multipart.FileHeader) (string, error) {
 	if mimeType, _, err := mime.ParseMediaType(header.Header.Get(echo.HeaderContentType)); err == nil &&
 		mimeType != "" && mimeType != echo.MIMEOctetStream {
-		return mimeType, nil
+		return normalizeSoundboardType(mimeType), nil
 	}
 	if mimeType, ok := soundboardExtensionTypes[strings.ToLower(filepath.Ext(header.Filename))]; ok {
 		return mimeType, nil
@@ -121,14 +132,7 @@ func soundboardContentType(src multipart.File, header *multipart.FileHeader) (st
 	if _, err := src.Seek(0, io.SeekStart); err != nil {
 		return "", err
 	}
-	switch detected := http.DetectContentType(head[:n]); detected {
-	case "audio/wave":
-		return "audio/wav", nil
-	case "application/ogg":
-		return "audio/ogg", nil
-	default:
-		return detected, nil
-	}
+	return normalizeSoundboardType(http.DetectContentType(head[:n])), nil
 }
 
 // CreateSoundboardItem POST /qall/soundboard
