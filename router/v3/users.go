@@ -15,15 +15,16 @@ import (
 	"github.com/skip2/go-qrcode"
 
 	"github.com/traPtitech/traQ/model"
-	"github.com/traPtitech/traQ/repository"
 	"github.com/traPtitech/traQ/router/consts"
 	"github.com/traPtitech/traQ/router/extension"
 	"github.com/traPtitech/traQ/router/extension/herror"
 	"github.com/traPtitech/traQ/router/utils"
 	"github.com/traPtitech/traQ/service/channel"
+	"github.com/traPtitech/traQ/service/fcm"
 	"github.com/traPtitech/traQ/service/file"
 	"github.com/traPtitech/traQ/service/oidc"
 	"github.com/traPtitech/traQ/service/rbac/role"
+	userservice "github.com/traPtitech/traQ/service/user"
 	jwt2 "github.com/traPtitech/traQ/utils/jwt"
 	"github.com/traPtitech/traQ/utils/optional"
 	"github.com/traPtitech/traQ/utils/validator"
@@ -31,19 +32,13 @@ import (
 
 // GetUsers GET /users
 func (h *Handlers) GetUsers(c *echo.Context) error {
-	q := repository.UsersQuery{}
-
-	if isTrue(c.QueryParam("include-suspended")) && len(c.QueryParam("name")) > 0 {
+	name := c.QueryParam("name")
+	includeSuspended := isTrue(c.QueryParam("include-suspended"))
+	if includeSuspended && name != "" {
 		return herror.BadRequest("include-suspended and name cannot be specified at the same time")
 	}
 
-	if len(c.QueryParam("name")) > 0 {
-		q = q.NameOf(c.QueryParam("name"))
-	} else if !isTrue(c.QueryParam("include-suspended")) {
-		q = q.Active()
-	}
-
-	users, err := h.Repo.GetUsers(c.Request().Context(), q)
+	users, err := h.Users.List(c.Request().Context(), name, includeSuspended)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -75,10 +70,10 @@ func (h *Handlers) CreateUser(c *echo.Context) error {
 		return herror.InternalServerError(err)
 	}
 
-	user, err := h.Repo.CreateUser(c.Request().Context(), repository.CreateUserArgs{Name: req.Name, Password: req.Password.ValueOrZero(), Role: role.User, IconFileID: iconFileID})
+	user, err := h.Users.Create(c.Request().Context(), userservice.CreateArgs{Name: req.Name, Password: req.Password.ValueOrZero(), Role: role.User, IconFileID: iconFileID})
 	if err != nil {
 		switch err {
-		case repository.ErrAlreadyExists:
+		case userservice.ErrAlreadyExists:
 			return herror.Conflict("name conflicts")
 		default:
 			return herror.InternalServerError(err)
@@ -92,12 +87,12 @@ func (h *Handlers) CreateUser(c *echo.Context) error {
 func (h *Handlers) GetMe(c *echo.Context) error {
 	me := getRequestUser(c)
 
-	tags, err := h.Repo.GetUserTagsByUserID(c.Request().Context(), me.GetID())
+	tags, err := h.Tags.ListByUser(c.Request().Context(), me.GetID())
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
 
-	groups, err := h.Repo.GetUserBelongingGroupIDs(c.Request().Context(), me.GetID())
+	groups, err := h.UserGroups.ListIDsByUser(c.Request().Context(), me.GetID())
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -166,19 +161,19 @@ func (h *Handlers) EditMe(c *echo.Context) error {
 	if req.HomeChannel.Valid {
 		if req.HomeChannel.V != uuid.Nil {
 			// チャンネル存在確認
-			if !h.ChannelUsecase.PublicChannelTree(ctx).IsChannelPresent(req.HomeChannel.V) {
+			if !h.ChannelUsecase.IsPublicChannel(ctx, req.HomeChannel.V) {
 				return herror.BadRequest("invalid homeChannel")
 			}
 		}
 	}
 
-	args := repository.UpdateUserArgs{
+	args := userservice.UpdateArgs{
 		DisplayName: req.DisplayName,
 		TwitterID:   req.TwitterID,
 		Bio:         req.Bio,
 		HomeChannel: req.HomeChannel,
 	}
-	if err := h.Repo.UpdateUser(c.Request().Context(), userID, args); err != nil {
+	if err := h.Users.Update(c.Request().Context(), userID, args); err != nil {
 		return herror.InternalServerError(err)
 	}
 
@@ -212,7 +207,7 @@ func (h *Handlers) PutMyPassword(c *echo.Context) error {
 		return herror.Unauthorized("password is wrong")
 	}
 
-	return utils.ChangeUserPassword(c, h.Repo, h.SessStore, user.GetID(), req.NewPassword)
+	return utils.ChangeUserPassword(c, h.Users, user.GetID(), req.NewPassword)
 }
 
 // GetMyQRCode GET /users/me/qr-code
@@ -253,7 +248,7 @@ func (h *Handlers) GetUserIcon(c *echo.Context) error {
 
 // ChangeUserIcon PUT /users/:userID/icon
 func (h *Handlers) ChangeUserIcon(c *echo.Context) error {
-	return utils.ChangeUserIcon(h.Imaging, c, h.Repo, h.FileUsecase, getParamAsUUID(c, consts.ParamUserID))
+	return utils.ChangeUserIcon(h.Imaging, c, h.Users, h.FileUsecase, getParamAsUUID(c, consts.ParamUserID))
 }
 
 // GetMyIcon GET /users/me/icon
@@ -263,7 +258,7 @@ func (h *Handlers) GetMyIcon(c *echo.Context) error {
 
 // ChangeMyIcon PUT /users/me/icon
 func (h *Handlers) ChangeMyIcon(c *echo.Context) error {
-	return utils.ChangeUserIcon(h.Imaging, c, h.Repo, h.FileUsecase, getRequestUserID(c))
+	return utils.ChangeUserIcon(h.Imaging, c, h.Users, h.FileUsecase, getRequestUserID(c))
 }
 
 // GetMyStampHistoryRequest GET /users/me/stamp-history リクエストクエリ
@@ -288,7 +283,7 @@ func (h *Handlers) GetMyStampHistory(c *echo.Context) error {
 	}
 
 	userID := getRequestUserID(c)
-	history, err := h.Repo.GetUserStampHistory(c.Request().Context(), userID, req.Limit)
+	history, err := h.StampUsecase.History(c.Request().Context(), userID, req.Limit)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -318,7 +313,7 @@ func (h *Handlers) GetMyStampRecommendations(c *echo.Context) error {
 	}
 
 	userID := getRequestUserID(c)
-	recommendations, err := h.Repo.GetUserStampRecommendations(c.Request().Context(), userID, *req.Limit)
+	recommendations, err := h.StampUsecase.Recommendations(c.Request().Context(), userID, *req.Limit)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -345,13 +340,11 @@ func (h *Handlers) PostMyFCMDevice(c *echo.Context) error {
 	}
 
 	userID := getRequestUserID(c)
-	if err := h.Repo.RegisterDevice(c.Request().Context(), userID, req.Token); err != nil {
-		switch {
-		case repository.IsArgError(err):
+	if err := h.FCMDevices.RegisterDevice(c.Request().Context(), userID, req.Token); err != nil {
+		if _, ok := errors.AsType[*fcm.InvalidTokenError](err); ok {
 			return herror.BadRequest(err)
-		default:
-			return herror.InternalServerError(err)
 		}
+		return herror.InternalServerError(err)
 	}
 
 	return c.NoContent(http.StatusNoContent)
@@ -374,19 +367,19 @@ func (h *Handlers) ChangeUserPassword(c *echo.Context) error {
 	if err := bindAndValidate(c, &req); err != nil {
 		return err
 	}
-	return utils.ChangeUserPassword(c, h.Repo, h.SessStore, getParamAsUUID(c, consts.ParamUserID), req.NewPassword)
+	return utils.ChangeUserPassword(c, h.Users, getParamAsUUID(c, consts.ParamUserID), req.NewPassword)
 }
 
 // GetUser GET /users/:userID
 func (h *Handlers) GetUser(c *echo.Context) error {
 	user := getParamUser(c)
 
-	tags, err := h.Repo.GetUserTagsByUserID(c.Request().Context(), user.GetID())
+	tags, err := h.Tags.ListByUser(c.Request().Context(), user.GetID())
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
 
-	groups, err := h.Repo.GetUserBelongingGroupIDs(c.Request().Context(), user.GetID())
+	groups, err := h.UserGroups.ListIDsByUser(c.Request().Context(), user.GetID())
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -420,39 +413,25 @@ func (h *Handlers) EditUser(c *echo.Context) error {
 		return err
 	}
 
-	args := repository.UpdateUserArgs{
+	args := userservice.UpdateArgs{
 		DisplayName: req.DisplayName,
 		TwitterID:   req.TwitterID,
 		Role:        req.Role,
 	}
-	var deactivate bool
+
 	if req.State.Valid {
 		args.UserState = optional.From(model.UserAccountStatus(req.State.V))
-		deactivate = req.State.V == model.UserAccountStatusDeactivated.Int()
 	}
 
-	if err := h.Repo.UpdateUser(c.Request().Context(), userID, args); err != nil {
+	if err := h.Users.Update(c.Request().Context(), userID, args); err != nil {
 		return herror.InternalServerError(err)
 	}
-	// 凍結の際
-	if deactivate {
-		// 1. 有効なセッションを削除
-		if err := h.SessStore.RevokeSessionsByUserID(c.Request().Context(), userID); err != nil {
-			return herror.InternalServerError(err)
-		}
-		// 2. 未読を削除（重いので一時的にコメントアウトしている; Hubのイベント経由などで非同期処理にすべき）
-		// （DeleteUnreadsByUserIDなんてメソッドは無いので生やすこと）
-		// 	if err := h.Repo.DeleteUnreadsByUserID(userID); err != nil {
-		// 		return herror.InternalServerError(err)
-		// 	}
-	}
-
 	return c.NoContent(http.StatusNoContent)
 }
 
 // GetMyChannelSubscriptions GET /users/me/subscriptions
 func (h *Handlers) GetMyChannelSubscriptions(c *echo.Context) error {
-	subscriptions, err := h.Repo.GetChannelSubscriptions(c.Request().Context(), repository.ChannelSubscriptionQuery{}.SetUser(getRequestUserID(c)))
+	subscriptions, err := h.ChannelUsecase.GetChannelSubscriptions(c.Request().Context(), getRequestUserID(c))
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -491,19 +470,11 @@ func (h *Handlers) SetChannelSubscribeLevel(c *echo.Context) error {
 		return err
 	}
 
-	ch, err := h.ChannelUsecase.GetChannel(ctx, channelID)
-	if err != nil {
-		if err == channel.ErrChannelNotFound {
+	if err := h.ChannelUsecase.SetChannelSubscription(ctx, getRequestUserID(c), channelID, model.ChannelSubscribeLevel(req.Level.V)); err != nil {
+		switch {
+		case errors.Is(err, channel.ErrChannelNotFound):
 			return herror.NotFound()
-		}
-		return herror.InternalServerError(err)
-	}
-
-	if err := h.ChannelUsecase.ChangeChannelSubscriptions(ctx, ch.ID, map[uuid.UUID]model.ChannelSubscribeLevel{getRequestUserID(c): model.ChannelSubscribeLevel(req.Level.V)}, false, getRequestUserID(c)); err != nil {
-		switch err {
-		case channel.ErrInvalidChannel:
-			return herror.Forbidden("the channel's subscriptions is not configurable")
-		case channel.ErrForcedNotification:
+		case errors.Is(err, channel.ErrInvalidChannel), errors.Is(err, channel.ErrForcedNotification):
 			return herror.Forbidden("the channel's subscriptions is not configurable")
 		default:
 			return herror.InternalServerError(err)
@@ -514,7 +485,7 @@ func (h *Handlers) SetChannelSubscribeLevel(c *echo.Context) error {
 
 // GetMyThreadSubscriptionDefaults GET /users/me/thread-subscription-defaults
 func (h *Handlers) GetMyThreadSubscriptionDefaults(c *echo.Context) error {
-	settings, err := h.Repo.GetThreadSubscriptionDefaults(c.Request().Context(), getRequestUserID(c))
+	settings, err := h.ChannelUsecase.GetThreadSubscriptionDefaults(c.Request().Context(), getRequestUserID(c))
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -539,7 +510,7 @@ type threadSubscriptionResponse struct {
 
 // GetMyThreadSubscriptions GET /users/me/thread-subscriptions
 func (h *Handlers) GetMyThreadSubscriptions(c *echo.Context) error {
-	settings, err := h.Repo.GetThreadSubscriptions(c.Request().Context(), getRequestUserID(c))
+	settings, err := h.ChannelUsecase.GetThreadSubscriptions(c.Request().Context(), getRequestUserID(c))
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -566,21 +537,12 @@ func (r PutThreadSubscriptionDefaultRequest) Validate() error {
 
 // GetMyThreadSubscription GET /users/me/thread-subscriptions/:channelID
 func (h *Handlers) GetMyThreadSubscription(c *echo.Context) error {
-	ch, err := h.getThreadSubscriptionChannel(c)
+	id := getParamAsUUID(c, consts.ParamChannelID)
+	setting, err := h.ChannelUsecase.GetThreadSubscription(c.Request().Context(), getRequestUserID(c), id)
 	if err != nil {
-		return err
+		return subscriptionError(err, "channel must be thread")
 	}
-
-	setting, err := h.Repo.GetThreadSubscription(c.Request().Context(), getRequestUserID(c), ch.ID)
-	result := threadSubscriptionResponse{ChannelID: ch.ID, Level: model.ChannelSubscribeLevelInherit.Int()}
-	if err != nil {
-		if !errors.Is(err, repository.ErrNotFound) {
-			return herror.InternalServerError(err)
-		}
-	} else {
-		result.Level = setting.Level.Int()
-	}
-
+	result := threadSubscriptionResponse{ChannelID: id, Level: setting.Level.Int()}
 	return extension.ServeJSONWithETag(c, result)
 }
 
@@ -605,20 +567,8 @@ func (h *Handlers) SetMyThreadSubscriptionDefault(c *echo.Context) error {
 		return err
 	}
 
-	ch, err := h.ChannelUsecase.GetChannel(ctx, channelID)
-	if err != nil {
-		if err == channel.ErrChannelNotFound {
-			return herror.NotFound()
-		}
-		return herror.InternalServerError(err)
-	}
-
-	if !ch.IsPublic() {
-		return herror.BadRequest("channel must be public")
-	}
-
-	if err := h.Repo.SetThreadSubscriptionDefault(ctx, getRequestUserID(c), ch.ID, model.ChannelSubscribeLevel(req.Level.V)); err != nil {
-		return herror.InternalServerError(err)
+	if err := h.ChannelUsecase.SetThreadSubscriptionDefault(ctx, getRequestUserID(c), channelID, model.ChannelSubscribeLevel(req.Level.V)); err != nil {
+		return subscriptionError(err, "channel must be public")
 	}
 	return c.NoContent(http.StatusNoContent)
 }
@@ -630,37 +580,28 @@ func (h *Handlers) SetMyThreadSubscription(c *echo.Context) error {
 		return err
 	}
 
-	ch, err := h.getThreadSubscriptionChannel(c)
-	if err != nil {
-		return err
-	}
-
-	if err := h.Repo.SetThreadSubscription(c.Request().Context(), getRequestUserID(c), ch.ID, model.ChannelSubscribeLevel(req.Level.V)); err != nil {
-		return herror.InternalServerError(err)
+	id := getParamAsUUID(c, consts.ParamChannelID)
+	if err := h.ChannelUsecase.SetThreadSubscription(c.Request().Context(), getRequestUserID(c), id, model.ChannelSubscribeLevel(req.Level.V)); err != nil {
+		return subscriptionError(err, "channel must be thread")
 	}
 	return c.NoContent(http.StatusNoContent)
 }
 
-func (h *Handlers) getThreadSubscriptionChannel(c *echo.Context) (*model.Channel, error) {
-	ch, err := h.ChannelUsecase.GetChannel(c.Request().Context(), getParamAsUUID(c, consts.ParamChannelID))
-	if err != nil {
-		if errors.Is(err, channel.ErrChannelNotFound) {
-			return nil, herror.NotFound()
-		}
-		return nil, herror.InternalServerError(err)
+func subscriptionError(err error, invalidType string) error {
+	switch {
+	case errors.Is(err, channel.ErrChannelNotFound):
+		return herror.NotFound()
+	case errors.Is(err, channel.ErrInvalidChannelType):
+		return herror.BadRequest(invalidType)
+	default:
+		return herror.InternalServerError(err)
 	}
-
-	if !ch.IsThread() {
-		return nil, herror.BadRequest("channel must be thread")
-	}
-
-	return ch, nil
 }
 
 // GetUserStats GET /users/me/:userID/stats
 func (h *Handlers) GetUserStats(c *echo.Context) error {
 	userID := getParamAsUUID(c, consts.ParamUserID)
-	stats, err := h.Repo.GetUserStats(c.Request().Context(), userID)
+	stats, err := h.Users.GetStats(c.Request().Context(), userID)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
