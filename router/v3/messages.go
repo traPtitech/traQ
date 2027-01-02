@@ -83,7 +83,7 @@ func (h *Handlers) ReadChannel(c *echo.Context) error {
 	}
 
 	if until.Valid {
-		accessible, err := h.ChannelManager.IsChannelAccessibleToUser(ctx, userID, channelID)
+		accessible, err := h.ChannelUsecase.IsChannelAccessibleToUser(ctx, userID, channelID)
 		if err != nil {
 			return herror.InternalServerError(err)
 		}
@@ -123,7 +123,7 @@ func (h *Handlers) SearchMessages(c *echo.Context) error {
 
 	if q.In.Valid {
 		// ユーザーが該当チャンネルへのアクセス権限があるかを確認
-		ok, err := h.ChannelManager.IsChannelAccessibleToUser(ctx, getRequestUserID(c), q.In.V)
+		ok, err := h.ChannelUsecase.IsChannelAccessibleToUser(ctx, getRequestUserID(c), q.In.V)
 		if err != nil {
 			return herror.InternalServerError(err)
 		}
@@ -167,7 +167,7 @@ func (h *Handlers) QueryMessages(c *echo.Context) error {
 		return err
 	}
 
-	messages, err := h.MessageManager.GetIn(c.Request().Context(), req.MessageIDs, optional.From(getRequestUserID(c)))
+	messages, err := h.MessageUsecase.GetIn(c.Request().Context(), req.MessageIDs, optional.From(getRequestUserID(c)))
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -225,7 +225,7 @@ func (h *Handlers) EditMessage(c *echo.Context) error {
 		req.Content = h.Replacer.Replace(ctx, req.Content)
 	}
 
-	if err := h.MessageManager.Edit(ctx, m.ID, req.Content); err != nil {
+	if err := h.MessageUsecase.Edit(ctx, m.ID, req.Content); err != nil {
 		switch err {
 		case message.ErrChannelArchived:
 			return herror.BadRequest("the channel of this message has been archived")
@@ -287,7 +287,7 @@ func (h *Handlers) DeleteMessage(c *echo.Context) error {
 		}
 	}
 
-	if err := h.MessageManager.Delete(ctx, m.ID); err != nil {
+	if err := h.MessageUsecase.Delete(ctx, m.ID); err != nil {
 		switch err {
 		case message.ErrChannelArchived:
 			return herror.BadRequest("the channel of this message has been archived")
@@ -317,7 +317,7 @@ func (h *Handlers) CreatePin(c *echo.Context) error {
 	if err != nil {
 		return err
 	}
-	p, err := h.MessageManager.Pin(ctx, m.ID, getRequestUserID(c))
+	p, err := h.MessageUsecase.Pin(ctx, m.ID, getRequestUserID(c))
 	if err != nil {
 		switch err {
 		case message.ErrAlreadyExists:
@@ -340,7 +340,7 @@ func (h *Handlers) RemovePin(c *echo.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := h.MessageManager.Unpin(ctx, m.ID, getRequestUserID(c)); err != nil {
+	if err := h.MessageUsecase.Unpin(ctx, m.ID, getRequestUserID(c)); err != nil {
 		switch err {
 		case message.ErrNotFound:
 			return herror.NotFound("pin was not found")
@@ -393,7 +393,7 @@ func (h *Handlers) AddMessageStamp(c *echo.Context) error {
 	stampID := getParamAsUUID(c, consts.ParamStampID)
 
 	// スタンプをメッセージに押す
-	if _, err := h.MessageManager.AddStamps(ctx, m.ID, stampID, userID, req.Count); err != nil {
+	if _, err := h.MessageUsecase.AddStamps(ctx, m.ID, stampID, userID, req.Count); err != nil {
 		switch err {
 		case message.ErrChannelArchived:
 			return herror.BadRequest("the channel of this message has been archived")
@@ -422,7 +422,7 @@ func (h *Handlers) RemoveMessageStamp(c *echo.Context) error {
 	stampID := getParamAsUUID(c, consts.ParamStampID)
 
 	// スタンプをメッセージから削除
-	if err := h.MessageManager.RemoveStamps(ctx, m.ID, stampID, userID, q.UserIDs); err != nil {
+	if err := h.MessageUsecase.RemoveStamps(ctx, m.ID, stampID, userID, q.UserIDs); err != nil {
 		switch err {
 		case message.ErrChannelArchived:
 			return herror.BadRequest("the channel of this message has been archived")
@@ -462,7 +462,7 @@ func (h *Handlers) GetMessages(c *echo.Context) error {
 		return err
 	}
 
-	result, err := h.MessageManager.ListByChannel(ctx, channelID, req.options())
+	result, err := h.MessageUsecase.ListByChannel(ctx, channelID, req.options())
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -490,7 +490,7 @@ func (h *Handlers) PostMessage(c *echo.Context) error {
 		req.Content = h.Replacer.Replace(ctx, req.Content)
 	}
 
-	m, err := h.MessageManager.Create(ctx, ch.ID, userID, req.Content)
+	m, err := h.MessageUsecase.Create(ctx, ch.ID, userID, req.Content)
 	if err != nil {
 		switch err {
 		case message.ErrChannelArchived:
@@ -514,12 +514,12 @@ func (h *Handlers) GetDirectMessages(c *echo.Context) error {
 	}
 
 	// DMチャンネルを取得
-	ch, err := h.ChannelManager.GetDMChannel(ctx, myID, targetID)
+	ch, err := h.ChannelUsecase.GetDMChannel(ctx, myID, targetID)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
 
-	result, err := h.MessageManager.ListByChannel(ctx, ch.ID, req.options())
+	result, err := h.MessageUsecase.ListByChannel(ctx, ch.ID, req.options())
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -547,7 +547,7 @@ func (h *Handlers) PostDirectMessage(c *echo.Context) error {
 		req.Content = h.Replacer.Replace(ctx, req.Content)
 	}
 
-	m, err := h.MessageManager.CreateDM(ctx, myID, targetID, req.Content)
+	m, err := h.MessageUsecase.CreateDM(ctx, myID, targetID, req.Content)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}

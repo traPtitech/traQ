@@ -42,7 +42,7 @@ type ActivityOptions struct {
 	PerChannel bool
 }
 
-type Manager interface {
+type Usecase interface {
 	// InvalidateCache 指定したIDのメッセージのキャッシュを破棄します
 	InvalidateCache(id uuid.UUID)
 	// Get 指定したIDのメッセージを取得します

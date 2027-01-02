@@ -13,8 +13,8 @@ const (
 	DefaultNegativeCacheDuration = 24 * time.Hour
 )
 
-// Service OGPサービス
-type Service interface {
+// Usecase OGPサービス
+type Usecase interface {
 	// Shutdown OGPサービスを停止します
 	Shutdown() error
 

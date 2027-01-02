@@ -24,16 +24,16 @@ const (
 )
 
 // SaveUploadIconImage MultipartFormでアップロードされたアイコン画像ファイルを保存
-func SaveUploadIconImage(p imaging.Processor, c *echo.Context, m file.Manager, name string) (uuid.UUID, error) {
+func SaveUploadIconImage(p imaging.Processor, c *echo.Context, m file.Usecase, name string) (uuid.UUID, error) {
 	return saveUploadImage(p, c, m, name, model.FileTypeIcon, iconMaxFileSize, iconMaxImageSize)
 }
 
 // SaveUploadStampImage MultipartFormでアップロードされたスタンプ画像ファイルを保存
-func SaveUploadStampImage(p imaging.Processor, c *echo.Context, m file.Manager, name string) (uuid.UUID, error) {
+func SaveUploadStampImage(p imaging.Processor, c *echo.Context, m file.Usecase, name string) (uuid.UUID, error) {
 	return saveUploadImage(p, c, m, name, model.FileTypeStamp, stampMaxFileSize, stampMaxImageSize)
 }
 
-func saveUploadImage(p imaging.Processor, c *echo.Context, m file.Manager, name string, fType model.FileType, maxFileSize int64, maxImageSize int) (uuid.UUID, error) {
+func saveUploadImage(p imaging.Processor, c *echo.Context, m file.Usecase, name string, fType model.FileType, maxFileSize int64, maxImageSize int) (uuid.UUID, error) {
 	const (
 		tooLargeImage = "too large image"
 		badImage      = "bad image"

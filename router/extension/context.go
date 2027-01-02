@@ -52,11 +52,11 @@ func json(c *echo.Context, code int, i interface{}) error {
 }
 
 // Wrap repositoryとchannel.Managerをコンテキストにセットするミドルウェア
-func Wrap(repo repository.Repository, cm channel.Manager) echo.MiddlewareFunc {
+func Wrap(repo repository.Repository, cm channel.Usecase) echo.MiddlewareFunc {
 	return func(n echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
 			c.Set(consts.KeyRepo, repo)
-			c.Set(consts.KeyChannelManager, cm)
+			c.Set(consts.KeyChannelUsecase, cm)
 			return n(c)
 		}
 	}

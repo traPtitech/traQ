@@ -37,7 +37,7 @@ import (
 // Injectors from serve_wire.go:
 
 func newServer(hub2 *hub.Hub, db *gorm.DB, repo repository.Repository, fs storage.FileStorage, logger *zap.Logger, c2 *Config) (*Server, error) {
-	manager, err := channel.InitChannelManager(repo, logger)
+	manager, err := channel.NewUsecase(repo, logger)
 	if err != nil {
 		return nil, err
 	}
@@ -62,11 +62,11 @@ func newServer(hub2 *hub.Hub, db *gorm.DB, repo repository.Repository, fs storag
 	if err != nil {
 		return nil, err
 	}
-	messageManager, err := message.NewMessageManager(repo, manager, logger)
+	messageUsecase, err := message.NewUsecase(repo, manager, logger)
 	if err != nil {
 		return nil, err
 	}
-	stampThrottler := exevent.NewStampThrottler(hub2, messageManager)
+	stampThrottler := exevent.NewStampThrottler(hub2, messageUsecase)
 	firebaseCredentialsFilePathString := provideFirebaseCredentialsFilePathString(c2)
 	client, err := newFCMClientIfAvailable(repo, logger, unreadMessageCounter, firebaseCredentialsFilePathString)
 	if err != nil {
@@ -74,16 +74,16 @@ func newServer(hub2 *hub.Hub, db *gorm.DB, repo repository.Repository, fs storag
 	}
 	config := provideImageProcessorConfig(c2)
 	processor := imaging.NewProcessor(config)
-	fileManager, err := file.InitFileManager(repo, fs, processor, logger)
+	fileUsecase, err := file.NewUsecase(repo, fs, processor, logger)
 	if err != nil {
 		return nil, err
 	}
 	viewerManager := viewer.NewManager(hub2)
 	wsStreamer := ws2.NewStreamer(hub2, viewerManager, webrtcv3Manager, logger)
 	serverOriginString := provideServerOriginString(c2)
-	notificationService := notification.NewService(repo, manager, messageManager, fileManager, hub2, logger, client, wsStreamer, viewerManager, serverOriginString)
+	notificationService := notification.NewService(repo, manager, messageUsecase, fileUsecase, hub2, logger, client, wsStreamer, viewerManager, serverOriginString)
 	ogpConfig := provideOGPConfig(c2)
-	ogpService, err := ogp.NewServiceImpl(repo, logger, ogpConfig)
+	ogpService, err := ogp.NewUsecase(repo, logger, ogpConfig)
 	if err != nil {
 		return nil, err
 	}
@@ -93,7 +93,7 @@ func newServer(hub2 *hub.Hub, db *gorm.DB, repo repository.Repository, fs storag
 	}
 	oidcService := provideOIDCService(c2, repo, rbacRBAC)
 	esEngineConfig := provideESEngineConfig(c2)
-	engine, err := initSearchServiceIfAvailable(messageManager, manager, repo, logger, esEngineConfig)
+	engine, err := initSearchServiceIfAvailable(messageUsecase, manager, repo, logger, esEngineConfig)
 	if err != nil {
 		return nil, err
 	}
@@ -104,7 +104,7 @@ func newServer(hub2 *hub.Hub, db *gorm.DB, repo repository.Repository, fs storag
 	}
 	services := &service.Services{
 		BOT:                  botService,
-		ChannelManager:       manager,
+		ChannelUsecase:       manager,
 		OnlineCounter:        onlineCounter,
 		UnreadMessageCounter: unreadMessageCounter,
 		MessageCounter:       messageCounter,
@@ -113,9 +113,9 @@ func newServer(hub2 *hub.Hub, db *gorm.DB, repo repository.Repository, fs storag
 		ThreadCounter:        threadCounter,
 		StampThrottler:       stampThrottler,
 		FCM:                  client,
-		FileManager:          fileManager,
+		FileUsecase:          fileUsecase,
 		Imaging:              processor,
-		MessageManager:       messageManager,
+		MessageUsecase:       messageUsecase,
 		Notification:         notificationService,
 		OGP:                  ogpService,
 		OIDC:                 oidcService,

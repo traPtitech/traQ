@@ -68,7 +68,7 @@ var replaceShortnameMap = map[string]string{
 	"flag: Sark":                "flag_cq",
 }
 
-func Install(repo repository.Repository, fm file.Manager, logger *zap.Logger, update bool) error {
+func Install(repo repository.Repository, fm file.Usecase, logger *zap.Logger, update bool) error {
 	logger = logger.Named("twemoji_installer")
 
 	// 絵文字メタデータをダウンロード

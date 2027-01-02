@@ -28,7 +28,7 @@ const (
 type GoogleProvider struct {
 	config    GoogleProviderConfig
 	repo      repository.Repository
-	fm        file.Manager
+	fm        file.Usecase
 	logger    *zap.Logger
 	sessStore session.Store
 	oa2       oauth2.Config
@@ -102,7 +102,7 @@ func (u *googleUserInfo) IsLoginAllowedUser() bool {
 	return true // TODO
 }
 
-func NewGoogleProvider(repo repository.Repository, fm file.Manager, logger *zap.Logger, sessStore session.Store, config GoogleProviderConfig) *GoogleProvider {
+func NewGoogleProvider(repo repository.Repository, fm file.Usecase, logger *zap.Logger, sessStore session.Store, config GoogleProviderConfig) *GoogleProvider {
 	return &GoogleProvider{
 		repo:      repo,
 		fm:        fm,

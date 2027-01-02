@@ -29,8 +29,8 @@ import (
 
 var errMock = errors.New("mock error")
 
-func initFM(_ *testing.T, repo repository.FileRepository, fs storage.FileStorage, ip imaging.Processor) *managerImpl {
-	return &managerImpl{
+func initFM(_ *testing.T, repo repository.FileRepository, fs storage.FileStorage, ip imaging.Processor) *usecaseImpl {
+	return &usecaseImpl{
 		repo: repo,
 		fs:   fs,
 		ip:   ip,
@@ -38,7 +38,7 @@ func initFM(_ *testing.T, repo repository.FileRepository, fs storage.FileStorage
 	}
 }
 
-func TestManagerImpl_Save(t *testing.T) {
+func TestUsecaseImpl_Save(t *testing.T) {
 	t.Parallel()
 
 	t.Run("text file", func(t *testing.T) {
@@ -417,7 +417,7 @@ func TestManagerImpl_Save(t *testing.T) {
 	})
 }
 
-func TestManagerImpl_Get(t *testing.T) {
+func TestUsecaseImpl_Get(t *testing.T) {
 	t.Parallel()
 
 	t.Run("success", func(t *testing.T) {
@@ -486,7 +486,7 @@ func TestManagerImpl_Get(t *testing.T) {
 	})
 }
 
-func TestManagerImpl_List(t *testing.T) {
+func TestUsecaseImpl_List(t *testing.T) {
 	t.Parallel()
 
 	t.Run("success", func(t *testing.T) {
@@ -541,7 +541,7 @@ func TestManagerImpl_List(t *testing.T) {
 	})
 }
 
-func TestManagerImpl_Delete(t *testing.T) {
+func TestUsecaseImpl_Delete(t *testing.T) {
 	t.Parallel()
 
 	t.Run("success", func(t *testing.T) {
@@ -690,7 +690,7 @@ func TestManagerImpl_Delete(t *testing.T) {
 	})
 }
 
-func TestManagerImpl_Accessible(t *testing.T) {
+func TestUsecaseImpl_Accessible(t *testing.T) {
 	t.Parallel()
 
 	t.Run("repo error", func(t *testing.T) {

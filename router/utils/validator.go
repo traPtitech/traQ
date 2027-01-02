@@ -25,27 +25,27 @@ const (
 )
 
 func NewRequestValidateContext(c *echo.Context) context.Context {
-	return context.WithValue(context.WithValue(c.Request().Context(), repoctxKey, c.Get(consts.KeyRepo)), cmctxKey, c.Get(consts.KeyChannelManager))
+	return context.WithValue(context.WithValue(c.Request().Context(), repoctxKey, c.Get(consts.KeyRepo)), cmctxKey, c.Get(consts.KeyChannelUsecase))
 }
 
 // IsPublicChannelID 公開チャンネルのUUIDである
-var IsPublicChannelID = channelIDRule(func(ctx context.Context, cm channel.Manager, id uuid.UUID) (bool, error) {
+var IsPublicChannelID = channelIDRule(func(ctx context.Context, cm channel.Usecase, id uuid.UUID) (bool, error) {
 	return cm.IsPublicChannel(ctx, id), nil
 })
 
 // IsPublicOrThreadChannelID 公開チャンネルまたはスレッドチャンネルのUUIDである
-var IsPublicOrThreadChannelID = channelIDRule(func(ctx context.Context, cm channel.Manager, id uuid.UUID) (bool, error) {
+var IsPublicOrThreadChannelID = channelIDRule(func(ctx context.Context, cm channel.Usecase, id uuid.UUID) (bool, error) {
 	if cm.IsPublicChannel(ctx, id) {
 		return true, nil
 	}
 	return cm.IsThreadChannel(ctx, id)
 })
 
-func channelIDRule(check func(context.Context, channel.Manager, uuid.UUID) (bool, error)) vd.Rule {
+func channelIDRule(check func(context.Context, channel.Usecase, uuid.UUID) (bool, error)) vd.Rule {
 	return vd.WithContext(func(ctx context.Context, value any) error {
 		const errMessage = "invalid channel id"
 
-		cm, ok := ctx.Value(cmctxKey).(channel.Manager)
+		cm, ok := ctx.Value(cmctxKey).(channel.Usecase)
 		if !ok {
 			return vd.NewInternalError(errors.New("this context didn't have ChannelManager"))
 		}

@@ -13,7 +13,7 @@ import (
 
 type replaceMapperImpl struct {
 	repo repository.Repository
-	cm   channel.Manager
+	cm   channel.Usecase
 }
 
 func (m *replaceMapperImpl) Channel(ctx context.Context, path string) (uuid.UUID, bool) {
@@ -45,7 +45,7 @@ func (m *replaceMapperImpl) User(ctx context.Context, name string) (uuid.UUID, b
 	return u.GetID(), true
 }
 
-func NewReplaceMapper(repo repository.Repository, cm channel.Manager) message.ReplaceMapper {
+func NewReplaceMapper(repo repository.Repository, cm channel.Usecase) message.ReplaceMapper {
 	return &replaceMapperImpl{
 		repo: repo,
 		cm:   cm,

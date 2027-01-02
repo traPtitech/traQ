@@ -29,7 +29,7 @@ const (
 type GithubProvider struct {
 	config               GithubProviderConfig
 	repo                 repository.Repository
-	fm                   file.Manager
+	fm                   file.Usecase
 	logger               *zap.Logger
 	sessStore            session.Store
 	oa2                  oauth2.Config
@@ -171,7 +171,7 @@ func (u *githubUserInfo) fetchOrganizations() error {
 	return nil
 }
 
-func NewGithubProvider(repo repository.Repository, fm file.Manager, logger *zap.Logger, sessStore session.Store, config GithubProviderConfig) *GithubProvider {
+func NewGithubProvider(repo repository.Repository, fm file.Usecase, logger *zap.Logger, sessStore session.Store, config GithubProviderConfig) *GithubProvider {
 	scopes := make([]string, 0)
 	if len(config.AllowedOrganizations) > 0 {
 		scopes = append(scopes, githubScopeReadOrg)

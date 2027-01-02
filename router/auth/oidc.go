@@ -29,7 +29,7 @@ const (
 type OIDCProvider struct {
 	config    OIDCProviderConfig
 	repo      repository.Repository
-	fm        file.Manager
+	fm        file.Usecase
 	logger    *zap.Logger
 	oa2       oauth2.Config
 	sessStore session.Store
@@ -111,7 +111,7 @@ func (u *oidcUserInfo) IsLoginAllowedUser() bool {
 	return true // TODO
 }
 
-func NewOIDCProvider(repo repository.Repository, fm file.Manager, logger *zap.Logger, sessStore session.Store, config OIDCProviderConfig) (*OIDCProvider, error) {
+func NewOIDCProvider(repo repository.Repository, fm file.Usecase, logger *zap.Logger, sessStore session.Store, config OIDCProviderConfig) (*OIDCProvider, error) {
 	p, err := oidc.NewProvider(context.Background(), config.Issuer)
 	if err != nil {
 		return nil, err

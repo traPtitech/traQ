@@ -56,28 +56,28 @@ func TestMain(m *testing.M) {
 		env.Hub = hub.New()
 		env.SessStore = session.NewMemorySessionStore()
 		env.RBAC = testutils.NewTestRBAC()
-		env.ChannelManager, _ = channel.InitChannelManager(env.Repository, zap.NewNop())
-		env.MessageManager, _ = message.NewMessageManager(env.Repository, env.ChannelManager, zap.NewNop())
+		env.ChannelUsecase, _ = channel.NewUsecase(env.Repository, zap.NewNop())
+		env.MessageUsecase, _ = message.NewUsecase(env.Repository, env.ChannelUsecase, zap.NewNop())
 		env.ImageProcessor = imaging.NewProcessor(imaging.Config{
 			MaxPixels:        1000 * 1000,
 			Concurrency:      1,
 			ThumbnailMaxSize: image.Pt(360, 480),
 		})
-		env.FileManager, _ = file.InitFileManager(env.Repository, storage.NewInMemoryFileStorage(), env.ImageProcessor, zap.NewNop())
+		env.FileUsecase, _ = file.NewUsecase(env.Repository, storage.NewInMemoryFileStorage(), env.ImageProcessor, zap.NewNop())
 
 		e := echo.New()
 		e.JSONSerializer = extension.JSONSerializer{}
 		e.HTTPErrorHandler = extension.ErrorHandler(zap.NewNop())
-		e.Use(extension.Wrap(env.Repository, env.ChannelManager))
+		e.Use(extension.Wrap(env.Repository, env.ChannelUsecase))
 
 		handlers := &Handlers{
 			RBAC:           env.RBAC,
 			Repo:           env.Repository,
 			Hub:            env.Hub,
 			Logger:         zap.NewNop(),
-			ChannelManager: env.ChannelManager,
-			MessageManager: env.MessageManager,
-			FileManager:    env.FileManager,
+			ChannelUsecase: env.ChannelUsecase,
+			MessageUsecase: env.MessageUsecase,
+			FileUsecase:    env.FileUsecase,
 			SessStore:      env.SessStore,
 		}
 		handlers.Setup(e.Group("/api"))
@@ -100,9 +100,9 @@ type Env struct {
 	Hub            *hub.Hub
 	SessStore      session.Store
 	RBAC           rbac.RBAC
-	ChannelManager channel.Manager
-	MessageManager message.Manager
-	FileManager    file.Manager
+	ChannelUsecase channel.Usecase
+	MessageUsecase message.Usecase
+	FileUsecase    file.Usecase
 	ImageProcessor imaging.Processor
 }
 
@@ -164,7 +164,7 @@ func (env *Env) mustMakeUser(t *testing.T, userName string) model.UserInfo {
 func (env *Env) mustMakeFile(t *testing.T) model.File {
 	t.Helper()
 	buf := bytes.NewBufferString("test message")
-	f, err := env.FileManager.Save(context.TODO(), file.SaveArgs{
+	f, err := env.FileUsecase.Save(context.TODO(), file.SaveArgs{
 		FileName: "test.txt",
 		FileSize: int64(buf.Len()),
 		FileType: model.FileTypeUserFile,

@@ -34,7 +34,7 @@ func (h *Handlers) GetChannels(c *echo.Context) error {
 	includeArchivedThreads := isTrue(c.QueryParam("include-archived-threads"))
 
 	if channelPath := c.QueryParam("path"); channelPath != "" {
-		targetChannel, err := h.ChannelManager.GetChannelFromPath(ctx, channelPath)
+		targetChannel, err := h.ChannelUsecase.GetChannelFromPath(ctx, channelPath)
 		if err != nil {
 			if errors.Is(err, channel.ErrInvalidChannelPath) {
 				return herror.HTTPError(http.StatusNotFound, err)
@@ -46,12 +46,12 @@ func (h *Handlers) GetChannels(c *echo.Context) error {
 		return extension.ServeJSONWithETag(c, res)
 	}
 
-	tree := h.ChannelManager.PublicChannelTree(ctx)
+	tree := h.ChannelUsecase.PublicChannelTree(ctx)
 	res = map[string]any{
 		"public": tree.CachedJSON(includeArchivedThreads),
 	}
 	if isTrue(c.QueryParam("include-dm")) {
-		mapping, err := h.ChannelManager.GetDMChannelMapping(ctx, getRequestUserID(c))
+		mapping, err := h.ChannelUsecase.GetDMChannelMapping(ctx, getRequestUserID(c))
 		if err != nil {
 			return herror.InternalServerError(err)
 		}
@@ -95,7 +95,7 @@ func (h *Handlers) CreateChannels(c *echo.Context) error {
 		return err
 	}
 
-	ch, err := h.ChannelManager.CreatePublicChannel(ctx, req.Name, req.Parent.V, userID)
+	ch, err := h.ChannelUsecase.CreatePublicChannel(ctx, req.Name, req.Parent.V, userID)
 	if err != nil {
 		switch err {
 		case channel.ErrChannelArchived:
@@ -126,7 +126,7 @@ func (h *Handlers) CreateThreads(c *echo.Context) error {
 		return err
 	}
 
-	th, err := h.ChannelManager.CreateThreadChannel(ctx, req.Name, req.ParentMessageID, userID)
+	th, err := h.ChannelUsecase.CreateThreadChannel(ctx, req.Name, req.ParentMessageID, userID)
 	if err != nil {
 		switch err {
 		case channel.ErrChannelArchived:
@@ -153,7 +153,7 @@ func (h *Handlers) CreateThreads(c *echo.Context) error {
 	}
 
 	// TODO(refactor): スレッド作成と親メッセージのキャッシュ破棄をservice層にまとめる
-	h.MessageManager.InvalidateCache(req.ParentMessageID)
+	h.MessageUsecase.InvalidateCache(req.ParentMessageID)
 
 	return c.JSON(http.StatusCreated, formatThreadChannel(th))
 }
@@ -188,7 +188,7 @@ func (h *Handlers) EditThread(c *echo.Context) error {
 		Name:       req.Name,
 		Visibility: visibility,
 	}
-	if err := h.ChannelManager.UpdateThread(ctx, channelID, args); err != nil {
+	if err := h.ChannelUsecase.UpdateThread(ctx, channelID, args); err != nil {
 		switch err {
 		case channel.ErrChannelNotFound:
 			return herror.NotFound("thread not found")
@@ -242,7 +242,7 @@ func (h *Handlers) EditChannel(c *echo.Context) error {
 	ctx := c.Request().Context()
 	channelID := getParamAsUUID(c, consts.ParamChannelID)
 
-	if !h.ChannelManager.IsPublicChannel(ctx, channelID) {
+	if !h.ChannelUsecase.IsPublicChannel(ctx, channelID) {
 		return herror.BadRequest("channel must be public")
 	}
 
@@ -253,7 +253,7 @@ func (h *Handlers) EditChannel(c *echo.Context) error {
 
 	if req.Archived.Valid {
 		if req.Archived.V {
-			if err := h.ChannelManager.ArchiveChannel(ctx, channelID, getRequestUserID(c)); err != nil {
+			if err := h.ChannelUsecase.ArchiveChannel(ctx, channelID, getRequestUserID(c)); err != nil {
 				switch err {
 				case channel.ErrInvalidChannel:
 					return herror.BadRequest("invalid channel id")
@@ -262,7 +262,7 @@ func (h *Handlers) EditChannel(c *echo.Context) error {
 				}
 			}
 		} else {
-			if err := h.ChannelManager.UnarchiveChannel(ctx, channelID, getRequestUserID(c)); err != nil {
+			if err := h.ChannelUsecase.UnarchiveChannel(ctx, channelID, getRequestUserID(c)); err != nil {
 				switch err {
 				case channel.ErrInvalidParentChannel:
 					return herror.BadRequest("the parent channel has been archived")
@@ -279,7 +279,7 @@ func (h *Handlers) EditChannel(c *echo.Context) error {
 		ForcedNotification: req.Force,
 		Parent:             req.Parent,
 	}
-	if err := h.ChannelManager.UpdateChannel(ctx, channelID, args); err != nil {
+	if err := h.ChannelUsecase.UpdateChannel(ctx, channelID, args); err != nil {
 		switch err {
 		case channel.ErrInvalidChannelName:
 			return herror.BadRequest("invalid channel name")
@@ -318,7 +318,7 @@ func (h *Handlers) GetChannelStats(c *echo.Context) error {
 func (h *Handlers) GetChannelTopic(c *echo.Context) error {
 	ctx := c.Request().Context()
 	ch := getParamChannel(c)
-	if !h.ChannelManager.IsPublicChannel(ctx, ch.ID) {
+	if !h.ChannelUsecase.IsPublicChannel(ctx, ch.ID) {
 		return herror.BadRequest("channel must be public")
 	}
 	return c.JSON(http.StatusOK, map[string]any{"topic": ch.Topic})
@@ -340,7 +340,7 @@ func (h *Handlers) EditChannelTopic(c *echo.Context) error {
 	ctx := c.Request().Context()
 	ch := getParamChannel(c)
 
-	if !h.ChannelManager.IsPublicChannel(ctx, ch.ID) {
+	if !h.ChannelUsecase.IsPublicChannel(ctx, ch.ID) {
 		return herror.BadRequest("channel must be public")
 	}
 
@@ -349,7 +349,7 @@ func (h *Handlers) EditChannelTopic(c *echo.Context) error {
 		return err
 	}
 
-	if err := h.ChannelManager.UpdateChannel(ctx, ch.ID, channel.UpdateChannelArgs{
+	if err := h.ChannelUsecase.UpdateChannel(ctx, ch.ID, channel.UpdateChannelArgs{
 		UpdaterID: getRequestUserID(c),
 		Topic:     optional.From(req.Topic),
 	}); err != nil {
@@ -428,7 +428,7 @@ func (h *Handlers) GetChannelEvents(c *echo.Context) error {
 func (h *Handlers) GetChannelSubscribers(c *echo.Context) error {
 	ch := getParamChannel(c)
 
-	subscribers, err := h.ChannelManager.GetChannelSubscribers(c.Request().Context(), ch.ID)
+	subscribers, err := h.ChannelUsecase.GetChannelSubscribers(c.Request().Context(), ch.ID)
 	if err != nil {
 		switch {
 		case errors.Is(err, channel.ErrChannelNotFound):
@@ -457,7 +457,7 @@ func (h *Handlers) SetChannelSubscribers(c *echo.Context) error {
 		return err
 	}
 
-	if err := h.ChannelManager.SetChannelSubscribers(ctx, ch.ID, req.On.Array(), getRequestUserID(c)); err != nil {
+	if err := h.ChannelUsecase.SetChannelSubscribers(ctx, ch.ID, req.On.Array(), getRequestUserID(c)); err != nil {
 		switch {
 		case errors.Is(err, channel.ErrChannelNotFound):
 			return herror.NotFound()
@@ -488,7 +488,7 @@ func (h *Handlers) EditChannelSubscribers(c *echo.Context) error {
 		return err
 	}
 
-	if err := h.ChannelManager.EditChannelSubscribers(ctx, ch.ID, req.On.Array(), req.Off.Array(), getRequestUserID(c)); err != nil {
+	if err := h.ChannelUsecase.EditChannelSubscribers(ctx, ch.ID, req.On.Array(), req.Off.Array(), getRequestUserID(c)); err != nil {
 		switch {
 		case errors.Is(err, channel.ErrChannelNotFound):
 			return herror.NotFound()
@@ -510,7 +510,7 @@ func (h *Handlers) GetUserDMChannel(c *echo.Context) error {
 	myID := getRequestUserID(c)
 
 	// DMチャンネルを取得
-	ch, err := h.ChannelManager.GetDMChannel(ctx, myID, userID)
+	ch, err := h.ChannelUsecase.GetDMChannel(ctx, myID, userID)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -523,7 +523,7 @@ func (h *Handlers) GetChannelPath(c *echo.Context) error {
 	ctx := c.Request().Context()
 	channelID := getParamAsUUID(c, consts.ParamChannelID)
 
-	channelPath := h.ChannelManager.GetChannelPathFromID(ctx, channelID)
+	channelPath := h.ChannelUsecase.GetChannelPathFromID(ctx, channelID)
 
 	return c.JSON(http.StatusOK, map[string]any{"path": channelPath})
 }
@@ -559,7 +559,7 @@ func (h *Handlers) GetThreadChannels(c *echo.Context) error {
 	if req.Sort == threadSortOldest {
 		sort = channel.ThreadChannelSortCreatedAtAsc
 	}
-	threads, err := h.ChannelManager.GetThreadChannels(c.Request().Context(), channel.ThreadChannelsQuery{
+	threads, err := h.ChannelUsecase.GetThreadChannels(c.Request().Context(), channel.ThreadChannelsQuery{
 		ParentID:        getParamChannel(c).ID,
 		IncludeArchived: req.IncludeArchived,
 		Limit:           req.Limit,

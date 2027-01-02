@@ -23,7 +23,7 @@ const (
 
 type serviceImpl struct {
 	repo       repository.Repository
-	cm         channel.Manager
+	cm         channel.Usecase
 	logger     *zap.Logger
 	dispatcher botevent.Dispatcher
 	hub        *hub.Hub
@@ -36,7 +36,7 @@ type serviceImpl struct {
 }
 
 // NewService ボットサービスを生成します
-func NewService(repo repository.Repository, cm channel.Manager, hub *hub.Hub, s *botWS.Streamer, logger *zap.Logger) Service {
+func NewService(repo repository.Repository, cm channel.Usecase, hub *hub.Hub, s *botWS.Streamer, logger *zap.Logger) Service {
 	p := &serviceImpl{
 		repo:       repo,
 		cm:         cm,
@@ -112,7 +112,7 @@ func (p *serviceImpl) Shutdown(_ context.Context) error {
 	return nil
 }
 
-func (p *serviceImpl) CM() channel.Manager {
+func (p *serviceImpl) CM() channel.Usecase {
 	return p.cm
 }
 

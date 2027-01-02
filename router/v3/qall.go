@@ -318,7 +318,7 @@ func (h *Handlers) GetLiveKitToken(c *echo.Context) error {
 		return herror.BadRequest("invalid room Id")
 	}
 
-	if !h.ChannelManager.PublicChannelTree(ctx).IsChannelPresent(roomID) {
+	if !h.ChannelUsecase.PublicChannelTree(ctx).IsChannelPresent(roomID) {
 		return herror.NotFound("channel not found")
 	}
 

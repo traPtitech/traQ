@@ -23,9 +23,9 @@ type messageWriter interface {
 // Service 通知サービス
 type Service struct {
 	repo          repository.Repository
-	cm            channel.Manager
-	mm            message.Manager
-	fm            file.Manager
+	cm            channel.Usecase
+	mm            message.Usecase
+	fm            file.Usecase
 	hub           *hub.Hub
 	logger        *zap.Logger
 	fcm           fcm.Client
@@ -35,11 +35,11 @@ type Service struct {
 }
 
 // NewService 通知サービスを作成して起動します
-func NewService(repo repository.Repository, cm channel.Manager, mm message.Manager, fm file.Manager, hub *hub.Hub, logger *zap.Logger, fcm fcm.Client, ws *ws.Streamer, vm *viewer.Manager, origin variable.ServerOriginString) *Service {
+func NewService(repo repository.Repository, cm channel.Usecase, mm message.Usecase, fm file.Usecase, hub *hub.Hub, logger *zap.Logger, fcm fcm.Client, ws *ws.Streamer, vm *viewer.Manager, origin variable.ServerOriginString) *Service {
 	return newService(repo, cm, mm, fm, hub, logger, fcm, ws, vm, origin)
 }
 
-func newService(repo repository.Repository, cm channel.Manager, mm message.Manager, fm file.Manager, hub *hub.Hub, logger *zap.Logger, fcm fcm.Client, writer messageWriter, vm *viewer.Manager, origin variable.ServerOriginString) *Service {
+func newService(repo repository.Repository, cm channel.Usecase, mm message.Usecase, fm file.Usecase, hub *hub.Hub, logger *zap.Logger, fcm fcm.Client, writer messageWriter, vm *viewer.Manager, origin variable.ServerOriginString) *Service {
 	service := &Service{
 		repo:          repo,
 		cm:            cm,

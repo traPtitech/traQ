@@ -14,12 +14,12 @@ import (
 // ParamRetriever リクエストパスパラメータで指定された各種エンティティをrepositoryから取得するミドルウェア
 type ParamRetriever struct {
 	repo repository.Repository
-	cm   channel.Manager
-	fm   file.Manager
+	cm   channel.Usecase
+	fm   file.Usecase
 }
 
 // NewParamRetriever ParamRetrieverを生成
-func NewParamRetriever(repo repository.Repository, cm channel.Manager, fm file.Manager) *ParamRetriever {
+func NewParamRetriever(repo repository.Repository, cm channel.Usecase, fm file.Usecase) *ParamRetriever {
 	return &ParamRetriever{repo: repo, cm: cm, fm: fm}
 }
 

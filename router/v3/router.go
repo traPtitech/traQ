@@ -38,16 +38,16 @@ type Handlers struct {
 	Hub            *hub.Hub
 	Logger         *zap.Logger
 	OC             *counter.OnlineCounter
-	OGP            ogp.Service
+	OGP            ogp.Usecase
 	OIDC           *oidc.Service
 	VM             *viewer.Manager
 	WebRTC         *webrtcv3.Manager
 	Imaging        imaging.Processor
 	SessStore      session.Store
 	SearchEngine   search.Engine
-	ChannelManager channel.Manager
-	MessageManager message.Manager
-	FileManager    file.Manager
+	ChannelUsecase channel.Usecase
+	MessageUsecase message.Usecase
+	FileUsecase    file.Usecase
 	Replacer       *mutil.Replacer
 	NonceManager   *mutil.NonceManager
 	Soundboard     qall.Soundboard
@@ -85,7 +85,7 @@ func (h *Handlers) Setup(e *echo.Group) {
 	// middleware preparation
 	requires := middlewares.AccessControlMiddlewareGenerator(h.RBAC)
 	bodyLimit := middlewares.RequestBodyLengthLimit
-	retrieve := middlewares.NewParamRetriever(h.Repo, h.ChannelManager, h.FileManager)
+	retrieve := middlewares.NewParamRetriever(h.Repo, h.ChannelUsecase, h.FileUsecase)
 	blockBot := middlewares.BlockBot()
 	blockNonBot := middlewares.BlockNonBot()
 	blockThread := middlewares.BlockThread()
@@ -93,9 +93,9 @@ func (h *Handlers) Setup(e *echo.Group) {
 
 	requiresBotAccessPerm := middlewares.CheckBotAccessPerm(h.RBAC)
 	requiresWebhookAccessPerm := middlewares.CheckWebhookAccessPerm(h.RBAC)
-	requiresFileAccessPerm := middlewares.CheckFileAccessPerm(h.FileManager)
+	requiresFileAccessPerm := middlewares.CheckFileAccessPerm(h.FileUsecase)
 	requiresClientAccessPerm := middlewares.CheckClientAccessPerm(h.RBAC)
-	requiresChannelAccessPerm := middlewares.CheckChannelAccessPerm(h.ChannelManager)
+	requiresChannelAccessPerm := middlewares.CheckChannelAccessPerm(h.ChannelUsecase)
 	requiresGroupAdminPerm := middlewares.CheckUserGroupAdminPerm(h.RBAC)
 	requiresClipFolderAccessPerm := middlewares.CheckClipFolderAccessPerm()
 	requiresDeleteStampPerm := middlewares.CheckDeleteStampPerm(h.RBAC)

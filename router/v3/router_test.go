@@ -122,14 +122,14 @@ func TestMain(m *testing.M) {
 		}
 		env.Repository = repo
 
-		env.CM, _ = channel.InitChannelManager(repo, l.Named("CM"))
-		env.MM, _ = message.NewMessageManager(repo, env.CM, l.Named("MM"))
+		env.CM, _ = channel.NewUsecase(repo, l.Named("CM"))
+		env.MM, _ = message.NewUsecase(repo, env.CM, l.Named("MM"))
 		env.IP = imaging.NewProcessor(imaging.Config{
 			MaxPixels:        1000 * 1000,
 			Concurrency:      1,
 			ThumbnailMaxSize: image.Pt(360, 480),
 		})
-		env.FM, _ = file.InitFileManager(repo, storage.NewInMemoryFileStorage(), env.IP, l.Named("FM"))
+		env.FM, _ = file.NewUsecase(repo, storage.NewInMemoryFileStorage(), env.IP, l.Named("FM"))
 
 		// テスト用サーバー作成
 		e := echo.New()
@@ -146,10 +146,10 @@ func TestMain(m *testing.M) {
 			Repo:           env.Repository,
 			Hub:            env.Hub,
 			SessStore:      env.SessStore,
-			ChannelManager: env.CM,
-			MessageManager: env.MM,
+			ChannelUsecase: env.CM,
+			MessageUsecase: env.MM,
 			Replacer:       mutil.NewReplacer(utils.NewReplaceMapper(repo, env.CM)),
-			FileManager:    env.FM,
+			FileUsecase:    env.FM,
 			Logger:         l,
 			Imaging:        env.IP,
 			Config: Config{
@@ -185,9 +185,9 @@ type Env struct {
 	Server     *httptest.Server
 	DB         *gorm.DB
 	Repository repository.Repository
-	CM         channel.Manager
-	MM         message.Manager
-	FM         file.Manager
+	CM         channel.Usecase
+	MM         message.Usecase
+	FM         file.Usecase
 	IP         imaging.Processor
 	SE         search.Engine
 	Hub        *hub.Hub

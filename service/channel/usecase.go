@@ -62,7 +62,7 @@ const (
 	ThreadChannelSortCreatedAtAsc
 )
 
-type Manager interface {
+type Usecase interface {
 	GetChannel(ctx context.Context, id uuid.UUID) (*model.Channel, error)
 	GetChannelPathFromID(ctx context.Context, id uuid.UUID) string
 	GetChannelFromPath(ctx context.Context, path string) (*model.Channel, error)

@@ -24,7 +24,7 @@ type fetchResult struct {
 	expiresAt time.Time
 }
 
-type ServiceImpl struct {
+type usecaseImpl struct {
 	parser *ogpparser.Parser
 	repo   repository.Repository
 	logger *zap.Logger
@@ -35,8 +35,8 @@ type ServiceImpl struct {
 	inMemCache  *sc.Cache[string, fetchResult]
 }
 
-func NewServiceImpl(repo repository.Repository, logger *zap.Logger, config Config) (Service, error) {
-	s := &ServiceImpl{
+func NewUsecase(repo repository.Repository, logger *zap.Logger, config Config) (Usecase, error) {
+	s := &usecaseImpl{
 		parser: ogpparser.NewParser(config, logger),
 		repo:   repo,
 		logger: logger,
@@ -54,7 +54,7 @@ func NewServiceImpl(repo repository.Repository, logger *zap.Logger, config Confi
 	return s, nil
 }
 
-func (s *ServiceImpl) start() error {
+func (s *usecaseImpl) start() error {
 	go func() {
 		defer close(s.purgerDone)
 		for {
@@ -76,14 +76,14 @@ func (s *ServiceImpl) start() error {
 	return nil
 }
 
-func (s *ServiceImpl) Shutdown() error {
+func (s *usecaseImpl) Shutdown() error {
 	s.cachePurger.Stop()
 	close(s.serviceDone)
 	<-s.purgerDone
 	return nil
 }
 
-func (s *ServiceImpl) GetMeta(ctx context.Context, url *url.URL) (ogp *model.Ogp, expiresAt time.Time, err error) {
+func (s *usecaseImpl) GetMeta(ctx context.Context, url *url.URL) (ogp *model.Ogp, expiresAt time.Time, err error) {
 	res, err := s.inMemCache.Get(ctx, url.String())
 	if err != nil {
 		return nil, time.Time{}, err
@@ -92,7 +92,7 @@ func (s *ServiceImpl) GetMeta(ctx context.Context, url *url.URL) (ogp *model.Ogp
 }
 
 // getMetaOrCreate OGP情報をDBのキャッシュから取得し、存在しなかった場合はリクエストを飛ばし新たに作成します。
-func (s *ServiceImpl) getMetaOrCreate(ctx context.Context, urlStr string) (res fetchResult, err error) {
+func (s *usecaseImpl) getMetaOrCreate(ctx context.Context, urlStr string) (res fetchResult, err error) {
 	cache, err := s.repo.GetOgpCache(ctx, urlStr)
 	if err != nil && err != repository.ErrNotFound {
 		return fetchResult{}, err
@@ -158,7 +158,7 @@ func cacheDuration(meta *ogpparser.DefaultPageMeta, err error) time.Duration {
 	}
 }
 
-func (s *ServiceImpl) DeleteCache(ctx context.Context, url *url.URL) error {
+func (s *usecaseImpl) DeleteCache(ctx context.Context, url *url.URL) error {
 	err := s.repo.DeleteOgpCache(ctx, url.String())
 	// キャッシュが見つからなかった場合でも、削除されてはいるので正常とみなす
 	if err != nil && err != repository.ErrNotFound {

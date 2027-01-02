@@ -25,7 +25,7 @@ const (
 type SlackProvider struct {
 	config    SlackProviderConfig
 	repo      repository.Repository
-	fm        file.Manager
+	fm        file.Usecase
 	logger    *zap.Logger
 	sessStore session.Store
 	oa2       oauth2.Config
@@ -97,7 +97,7 @@ func (u *slackUserInfo) IsLoginAllowedUser() bool {
 	return u.teamID == u.p.config.AllowedTeamID
 }
 
-func NewSlackProvider(repo repository.Repository, fm file.Manager, logger *zap.Logger, sessStore session.Store, config SlackProviderConfig) *SlackProvider {
+func NewSlackProvider(repo repository.Repository, fm file.Usecase, logger *zap.Logger, sessStore session.Store, config SlackProviderConfig) *SlackProvider {
 	return &SlackProvider{
 		config:    config,
 		repo:      repo,

@@ -31,9 +31,9 @@ import (
 func newServer(hub *hub.Hub, db *gorm.DB, repo repository.Repository, fs storage.FileStorage, logger *zap.Logger, c *Config) (*Server, error) {
 	wire.Build(
 		bot.NewService,
-		channel.InitChannelManager,
-		file.InitFileManager,
-		message.NewMessageManager,
+		channel.NewUsecase,
+		file.NewUsecase,
+		message.NewUsecase,
 		counter.NewOnlineCounter,
 		counter.NewUnreadMessageCounter,
 		counter.NewMessageCounter,
@@ -44,7 +44,7 @@ func newServer(hub *hub.Hub, db *gorm.DB, repo repository.Repository, fs storage
 		imaging.NewProcessor,
 		notification.NewService,
 		provideOGPConfig,
-		ogp.NewServiceImpl,
+		ogp.NewUsecase,
 		rbac2.New,
 		viewer.NewManager,
 		webrtcv3.NewManager,

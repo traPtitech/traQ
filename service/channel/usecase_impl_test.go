@@ -50,13 +50,13 @@ type channelTestRepository struct {
 	repository.MessageRepository
 }
 
-func initCM(t *testing.T, repo repository.ChannelRepository) *managerImpl {
+func initCM(t *testing.T, repo repository.ChannelRepository) *usecase {
 	t.Helper()
 	fullRepo, ok := repo.(repository.Repository)
 	if !ok {
 		fullRepo = channelTestRepository{ChannelRepository: repo}
 	}
-	return &managerImpl{
+	return &usecase{
 		R:               fullRepo,
 		L:               zap.NewNop(),
 		T:               makeTestChannelTree(t),
@@ -72,7 +72,7 @@ func assertCachedThreadCounts(t *testing.T, tree Tree, id uuid.UUID, visible, to
 	assert.Equal(t, total, ch.TotalThreadCount)
 }
 
-func TestInitChannelManager(t *testing.T) {
+func TestNewUsecase(t *testing.T) {
 	t.Parallel()
 
 	t.Run("repository error", func(t *testing.T) {
@@ -86,7 +86,7 @@ func TestInitChannelManager(t *testing.T) {
 			Return(nil, mockErr).
 			Times(1)
 
-		_, err := InitChannelManager(channelTestRepository{ChannelRepository: repo}, zap.NewNop())
+		_, err := NewUsecase(channelTestRepository{ChannelRepository: repo}, zap.NewNop())
 		if assert.Error(t, err) {
 			assert.Equal(t, mockErr, errors.Unwrap(err))
 		}
@@ -106,7 +106,7 @@ func TestInitChannelManager(t *testing.T) {
 			}, nil).
 			Times(1)
 
-		_, err := InitChannelManager(channelTestRepository{ChannelRepository: repo}, zap.NewNop())
+		_, err := NewUsecase(channelTestRepository{ChannelRepository: repo}, zap.NewNop())
 		assert.Error(t, err)
 	})
 
@@ -120,7 +120,7 @@ func TestInitChannelManager(t *testing.T) {
 			Return([]*model.Channel{}, nil).
 			Times(1)
 
-		m, err := InitChannelManager(channelTestRepository{ChannelRepository: repo}, zap.NewNop())
+		m, err := NewUsecase(channelTestRepository{ChannelRepository: repo}, zap.NewNop())
 		if assert.NoError(t, err) {
 			assert.NotNil(t, m)
 		}
@@ -144,7 +144,7 @@ func TestInitChannelManager(t *testing.T) {
 			Return([]*model.Channel{channel}, nil).
 			Times(1)
 
-		cm, err := InitChannelManager(channelTestRepository{ChannelRepository: repo}, zap.NewNop())
+		cm, err := NewUsecase(channelTestRepository{ChannelRepository: repo}, zap.NewNop())
 		require.NoError(t, err)
 		tree := cm.PublicChannelTree(context.TODO())
 		assertCachedThreadCounts(t, tree, channel.ID, 1, 2)
@@ -159,7 +159,7 @@ func TestInitChannelManager(t *testing.T) {
 	})
 }
 
-func TestManagerImpl_GetChannel(t *testing.T) {
+func TestUsecase_GetChannel(t *testing.T) {
 	t.Parallel()
 
 	must := func(c *model.Channel, _ error) *model.Channel { return c }
@@ -236,7 +236,7 @@ func TestManagerImpl_GetChannel(t *testing.T) {
 	})
 }
 
-func TestManagerImpl_ChannelPathDuringRename(t *testing.T) {
+func TestUsecase_ChannelPathDuringRename(t *testing.T) {
 	t.Parallel()
 	cm := initCM(t, nil)
 	var wg sync.WaitGroup
@@ -257,7 +257,7 @@ func TestManagerImpl_ChannelPathDuringRename(t *testing.T) {
 	wg.Wait()
 }
 
-func TestManagerImpl_CreatePublicChannel(t *testing.T) {
+func TestUsecase_CreatePublicChannel(t *testing.T) {
 	t.Parallel()
 
 	t.Run("ErrInvalidChannelName", func(t *testing.T) {
@@ -455,7 +455,7 @@ func TestManagerImpl_CreatePublicChannel(t *testing.T) {
 	})
 }
 
-func TestManagerImpl_CreateThreadChannel(t *testing.T) {
+func TestUsecase_CreateThreadChannel(t *testing.T) {
 	t.Parallel()
 
 	t.Run("invalid name", func(t *testing.T) {
@@ -943,7 +943,7 @@ func TestManagerImpl_CreateThreadChannel(t *testing.T) {
 	}
 }
 
-func TestManagerImpl_CreateThreadChannelArchiveFirst(t *testing.T) {
+func TestUsecase_CreateThreadChannelArchiveFirst(t *testing.T) {
 	t.Parallel()
 	ctrl := gomock.NewController(t)
 	channels := mock_repository.NewMockChannelRepository(ctrl)
@@ -1046,7 +1046,7 @@ func TestManagerImpl_CreateThreadChannelArchiveFirst(t *testing.T) {
 	assertCachedThreadCounts(t, cm.T, cA, 0, 0)
 }
 
-func TestManagerImpl_CreateThreadChannelCreateFirst(t *testing.T) {
+func TestUsecase_CreateThreadChannelCreateFirst(t *testing.T) {
 	t.Parallel()
 	ctrl := gomock.NewController(t)
 	channels := mock_repository.NewMockChannelRepository(ctrl)
@@ -1164,7 +1164,7 @@ func TestManagerImpl_CreateThreadChannelCreateFirst(t *testing.T) {
 	assertCachedThreadCounts(t, cm.T, cA, 0, 1)
 }
 
-func TestManagerImpl_IsThreadChannel(t *testing.T) {
+func TestUsecase_IsThreadChannel(t *testing.T) {
 	t.Parallel()
 
 	t.Run("public in tree", func(t *testing.T) {
@@ -1236,7 +1236,7 @@ func TestManagerImpl_IsThreadChannel(t *testing.T) {
 	})
 }
 
-func TestManagerImpl_GetThreadChannels(t *testing.T) {
+func TestUsecase_GetThreadChannels(t *testing.T) {
 	t.Parallel()
 
 	repo := mock_repository.NewMockChannelRepository(gomock.NewController(t))
@@ -1267,7 +1267,7 @@ func TestManagerImpl_GetThreadChannels(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalidThreadSort)
 }
 
-func TestManagerImpl_UpdateChannel(t *testing.T) {
+func TestUsecase_UpdateChannel(t *testing.T) {
 	t.Parallel()
 
 	t.Run("ErrChannelNotFound", func(t *testing.T) {
@@ -1578,7 +1578,7 @@ func TestManagerImpl_UpdateChannel(t *testing.T) {
 	})
 }
 
-func TestManagerImpl_UpdateThread(t *testing.T) {
+func TestUsecase_UpdateThread(t *testing.T) {
 	t.Parallel()
 
 	t.Run("unchanged thread skips update and history", func(t *testing.T) {
@@ -1897,7 +1897,7 @@ func TestManagerImpl_UpdateThread(t *testing.T) {
 	})
 }
 
-func TestManagerImpl_ChangeChannelSubscriptions(t *testing.T) {
+func TestUsecase_ChangeChannelSubscriptions(t *testing.T) {
 	t.Parallel()
 
 	uid1 := uuid.NewV3(uuid.Nil, "u1")
@@ -1989,7 +1989,7 @@ func TestManagerImpl_ChangeChannelSubscriptions(t *testing.T) {
 	})
 }
 
-func TestManagerImpl_ArchiveChannel(t *testing.T) {
+func TestUsecase_ArchiveChannel(t *testing.T) {
 	t.Parallel()
 
 	t.Run("ErrChannelNotFound", func(t *testing.T) {
@@ -2092,7 +2092,7 @@ func TestManagerImpl_ArchiveChannel(t *testing.T) {
 	})
 }
 
-func TestManagerImpl_UnarchiveChannel(t *testing.T) {
+func TestUsecase_UnarchiveChannel(t *testing.T) {
 	t.Parallel()
 
 	t.Run("ErrChannelNotFound", func(t *testing.T) {
@@ -2157,7 +2157,7 @@ func TestManagerImpl_UnarchiveChannel(t *testing.T) {
 	})
 }
 
-func TestManagerImpl_GetDMChannel(t *testing.T) {
+func TestUsecase_GetDMChannel(t *testing.T) {
 	t.Parallel()
 
 	for _, uuidVersion := range []int{4, 7} {
@@ -2276,7 +2276,7 @@ func TestManagerImpl_GetDMChannel(t *testing.T) {
 	}
 }
 
-func TestManagerImpl_GetDMChannelMembers(t *testing.T) {
+func TestUsecase_GetDMChannelMembers(t *testing.T) {
 	t.Parallel()
 
 	for _, uuidVersion := range []int{4, 7} {
@@ -2330,7 +2330,7 @@ func TestManagerImpl_GetDMChannelMembers(t *testing.T) {
 	}
 }
 
-func TestManagerImpl_GetDMChannelMapping(t *testing.T) {
+func TestUsecase_GetDMChannelMapping(t *testing.T) {
 	t.Parallel()
 
 	uid1 := uuid.NewV3(uuid.Nil, "u1")
@@ -2406,7 +2406,7 @@ func TestManagerImpl_GetDMChannelMapping(t *testing.T) {
 	})
 }
 
-func TestManagerImpl_IsChannelAccessibleToUser(t *testing.T) {
+func TestUsecase_IsChannelAccessibleToUser(t *testing.T) {
 	t.Parallel()
 
 	uid1 := uuid.NewV3(uuid.Nil, "u1")
@@ -2535,7 +2535,7 @@ func TestManagerImpl_IsChannelAccessibleToUser(t *testing.T) {
 	})
 }
 
-func TestManagerImpl_IsPublicChannel(t *testing.T) {
+func TestUsecase_IsPublicChannel(t *testing.T) {
 	t.Parallel()
 
 	ctrl := gomock.NewController(t)
@@ -2546,7 +2546,7 @@ func TestManagerImpl_IsPublicChannel(t *testing.T) {
 	assert.False(t, cm.IsPublicChannel(context.TODO(), cNotFound))
 }
 
-func TestManagerImpl_GetChannelSubscribers(t *testing.T) {
+func TestUsecase_GetChannelSubscribers(t *testing.T) {
 	t.Parallel()
 
 	t.Run("Public channel", func(t *testing.T) {
@@ -2654,7 +2654,7 @@ func TestManagerImpl_GetChannelSubscribers(t *testing.T) {
 	})
 }
 
-func TestManagerImpl_SetChannelSubscribers(t *testing.T) {
+func TestUsecase_SetChannelSubscribers(t *testing.T) {
 	t.Parallel()
 
 	t.Run("Public channel", func(t *testing.T) {
@@ -2743,7 +2743,7 @@ func TestManagerImpl_SetChannelSubscribers(t *testing.T) {
 	})
 }
 
-func TestManagerImpl_EditChannelSubscribers(t *testing.T) {
+func TestUsecase_EditChannelSubscribers(t *testing.T) {
 	t.Parallel()
 
 	t.Run("Public channel", func(t *testing.T) {
@@ -2834,7 +2834,7 @@ func TestManagerImpl_EditChannelSubscribers(t *testing.T) {
 	})
 }
 
-func TestManagerImpl_IsArchivedChannel(t *testing.T) {
+func TestUsecase_IsArchivedChannel(t *testing.T) {
 	t.Parallel()
 
 	t.Run("Public channel", func(t *testing.T) {

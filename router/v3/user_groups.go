@@ -66,7 +66,7 @@ func (h *Handlers) PostUserGroups(c *echo.Context) error {
 		return herror.Forbidden("you are not permitted to create groups of this type")
 	}
 
-	iconFileID, err := file2.GenerateIconFile(c.Request().Context(), h.FileManager, req.Name)
+	iconFileID, err := file2.GenerateIconFile(c.Request().Context(), h.FileUsecase, req.Name)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -140,7 +140,7 @@ func (h *Handlers) EditUserGroup(c *echo.Context) error {
 func (h *Handlers) PutUserGroupIcon(c *echo.Context) error {
 	g := getParamGroup(c)
 
-	fileID, err := utils.SaveUploadIconImage(h.Imaging, c, h.FileManager, "file")
+	fileID, err := utils.SaveUploadIconImage(h.Imaging, c, h.FileUsecase, "file")
 	if err != nil {
 		return err
 	}

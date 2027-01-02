@@ -70,7 +70,7 @@ func (h *Handlers) CreateUser(c *echo.Context) error {
 		return err
 	}
 
-	iconFileID, err := file.GenerateIconFile(c.Request().Context(), h.FileManager, req.Name)
+	iconFileID, err := file.GenerateIconFile(c.Request().Context(), h.FileUsecase, req.Name)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -166,7 +166,7 @@ func (h *Handlers) EditMe(c *echo.Context) error {
 	if req.HomeChannel.Valid {
 		if req.HomeChannel.V != uuid.Nil {
 			// チャンネル存在確認
-			if !h.ChannelManager.PublicChannelTree(ctx).IsChannelPresent(req.HomeChannel.V) {
+			if !h.ChannelUsecase.PublicChannelTree(ctx).IsChannelPresent(req.HomeChannel.V) {
 				return herror.BadRequest("invalid homeChannel")
 			}
 		}
@@ -248,22 +248,22 @@ func (h *Handlers) GetMyQRCode(c *echo.Context) error {
 
 // GetUserIcon GET /users/:userID/icon
 func (h *Handlers) GetUserIcon(c *echo.Context) error {
-	return utils.ServeUserIcon(c, h.FileManager, getParamUser(c))
+	return utils.ServeUserIcon(c, h.FileUsecase, getParamUser(c))
 }
 
 // ChangeUserIcon PUT /users/:userID/icon
 func (h *Handlers) ChangeUserIcon(c *echo.Context) error {
-	return utils.ChangeUserIcon(h.Imaging, c, h.Repo, h.FileManager, getParamAsUUID(c, consts.ParamUserID))
+	return utils.ChangeUserIcon(h.Imaging, c, h.Repo, h.FileUsecase, getParamAsUUID(c, consts.ParamUserID))
 }
 
 // GetMyIcon GET /users/me/icon
 func (h *Handlers) GetMyIcon(c *echo.Context) error {
-	return utils.ServeUserIcon(c, h.FileManager, getRequestUser(c))
+	return utils.ServeUserIcon(c, h.FileUsecase, getRequestUser(c))
 }
 
 // ChangeMyIcon PUT /users/me/icon
 func (h *Handlers) ChangeMyIcon(c *echo.Context) error {
-	return utils.ChangeUserIcon(h.Imaging, c, h.Repo, h.FileManager, getRequestUserID(c))
+	return utils.ChangeUserIcon(h.Imaging, c, h.Repo, h.FileUsecase, getRequestUserID(c))
 }
 
 // GetMyStampHistoryRequest GET /users/me/stamp-history リクエストクエリ
@@ -491,7 +491,7 @@ func (h *Handlers) SetChannelSubscribeLevel(c *echo.Context) error {
 		return err
 	}
 
-	ch, err := h.ChannelManager.GetChannel(ctx, channelID)
+	ch, err := h.ChannelUsecase.GetChannel(ctx, channelID)
 	if err != nil {
 		if err == channel.ErrChannelNotFound {
 			return herror.NotFound()
@@ -499,7 +499,7 @@ func (h *Handlers) SetChannelSubscribeLevel(c *echo.Context) error {
 		return herror.InternalServerError(err)
 	}
 
-	if err := h.ChannelManager.ChangeChannelSubscriptions(ctx, ch.ID, map[uuid.UUID]model.ChannelSubscribeLevel{getRequestUserID(c): model.ChannelSubscribeLevel(req.Level.V)}, false, getRequestUserID(c)); err != nil {
+	if err := h.ChannelUsecase.ChangeChannelSubscriptions(ctx, ch.ID, map[uuid.UUID]model.ChannelSubscribeLevel{getRequestUserID(c): model.ChannelSubscribeLevel(req.Level.V)}, false, getRequestUserID(c)); err != nil {
 		switch err {
 		case channel.ErrInvalidChannel:
 			return herror.Forbidden("the channel's subscriptions is not configurable")
@@ -605,7 +605,7 @@ func (h *Handlers) SetMyThreadSubscriptionDefault(c *echo.Context) error {
 		return err
 	}
 
-	ch, err := h.ChannelManager.GetChannel(ctx, channelID)
+	ch, err := h.ChannelUsecase.GetChannel(ctx, channelID)
 	if err != nil {
 		if err == channel.ErrChannelNotFound {
 			return herror.NotFound()
@@ -642,7 +642,7 @@ func (h *Handlers) SetMyThreadSubscription(c *echo.Context) error {
 }
 
 func (h *Handlers) getThreadSubscriptionChannel(c *echo.Context) (*model.Channel, error) {
-	ch, err := h.ChannelManager.GetChannel(c.Request().Context(), getParamAsUUID(c, consts.ParamChannelID))
+	ch, err := h.ChannelUsecase.GetChannel(c.Request().Context(), getParamAsUUID(c, consts.ParamChannelID))
 	if err != nil {
 		if errors.Is(err, channel.ErrChannelNotFound) {
 			return nil, herror.NotFound()

@@ -40,10 +40,10 @@ func (m *MockContext) EXPECT() *MockContextMockRecorder {
 }
 
 // CM mocks base method.
-func (m *MockContext) CM() channel.Manager {
+func (m *MockContext) CM() channel.Usecase {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "CM")
-	ret0, _ := ret[0].(channel.Manager)
+	ret0, _ := ret[0].(channel.Usecase)
 	return ret0
 }
 

@@ -23,7 +23,7 @@ import (
 
 type Services struct {
 	BOT                  bot.Service
-	ChannelManager       channel.Manager
+	ChannelUsecase       channel.Usecase
 	OnlineCounter        *counter.OnlineCounter
 	UnreadMessageCounter counter.UnreadMessageCounter
 	MessageCounter       counter.MessageCounter
@@ -32,11 +32,11 @@ type Services struct {
 	ThreadCounter        counter.ThreadCounter
 	StampThrottler       *exevent.StampThrottler
 	FCM                  fcm.Client
-	FileManager          file.Manager
+	FileUsecase          file.Usecase
 	Imaging              imaging.Processor
-	MessageManager       message.Manager
+	MessageUsecase       message.Usecase
 	Notification         *notification.Service
-	OGP                  ogp.Service
+	OGP                  ogp.Usecase
 	OIDC                 *oidc.Service
 	RBAC                 rbac.RBAC
 	Search               search.Engine

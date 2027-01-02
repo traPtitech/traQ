@@ -23,7 +23,7 @@ const (
 type TraQProvider struct {
 	config    TraQProviderConfig
 	repo      repository.Repository
-	fm        file.Manager
+	fm        file.Usecase
 	logger    *zap.Logger
 	sessStore session.Store
 	oa2       oauth2.Config
@@ -90,7 +90,7 @@ func (u *traqUserInfo) IsLoginAllowedUser() bool {
 	return true // TODO
 }
 
-func NewTraQProvider(repo repository.Repository, fm file.Manager, logger *zap.Logger, sessStore session.Store, config TraQProviderConfig) *TraQProvider {
+func NewTraQProvider(repo repository.Repository, fm file.Usecase, logger *zap.Logger, sessStore session.Store, config TraQProviderConfig) *TraQProvider {
 	return &TraQProvider{
 		repo:      repo,
 		fm:        fm,

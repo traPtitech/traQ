@@ -123,7 +123,7 @@ func CheckWebhookAccessPerm(rbac rbac.RBAC) echo.MiddlewareFunc {
 }
 
 // CheckFileAccessPerm Fileアクセス権限を確認するミドルウェア
-func CheckFileAccessPerm(fm file.Manager) echo.MiddlewareFunc {
+func CheckFileAccessPerm(fm file.Usecase) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
 			f := c.Get(consts.KeyParamFile).(model.File)
@@ -164,7 +164,7 @@ func CheckClientAccessPerm(rbac rbac.RBAC) echo.MiddlewareFunc {
 }
 
 // CheckChannelAccessPerm Channelアクセス権限を確認するミドルウェア
-func CheckChannelAccessPerm(cm channel.Manager) echo.MiddlewareFunc {
+func CheckChannelAccessPerm(cm channel.Usecase) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
 			userID := c.Get(consts.KeyUser).(model.UserInfo).GetID()

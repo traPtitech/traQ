@@ -24,7 +24,7 @@ var (
 	pubChannelRootUUID = uuid.Nil
 )
 
-type managerImpl struct {
+type usecase struct {
 	R repository.Repository
 	L *zap.Logger
 	T *treeImpl
@@ -33,13 +33,13 @@ type managerImpl struct {
 	MaxChannelDepth int
 }
 
-func InitChannelManager(repo repository.Repository, logger *zap.Logger) (Manager, error) {
+func NewUsecase(repo repository.Repository, logger *zap.Logger) (Usecase, error) {
 	channels, err := repo.GetPublicChannels(context.Background())
 	if err != nil {
 		return nil, fmt.Errorf("failed to init channel.Manager: %w", err)
 	}
 
-	m := &managerImpl{
+	m := &usecase{
 		R:               repo,
 		L:               logger.Named("channel_manager"),
 		MaxChannelDepth: 5,
@@ -52,7 +52,7 @@ func InitChannelManager(repo repository.Repository, logger *zap.Logger) (Manager
 	return m, nil
 }
 
-func (m *managerImpl) GetChannel(ctx context.Context, id uuid.UUID) (*model.Channel, error) {
+func (m *usecase) GetChannel(ctx context.Context, id uuid.UUID) (*model.Channel, error) {
 	ch, err := m.T.GetModel(id)
 	if err == nil {
 		return ch, nil
@@ -69,11 +69,11 @@ func (m *managerImpl) GetChannel(ctx context.Context, id uuid.UUID) (*model.Chan
 	return ch, nil
 }
 
-func (m *managerImpl) GetChannelPathFromID(_ context.Context, id uuid.UUID) string {
+func (m *usecase) GetChannelPathFromID(_ context.Context, id uuid.UUID) string {
 	return m.T.GetChannelPath(id)
 }
 
-func (m *managerImpl) GetChannelFromPath(ctx context.Context, path string) (*model.Channel, error) {
+func (m *usecase) GetChannelFromPath(ctx context.Context, path string) (*model.Channel, error) {
 	id := m.T.GetChannelIDFromPath(path)
 	if id == uuid.Nil {
 		return nil, ErrInvalidChannelPath
@@ -81,7 +81,7 @@ func (m *managerImpl) GetChannelFromPath(ctx context.Context, path string) (*mod
 	return m.GetChannel(ctx, id)
 }
 
-func (m *managerImpl) CreatePublicChannel(ctx context.Context, name string, parent, creatorID uuid.UUID) (*model.Channel, error) {
+func (m *usecase) CreatePublicChannel(ctx context.Context, name string, parent, creatorID uuid.UUID) (*model.Channel, error) {
 	m.T.Lock()
 	defer m.T.Unlock()
 
@@ -137,7 +137,7 @@ func (m *managerImpl) CreatePublicChannel(ctx context.Context, name string, pare
 	return ch, nil
 }
 
-func (m *managerImpl) UpdateChannel(ctx context.Context, id uuid.UUID, args UpdateChannelArgs) error {
+func (m *usecase) UpdateChannel(ctx context.Context, id uuid.UUID, args UpdateChannelArgs) error {
 	ch, err := m.GetChannel(ctx, id)
 	if err != nil {
 		return ErrChannelNotFound
@@ -272,7 +272,7 @@ func (m *managerImpl) UpdateChannel(ctx context.Context, id uuid.UUID, args Upda
 	return nil
 }
 
-func (m *managerImpl) UpdateThread(ctx context.Context, id uuid.UUID, args UpdateThreadArgs) error {
+func (m *usecase) UpdateThread(ctx context.Context, id uuid.UUID, args UpdateThreadArgs) error {
 	if args.Name.Valid {
 		if err := vd.Validate(args.Name.V, validator.ThreadNameRuleRequired...); err != nil {
 			return ErrInvalidChannelName
@@ -346,7 +346,7 @@ func (m *managerImpl) UpdateThread(ctx context.Context, id uuid.UUID, args Updat
 	return nil
 }
 
-func (m *managerImpl) ArchiveChannel(ctx context.Context, id uuid.UUID, updaterID uuid.UUID) error {
+func (m *usecase) ArchiveChannel(ctx context.Context, id uuid.UUID, updaterID uuid.UUID) error {
 	ch, err := m.GetChannel(ctx, id)
 	if err != nil {
 		return ErrChannelNotFound
@@ -381,7 +381,7 @@ func (m *managerImpl) ArchiveChannel(ctx context.Context, id uuid.UUID, updaterI
 	return nil
 }
 
-func (m *managerImpl) UnarchiveChannel(ctx context.Context, id uuid.UUID, updaterID uuid.UUID) error {
+func (m *usecase) UnarchiveChannel(ctx context.Context, id uuid.UUID, updaterID uuid.UUID) error {
 	ch, err := m.GetChannel(ctx, id)
 	if err != nil {
 		return ErrChannelNotFound
@@ -414,11 +414,11 @@ func (m *managerImpl) UnarchiveChannel(ctx context.Context, id uuid.UUID, update
 	return nil
 }
 
-func (m *managerImpl) PublicChannelTree(_ context.Context) Tree {
+func (m *usecase) PublicChannelTree(_ context.Context) Tree {
 	return m.T
 }
 
-func (m *managerImpl) GetChannelSubscribers(ctx context.Context, channelID uuid.UUID) ([]uuid.UUID, error) {
+func (m *usecase) GetChannelSubscribers(ctx context.Context, channelID uuid.UUID) ([]uuid.UUID, error) {
 	ch, err := m.GetChannel(ctx, channelID)
 	if err != nil {
 		return nil, err
@@ -450,7 +450,7 @@ func (m *managerImpl) GetChannelSubscribers(ctx context.Context, channelID uuid.
 	return users, nil
 }
 
-func (m *managerImpl) SetChannelSubscribers(ctx context.Context, channelID uuid.UUID, on []uuid.UUID, updaterID uuid.UUID) error {
+func (m *usecase) SetChannelSubscribers(ctx context.Context, channelID uuid.UUID, on []uuid.UUID, updaterID uuid.UUID) error {
 	subscriptions := make(map[uuid.UUID]model.ChannelSubscribeLevel, len(on))
 	for _, id := range on {
 		subscriptions[id] = model.ChannelSubscribeLevelMarkAndNotify
@@ -458,7 +458,7 @@ func (m *managerImpl) SetChannelSubscribers(ctx context.Context, channelID uuid.
 	return m.changeChannelSubscribers(ctx, channelID, subscriptions, true, updaterID)
 }
 
-func (m *managerImpl) EditChannelSubscribers(ctx context.Context, channelID uuid.UUID, on, off []uuid.UUID, updaterID uuid.UUID) error {
+func (m *usecase) EditChannelSubscribers(ctx context.Context, channelID uuid.UUID, on, off []uuid.UUID, updaterID uuid.UUID) error {
 	subscriptions := make(map[uuid.UUID]model.ChannelSubscribeLevel, len(on)+len(off))
 	for _, id := range off {
 		subscriptions[id] = model.ChannelSubscribeLevelNone
@@ -474,7 +474,7 @@ func (m *managerImpl) EditChannelSubscribers(ctx context.Context, channelID uuid
 	return m.changeChannelSubscribers(ctx, channelID, subscriptions, false, updaterID)
 }
 
-func (m *managerImpl) changeChannelSubscribers(ctx context.Context, channelID uuid.UUID, subscriptions map[uuid.UUID]model.ChannelSubscribeLevel, replace bool, updaterID uuid.UUID) error {
+func (m *usecase) changeChannelSubscribers(ctx context.Context, channelID uuid.UUID, subscriptions map[uuid.UUID]model.ChannelSubscribeLevel, replace bool, updaterID uuid.UUID) error {
 	ch, err := m.GetChannel(ctx, channelID)
 	if err != nil {
 		return err
@@ -505,7 +505,7 @@ func (m *managerImpl) changeChannelSubscribers(ctx context.Context, channelID uu
 	return nil
 }
 
-func (m *managerImpl) ChangeChannelSubscriptions(ctx context.Context, channelID uuid.UUID, subscriptions map[uuid.UUID]model.ChannelSubscribeLevel, keepOffLevel bool, updaterID uuid.UUID) error {
+func (m *usecase) ChangeChannelSubscriptions(ctx context.Context, channelID uuid.UUID, subscriptions map[uuid.UUID]model.ChannelSubscribeLevel, keepOffLevel bool, updaterID uuid.UUID) error {
 	if !m.IsPublicChannel(ctx, channelID) {
 		return ErrInvalidChannel
 	}
@@ -530,7 +530,7 @@ func (m *managerImpl) ChangeChannelSubscriptions(ctx context.Context, channelID 
 	return nil
 }
 
-func (m *managerImpl) GetDMChannel(ctx context.Context, user1, user2 uuid.UUID) (*model.Channel, error) {
+func (m *usecase) GetDMChannel(ctx context.Context, user1, user2 uuid.UUID) (*model.Channel, error) {
 	if user1 == uuid.Nil || user2 == uuid.Nil {
 		return nil, ErrChannelNotFound
 	}
@@ -556,7 +556,7 @@ func (m *managerImpl) GetDMChannel(ctx context.Context, user1, user2 uuid.UUID) 
 	return ch, nil
 }
 
-func (m *managerImpl) GetDMChannelMembers(ctx context.Context, id uuid.UUID) ([]uuid.UUID, error) {
+func (m *usecase) GetDMChannelMembers(ctx context.Context, id uuid.UUID) ([]uuid.UUID, error) {
 	members, err := m.R.GetPrivateChannelMemberIDs(ctx, id)
 	if err != nil {
 		return nil, fmt.Errorf("failed to GetDMCHannelMembers: %w", err)
@@ -564,7 +564,7 @@ func (m *managerImpl) GetDMChannelMembers(ctx context.Context, id uuid.UUID) ([]
 	return members, nil
 }
 
-func (m *managerImpl) GetDMChannelMapping(ctx context.Context, userID uuid.UUID) (map[uuid.UUID]uuid.UUID, error) {
+func (m *usecase) GetDMChannelMapping(ctx context.Context, userID uuid.UUID) (map[uuid.UUID]uuid.UUID, error) {
 	mappings, err := m.R.GetDirectMessageChannelMapping(ctx, userID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to GetDMChannelMapping: %w", err)
@@ -581,7 +581,7 @@ func (m *managerImpl) GetDMChannelMapping(ctx context.Context, userID uuid.UUID)
 	return result, nil
 }
 
-func (m *managerImpl) CreateThreadChannel(ctx context.Context, name string, parentMessageID, creatorID uuid.UUID) (*model.Thread, error) {
+func (m *usecase) CreateThreadChannel(ctx context.Context, name string, parentMessageID, creatorID uuid.UUID) (*model.Thread, error) {
 	if err := vd.Validate(name, validator.ThreadNameRuleRequired...); err != nil {
 		return nil, ErrInvalidChannelName
 	}
@@ -667,7 +667,7 @@ func (m *managerImpl) CreateThreadChannel(ctx context.Context, name string, pare
 	return th, nil
 }
 
-func (m *managerImpl) GetThreadChannels(ctx context.Context, query ThreadChannelsQuery) ([]*model.Thread, error) {
+func (m *usecase) GetThreadChannels(ctx context.Context, query ThreadChannelsQuery) ([]*model.Thread, error) {
 	if !m.IsPublicChannel(ctx, query.ParentID) {
 		return nil, ErrInvalidParentChannel
 	}
@@ -691,7 +691,7 @@ func (m *managerImpl) GetThreadChannels(ctx context.Context, query ThreadChannel
 	})
 }
 
-func (m *managerImpl) IsChannelAccessibleToUser(ctx context.Context, userID, channelID uuid.UUID) (bool, error) {
+func (m *usecase) IsChannelAccessibleToUser(ctx context.Context, userID, channelID uuid.UUID) (bool, error) {
 	if m.T.IsChannelPresent(channelID) {
 		return true, nil // 公開チャンネルは全員アクセス可能
 	}
@@ -722,7 +722,7 @@ func (m *managerImpl) IsChannelAccessibleToUser(ctx context.Context, userID, cha
 	return channel.IsThread(), nil
 }
 
-func (m *managerImpl) IsArchivedChannel(ctx context.Context, id uuid.UUID) (bool, error) {
+func (m *usecase) IsArchivedChannel(ctx context.Context, id uuid.UUID) (bool, error) {
 	ch, err := m.GetChannel(ctx, id)
 	if err != nil {
 		return false, err
@@ -730,11 +730,11 @@ func (m *managerImpl) IsArchivedChannel(ctx context.Context, id uuid.UUID) (bool
 	return ch.IsArchived(), nil
 }
 
-func (m *managerImpl) IsPublicChannel(_ context.Context, id uuid.UUID) bool {
+func (m *usecase) IsPublicChannel(_ context.Context, id uuid.UUID) bool {
 	return m.T.IsChannelPresent(id)
 }
 
-func (m *managerImpl) IsThreadChannel(ctx context.Context, id uuid.UUID) (bool, error) {
+func (m *usecase) IsThreadChannel(ctx context.Context, id uuid.UUID) (bool, error) {
 	ch, err := m.GetChannel(ctx, id)
 	if err != nil {
 		return false, err
@@ -742,11 +742,11 @@ func (m *managerImpl) IsThreadChannel(ctx context.Context, id uuid.UUID) (bool, 
 	return ch.IsThread(), nil
 }
 
-func (m *managerImpl) Wait() {
+func (m *usecase) Wait() {
 	m.P.Wait()
 }
 
-func (m *managerImpl) recordChannelEvent(channelID uuid.UUID, eventType model.ChannelEventType, detail model.ChannelEventDetail, datetime time.Time) {
+func (m *usecase) recordChannelEvent(channelID uuid.UUID, eventType model.ChannelEventType, detail model.ChannelEventDetail, datetime time.Time) {
 	m.P.Add(1)
 	go func() {
 		defer m.P.Done()

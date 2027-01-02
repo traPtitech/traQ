@@ -116,7 +116,7 @@ var (
 )
 
 // generateStampFile スタンプ用のランダム画像ファイルを生成して保存する
-func generateStampFile(ctx context.Context, fm file.Manager, salt string) (uuid.UUID, error) {
+func generateStampFile(ctx context.Context, fm file.Usecase, salt string) (uuid.UUID, error) {
 	icon, err := utilsimaging.GenerateIcon(salt)
 	if err != nil {
 		return uuid.Nil, err
@@ -178,7 +178,7 @@ func seedCommand() *cobra.Command {
 				return fmt.Errorf("failed to initialize repository: %w", err)
 			}
 
-			fm, err := file.InitFileManager(repo, fs, imaging.NewProcessor(provideImageProcessorConfig(&c)), logger)
+			fm, err := file.NewUsecase(repo, fs, imaging.NewProcessor(provideImageProcessorConfig(&c)), logger)
 			if err != nil {
 				return fmt.Errorf("failed to initialize file manager: %w", err)
 			}
@@ -204,7 +204,7 @@ func seedCommand() *cobra.Command {
 				logger.Info("traq admin user was created", zap.Stringer("uid", u.GetID()))
 			}
 
-			cm, err := channel.InitChannelManager(repo, logger)
+			cm, err := channel.NewUsecase(repo, logger)
 			if err != nil {
 				return fmt.Errorf("failed to initialize channel manager: %w", err)
 			}

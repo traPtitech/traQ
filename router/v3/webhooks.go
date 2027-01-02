@@ -58,12 +58,12 @@ func (h *Handlers) GetWebhookIcon(c *echo.Context) error {
 		return herror.InternalServerError(err)
 	}
 
-	return utils.ServeUserIcon(c, h.FileManager, user)
+	return utils.ServeUserIcon(c, h.FileUsecase, user)
 }
 
 // ChangeWebhookIcon PUT /webhooks/:webhookID/icon
 func (h *Handlers) ChangeWebhookIcon(c *echo.Context) error {
-	return utils.ChangeUserIcon(h.Imaging, c, h.Repo, h.FileManager, getParamWebhook(c).GetBotUserID())
+	return utils.ChangeUserIcon(h.Imaging, c, h.Repo, h.FileUsecase, getParamWebhook(c).GetBotUserID())
 }
 
 // PostWebhooksRequest POST /webhooks リクエストボディ
@@ -92,7 +92,7 @@ func (h *Handlers) CreateWebhook(c *echo.Context) error {
 		return err
 	}
 
-	iconFileID, err := file.GenerateIconFile(c.Request().Context(), h.FileManager, req.Name)
+	iconFileID, err := file.GenerateIconFile(c.Request().Context(), h.FileUsecase, req.Name)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -205,7 +205,7 @@ func (h *Handlers) PostWebhook(c *echo.Context) error {
 	}
 
 	// 投稿先チャンネルの存在確認
-	ch, err := h.ChannelManager.GetChannel(ctx, channelID)
+	ch, err := h.ChannelUsecase.GetChannel(ctx, channelID)
 	if err != nil {
 		switch err {
 		case channel.ErrChannelNotFound:
@@ -224,7 +224,7 @@ func (h *Handlers) PostWebhook(c *echo.Context) error {
 	}
 
 	// メッセージ投稿
-	if _, err := h.MessageManager.Create(ctx, channelID, w.GetBotUserID(), string(body)); err != nil {
+	if _, err := h.MessageUsecase.Create(ctx, channelID, w.GetBotUserID(), string(body)); err != nil {
 		switch {
 		case errors.Is(err, message.ErrChannelArchived):
 			return herror.BadRequest("the channel has been archived")
@@ -256,7 +256,7 @@ func (h *Handlers) GetWebhookMessages(c *echo.Context) error {
 		return err
 	}
 
-	result, err := h.MessageManager.ListByWebhook(c.Request().Context(), w, req.options())
+	result, err := h.MessageUsecase.ListByWebhook(c.Request().Context(), w, req.options())
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -274,7 +274,7 @@ func (h *Handlers) DeleteWebhookMessage(c *echo.Context) error {
 		return herror.Forbidden("you are not allowed to delete this message")
 	}
 
-	if err := h.MessageManager.Delete(c.Request().Context(), m.ID); err != nil {
+	if err := h.MessageUsecase.Delete(c.Request().Context(), m.ID); err != nil {
 		switch {
 		case errors.Is(err, message.ErrChannelArchived):
 			return herror.BadRequest("the channel of this message has been archived")

@@ -28,7 +28,7 @@ func attachmentContentDisposition(filename string) string {
 }
 
 // ChangeUserIcon userIDのユーザーのアイコン画像を変更する
-func ChangeUserIcon(p imaging2.Processor, c *echo.Context, repo repository.Repository, m file.Manager, userID uuid.UUID) error {
+func ChangeUserIcon(p imaging2.Processor, c *echo.Context, repo repository.Repository, m file.Usecase, userID uuid.UUID) error {
 	iconID, err := SaveUploadIconImage(p, c, m, "file")
 	if err != nil {
 		return err
@@ -43,7 +43,7 @@ func ChangeUserIcon(p imaging2.Processor, c *echo.Context, repo repository.Repos
 }
 
 // ServeUserIcon userのアイコン画像ファイルをレスポンスとして返す
-func ServeUserIcon(c *echo.Context, fm file.Manager, user model.UserInfo) error {
+func ServeUserIcon(c *echo.Context, fm file.Usecase, user model.UserInfo) error {
 	// ファイルメタ取得
 	meta, err := fm.Get(c.Request().Context(), user.GetIconFileID())
 	if err != nil {

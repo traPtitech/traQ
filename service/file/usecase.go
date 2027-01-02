@@ -71,7 +71,7 @@ func (args *SaveArgs) ACLAllow(userID uuid.UUID) {
 	args.ACL[userID] = true
 }
 
-type Manager interface {
+type Usecase interface {
 	// Save ファイルを保存します
 	// サムネイルが生成可能な場合はサムネイルを生成し同時に保存します
 	//

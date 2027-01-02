@@ -17,16 +17,16 @@ import (
 	"github.com/traPtitech/traQ/utils/optional"
 )
 
-func setupM(ctrl *gomock.Controller) (Manager, *mock_channel.MockManager, *Repo, *mock_channel.MockTree) {
-	cm := mock_channel.NewMockManager(ctrl)
+func setupM(ctrl *gomock.Controller) (Usecase, *mock_channel.MockUsecase, *Repo, *mock_channel.MockTree) {
+	cm := mock_channel.NewMockUsecase(ctrl)
 	tree := mock_channel.NewMockTree(ctrl)
 	cm.EXPECT().PublicChannelTree(gomock.Any()).Return(tree).AnyTimes()
 	repo := NewMockRepo(ctrl)
-	m, _ := NewMessageManager(repo, cm, zap.NewNop())
+	m, _ := NewUsecase(repo, cm, zap.NewNop())
 	return m, cm, repo, tree
 }
 
-func TestManager_Get(t *testing.T) {
+func TestUsecase_Get(t *testing.T) {
 	t.Parallel()
 
 	t.Run("nil id", func(t *testing.T) {
@@ -100,7 +100,7 @@ func TestManager_Get(t *testing.T) {
 	})
 }
 
-func TestManager_GetIn(t *testing.T) {
+func TestUsecase_GetIn(t *testing.T) {
 	t.Parallel()
 	m, _, repo, _ := setupM(gomock.NewController(t))
 
@@ -122,7 +122,7 @@ func TestManager_GetIn(t *testing.T) {
 	}
 }
 
-func TestManager_ListResult(t *testing.T) {
+func TestUsecase_ListResult(t *testing.T) {
 	t.Parallel()
 	m, _, repo, _ := setupM(gomock.NewController(t))
 	channelID := uuid.NewV3(uuid.Nil, "channel")
@@ -145,7 +145,7 @@ func TestManager_ListResult(t *testing.T) {
 	assert.Equal(t, ListResult{Messages: messages, HasMore: false}, result)
 }
 
-func TestManager_ListRequiresScope(t *testing.T) {
+func TestUsecase_ListRequiresScope(t *testing.T) {
 	t.Parallel()
 	m, _, _, _ := setupM(gomock.NewController(t))
 
@@ -158,7 +158,7 @@ func TestManager_ListRequiresScope(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNotFound)
 }
 
-func TestManager_Create(t *testing.T) {
+func TestUsecase_Create(t *testing.T) {
 	t.Parallel()
 	const content = "content"
 
@@ -229,7 +229,7 @@ func TestManager_Create(t *testing.T) {
 	})
 }
 
-func TestManager_CreateDM(t *testing.T) {
+func TestUsecase_CreateDM(t *testing.T) {
 	t.Parallel()
 	const content = "content"
 
@@ -280,7 +280,7 @@ func TestManager_CreateDM(t *testing.T) {
 	})
 }
 
-func TestManager_Edit(t *testing.T) {
+func TestUsecase_Edit(t *testing.T) {
 	t.Parallel()
 	const newContent = "new message"
 
@@ -342,7 +342,7 @@ func TestManager_Edit(t *testing.T) {
 	})
 }
 
-func TestManager_Delete(t *testing.T) {
+func TestUsecase_Delete(t *testing.T) {
 	t.Parallel()
 
 	t.Run("message not found", func(t *testing.T) {
@@ -403,7 +403,7 @@ func TestManager_Delete(t *testing.T) {
 	})
 }
 
-func TestManager_AddStamps(t *testing.T) {
+func TestUsecase_AddStamps(t *testing.T) {
 	t.Parallel()
 
 	t.Run("message not found", func(t *testing.T) {
@@ -513,7 +513,7 @@ func TestManager_AddStamps(t *testing.T) {
 	})
 }
 
-func TestManager_RemoveStamps(t *testing.T) {
+func TestUsecase_RemoveStamps(t *testing.T) {
 	t.Parallel()
 
 	t.Run("message not found", func(t *testing.T) {
@@ -625,9 +625,9 @@ func TestManager_RemoveStamps(t *testing.T) {
 		t.Run("explicit requester ID on "+tc.name, func(t *testing.T) {
 			t.Parallel()
 			ctrl := gomock.NewController(t)
-			cm := mock_channel.NewMockManager(ctrl)
+			cm := mock_channel.NewMockUsecase(ctrl)
 			repo := NewMockRepo(ctrl)
-			m, err := NewMessageManager(repo, cm, zap.NewNop())
+			m, err := NewUsecase(repo, cm, zap.NewNop())
 			assert.NoError(t, err)
 			ctx := context.Background()
 

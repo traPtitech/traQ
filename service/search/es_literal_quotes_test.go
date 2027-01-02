@@ -73,7 +73,7 @@ func TestESEngineDoLiteralQuotes(t *testing.T) {
 				}),
 			})
 			require.NoError(t, err)
-			engine := &esEngine{client: client, mm: &searchTestMessageManager{}, l: zap.NewNop()}
+			engine := &esEngine{client: client, mm: &searchTestMessageUsecase{}, l: zap.NewNop()}
 			_, err = engine.Do(t.Context(), &Query{Word: optional.From(test.word), In: optional.From(channelID)})
 			require.NoError(t, err)
 			var body struct {

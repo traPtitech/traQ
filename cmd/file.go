@@ -74,8 +74,8 @@ func filePruneCommand() *cobra.Command {
 				logger.Fatal("failed to initialize repository", zap.Error(err))
 			}
 
-			// FileManager
-			fm, err := file.InitFileManager(repo, fs, imaging.NewProcessor(provideImageProcessorConfig(&c)), logger)
+			// FileUsecase
+			fm, err := file.NewUsecase(repo, fs, imaging.NewProcessor(provideImageProcessorConfig(&c)), logger)
 			if err != nil {
 				logger.Fatal("failed to initialize file manager", zap.Error(err))
 			}
@@ -376,8 +376,8 @@ func genGroupImages() *cobra.Command {
 			// ImageProcessor
 			ip := imaging.NewProcessor(provideImageProcessorConfig(&c))
 
-			// FileManager
-			fm, err := file.InitFileManager(repo, fs, ip, logger)
+			// FileUsecase
+			fm, err := file.NewUsecase(repo, fs, ip, logger)
 			if err != nil {
 				logger.Fatal("failed to initialize file manager", zap.Error(err))
 			}

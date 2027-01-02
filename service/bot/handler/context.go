@@ -12,7 +12,7 @@ import (
 )
 
 type Context interface {
-	CM() channel.Manager
+	CM() channel.Usecase
 	R() repository.Repository
 	L() *zap.Logger
 	D() botevent.Dispatcher

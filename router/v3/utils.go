@@ -97,7 +97,7 @@ func (h *Handlers) getAccessibleMessage(c *echo.Context) (*model.Message, error)
 		return nil, herror.NotFound()
 	}
 
-	m, err := h.MessageManager.Get(ctx, id)
+	m, err := h.MessageUsecase.Get(ctx, id)
 	if err != nil {
 		if errors.Is(err, message.ErrNotFound) {
 			return nil, herror.NotFound()
@@ -105,7 +105,7 @@ func (h *Handlers) getAccessibleMessage(c *echo.Context) (*model.Message, error)
 		return nil, herror.InternalServerError(err)
 	}
 
-	ok, err := h.ChannelManager.IsChannelAccessibleToUser(ctx, getRequestUserID(c), m.ChannelID)
+	ok, err := h.ChannelUsecase.IsChannelAccessibleToUser(ctx, getRequestUserID(c), m.ChannelID)
 	if err != nil {
 		return nil, herror.InternalServerError(err)
 	}

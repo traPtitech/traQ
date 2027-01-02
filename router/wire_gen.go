@@ -23,12 +23,12 @@ import (
 // Injectors from router_wire.go:
 
 func newRouter(hub2 *hub.Hub, db *gorm.DB, repo repository.Repository, ss *service.Services, logger *zap.Logger, config *Config) *Router {
-	manager := ss.ChannelManager
+	manager := ss.ChannelUsecase
 	echo := newEcho(logger, config, repo, manager)
 	store := session.NewGormStore(db)
 	rbac := ss.RBAC
-	messageManager := ss.MessageManager
-	fileManager := ss.FileManager
+	messageUsecase := ss.MessageUsecase
+	fileUsecase := ss.FileUsecase
 	replaceMapper := utils.NewReplaceMapper(repo, manager)
 	replacer := message.NewReplacer(replaceMapper)
 	emojiCache := v1.NewEmojiCache(repo)
@@ -38,9 +38,9 @@ func newRouter(hub2 *hub.Hub, db *gorm.DB, repo repository.Repository, ss *servi
 		Hub:            hub2,
 		Logger:         logger,
 		SessStore:      store,
-		ChannelManager: manager,
-		MessageManager: messageManager,
-		FileManager:    fileManager,
+		ChannelUsecase: manager,
+		MessageUsecase: messageUsecase,
+		FileUsecase:    fileUsecase,
 		Replacer:       replacer,
 		EmojiCache:     emojiCache,
 	}
@@ -72,9 +72,9 @@ func newRouter(hub2 *hub.Hub, db *gorm.DB, repo repository.Repository, ss *servi
 		Imaging:        processor,
 		SessStore:      store,
 		SearchEngine:   engine,
-		ChannelManager: manager,
-		MessageManager: messageManager,
-		FileManager:    fileManager,
+		ChannelUsecase: manager,
+		MessageUsecase: messageUsecase,
+		FileUsecase:    fileUsecase,
 		Replacer:       replacer,
 		NonceManager:   nonceManager,
 		Soundboard:     soundboard,

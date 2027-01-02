@@ -96,7 +96,7 @@ func TestESEngine_Do_From(t *testing.T) {
 				}),
 			})
 			require.NoError(t, err)
-			engine := &esEngine{client: client, repo: repo, mm: &searchTestMessageManager{}, l: zap.NewNop()}
+			engine := &esEngine{client: client, repo: repo, mm: &searchTestMessageUsecase{}, l: zap.NewNop()}
 			query := &Query{From: tc.from}
 
 			result, err := engine.Do(context.Background(), query)
@@ -149,7 +149,7 @@ func TestESEngine_Do_Context(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.WithValue(context.Background(), contextKey{}, "search request"))
 			defer cancel()
 			repo := &searchTestRepository{}
-			manager := &searchTestMessageManager{}
+			manager := &searchTestMessageUsecase{}
 			var searchCtx context.Context
 			client, err := elasticsearch.NewClient(elasticsearch.Config{
 				DisableRetry: true,
@@ -277,7 +277,7 @@ func TestParseResultFromResponse(t *testing.T) {
 	first := &model.Message{ID: uuid.Must(uuid.NewV4()), Text: "first"}
 	last := &model.Message{ID: uuid.Must(uuid.NewV4()), Text: "last"}
 	missing := uuid.Must(uuid.NewV4())
-	mm := &searchTestMessageManager{messages: []*model.Message{first, last}}
+	mm := &searchTestMessageUsecase{messages: []*model.Message{first, last}}
 	engine := &esEngine{mm: mm}
 	var response esSearchResponse
 	response.Hits.Total.Value = 3
@@ -294,15 +294,15 @@ func TestParseResultFromResponse(t *testing.T) {
 	assert.Equal(t, []*model.Message{first, last}, result.Hits())
 }
 
-type searchTestMessageManager struct {
-	message.Manager
+type searchTestMessageUsecase struct {
+	message.Usecase
 	ids       []uuid.UUID
 	messages  []*model.Message
 	ctx       context.Context
 	beforeGet func()
 }
 
-func (m *searchTestMessageManager) GetIn(ctx context.Context, ids []uuid.UUID, _ optional.Of[uuid.UUID]) ([]*model.Message, error) {
+func (m *searchTestMessageUsecase) GetIn(ctx context.Context, ids []uuid.UUID, _ optional.Of[uuid.UUID]) ([]*model.Message, error) {
 	m.ctx = ctx
 	m.ids = ids
 	if m.beforeGet != nil {

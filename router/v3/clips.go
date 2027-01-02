@@ -118,7 +118,7 @@ func (h *Handlers) PostClipFolderMessage(c *echo.Context) error {
 		return err
 	}
 
-	m, err := h.MessageManager.Get(ctx, req.MessageID)
+	m, err := h.MessageUsecase.Get(ctx, req.MessageID)
 	if err != nil {
 		switch err {
 		case message.ErrNotFound:
@@ -129,7 +129,7 @@ func (h *Handlers) PostClipFolderMessage(c *echo.Context) error {
 	}
 
 	// ユーザーがアクセスできるか
-	if ok, err := h.ChannelManager.IsChannelAccessibleToUser(ctx, userID, m.ChannelID); err != nil {
+	if ok, err := h.ChannelUsecase.IsChannelAccessibleToUser(ctx, userID, m.ChannelID); err != nil {
 		return herror.InternalServerError(err)
 	} else if !ok {
 		return herror.BadRequest("invalid messageId")

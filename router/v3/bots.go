@@ -69,7 +69,7 @@ func (h *Handlers) CreateBot(c *echo.Context) error {
 		return err
 	}
 
-	iconFileID, err := file.GenerateIconFile(c.Request().Context(), h.FileManager, req.Name)
+	iconFileID, err := file.GenerateIconFile(c.Request().Context(), h.FileUsecase, req.Name)
 	if err != nil {
 		return herror.InternalServerError(err)
 	}
@@ -211,12 +211,12 @@ func (h *Handlers) GetBotIcon(c *echo.Context) error {
 		return herror.InternalServerError(err)
 	}
 
-	return utils.ServeUserIcon(c, h.FileManager, user)
+	return utils.ServeUserIcon(c, h.FileUsecase, user)
 }
 
 // ChangeBotIcon PUT /bots/:botID/icon
 func (h *Handlers) ChangeBotIcon(c *echo.Context) error {
-	return utils.ChangeUserIcon(h.Imaging, c, h.Repo, h.FileManager, getParamBot(c).BotUserID)
+	return utils.ChangeUserIcon(h.Imaging, c, h.Repo, h.FileUsecase, getParamBot(c).BotUserID)
 }
 
 // GetBotLogsRequest GET /bots/:botID/logs リクエストクエリ

@@ -37,9 +37,9 @@ type Handlers struct {
 	Hub            *hub.Hub
 	Logger         *zap.Logger
 	SessStore      session.Store
-	ChannelManager channel.Manager
-	MessageManager message.Manager
-	FileManager    file.Manager
+	ChannelUsecase channel.Usecase
+	MessageUsecase message.Usecase
+	FileUsecase    file.Usecase
 	Replacer       *mutil.Replacer
 	EmojiCache     *EmojiCache
 }
@@ -48,10 +48,10 @@ type Handlers struct {
 func (h *Handlers) Setup(e *echo.Group) {
 	// middleware preparation
 	requires := middlewares.AccessControlMiddlewareGenerator(h.RBAC)
-	retrieve := middlewares.NewParamRetriever(h.Repo, h.ChannelManager, h.FileManager)
+	retrieve := middlewares.NewParamRetriever(h.Repo, h.ChannelUsecase, h.FileUsecase)
 	blockBot := middlewares.BlockBot()
 
-	requiresFileAccessPerm := middlewares.CheckFileAccessPerm(h.FileManager)
+	requiresFileAccessPerm := middlewares.CheckFileAccessPerm(h.FileUsecase)
 
 	gone := func(_ *echo.Context) error {
 		return herror.HTTPError(http.StatusGone, "This API has been deleted. Please migrate to v3 or newer API.")

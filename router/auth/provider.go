@@ -89,7 +89,7 @@ func defaultLoginHandler(sessStore session.Store, oac *oauth2.Config) echo.Handl
 	}
 }
 
-func defaultCallbackHandler(p Provider, oac *oauth2.Config, repo repository.Repository, fm file.Manager, sessStore session.Store, allowSignUp bool) echo.HandlerFunc {
+func defaultCallbackHandler(p Provider, oac *oauth2.Config, repo repository.Repository, fm file.Usecase, sessStore session.Store, allowSignUp bool) echo.HandlerFunc {
 	return func(c *echo.Context) error {
 		ctx := c.Request().Context()
 
@@ -253,7 +253,7 @@ func defaultCallbackHandler(p Provider, oac *oauth2.Config, repo repository.Repo
 	}
 }
 
-func processProfileIcon(m file.Manager, src []byte) (uuid.UUID, error) {
+func processProfileIcon(m file.Usecase, src []byte) (uuid.UUID, error) {
 	const maxImageSize = 256
 
 	// デコード

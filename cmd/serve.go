@@ -128,7 +128,7 @@ func serveCommand() *cobra.Command {
 				}
 
 				// 管理者ユーザーの作成
-				fid, err := file.GenerateIconFile(context.Background(), server.SS.FileManager, "traq")
+				fid, err := file.GenerateIconFile(context.Background(), server.SS.FileUsecase, "traq")
 				if err != nil {
 					logger.Fatal("failed to generate icon file", zap.Error(err))
 				}
@@ -145,7 +145,7 @@ func serveCommand() *cobra.Command {
 				}
 
 				// generalチャンネル作成
-				if ch, err := server.SS.ChannelManager.CreatePublicChannel(context.Background(), "general", uuid.Nil, uuid.Nil); err == nil {
+				if ch, err := server.SS.ChannelUsecase.CreatePublicChannel(context.Background(), "general", uuid.Nil, uuid.Nil); err == nil {
 					logger.Info("#general was created", zap.Stringer("cid", ch.ID))
 				} else {
 					logger.Error("failed to init general channel", zap.Error(err))
@@ -153,7 +153,7 @@ func serveCommand() *cobra.Command {
 
 				// unicodeスタンプインストール
 				if !skipInitEmojis {
-					if err := twemoji.Install(repo, server.SS.FileManager, logger, false); err != nil {
+					if err := twemoji.Install(repo, server.SS.FileUsecase, logger, false); err != nil {
 						logger.Error("failed to install unicode emojis", zap.Error(err))
 					}
 				}
@@ -273,12 +273,12 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		return nil
 	})
 	eg.Go(func() error {
-		s.SS.ChannelManager.Wait()
+		s.SS.ChannelUsecase.Wait()
 		s.L.Info("Channel manager shutdown")
 		return nil
 	})
 	eg.Go(func() error {
-		err := s.SS.MessageManager.Wait(ctx)
+		err := s.SS.MessageUsecase.Wait(ctx)
 		s.L.Info("Message manager shutdown")
 		return err
 	})

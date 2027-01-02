@@ -24,8 +24,8 @@ const (
 
 const PinLimit = 100 // ピン留めの上限数
 
-type manager struct {
-	CM channel.Manager
+type usecase struct {
+	CM channel.Usecase
 	R  repository.Repository
 	L  *zap.Logger
 	P  sync.WaitGroup
@@ -33,8 +33,8 @@ type manager struct {
 	cache *sc.Cache[uuid.UUID, *model.Message]
 }
 
-func NewMessageManager(repo repository.Repository, cm channel.Manager, logger *zap.Logger) (Manager, error) {
-	return &manager{
+func NewUsecase(repo repository.Repository, cm channel.Usecase, logger *zap.Logger) (Usecase, error) {
+	return &usecase{
 		CM: cm,
 		R:  repo,
 		L:  logger.Named("message_manager"),
@@ -51,11 +51,11 @@ func NewMessageManager(repo repository.Repository, cm channel.Manager, logger *z
 	}, nil
 }
 
-func (m *manager) InvalidateCache(id uuid.UUID) {
+func (m *usecase) InvalidateCache(id uuid.UUID) {
 	m.cache.Forget(id)
 }
 
-func (m *manager) Get(ctx context.Context, id uuid.UUID) (*model.Message, error) {
+func (m *usecase) Get(ctx context.Context, id uuid.UUID) (*model.Message, error) {
 	if id == uuid.Nil {
 		return nil, ErrNotFound
 	}
@@ -69,7 +69,7 @@ func (m *manager) Get(ctx context.Context, id uuid.UUID) (*model.Message, error)
 	return msg.Clone(), nil
 }
 
-func (m *manager) GetIn(ctx context.Context, ids []uuid.UUID, accessibleTo optional.Of[uuid.UUID]) ([]*model.Message, error) {
+func (m *usecase) GetIn(ctx context.Context, ids []uuid.UUID, accessibleTo optional.Of[uuid.UUID]) ([]*model.Message, error) {
 	if len(ids) == 0 {
 		return []*model.Message{}, nil
 	}
@@ -109,7 +109,7 @@ func (o ListOptions) query() repository.MessagesQuery {
 	}
 }
 
-func (m *manager) list(ctx context.Context, q repository.MessagesQuery) (ListResult, error) {
+func (m *usecase) list(ctx context.Context, q repository.MessagesQuery) (ListResult, error) {
 	messages, more, err := m.R.GetMessages(ctx, q)
 	if err != nil {
 		return ListResult{}, err
@@ -117,7 +117,7 @@ func (m *manager) list(ctx context.Context, q repository.MessagesQuery) (ListRes
 	return ListResult{Messages: messages, HasMore: more}, nil
 }
 
-func (m *manager) ListByChannel(ctx context.Context, channelID uuid.UUID, opts ListOptions) (ListResult, error) {
+func (m *usecase) ListByChannel(ctx context.Context, channelID uuid.UUID, opts ListOptions) (ListResult, error) {
 	if channelID == uuid.Nil {
 		return ListResult{}, ErrNotFound
 	}
@@ -126,7 +126,7 @@ func (m *manager) ListByChannel(ctx context.Context, channelID uuid.UUID, opts L
 	return m.list(ctx, q)
 }
 
-func (m *manager) ListByWebhook(ctx context.Context, webhook model.Webhook, opts ListOptions) (ListResult, error) {
+func (m *usecase) ListByWebhook(ctx context.Context, webhook model.Webhook, opts ListOptions) (ListResult, error) {
 	if webhook == nil || webhook.GetBotUserID() == uuid.Nil {
 		return ListResult{}, ErrNotFound
 	}
@@ -137,7 +137,7 @@ func (m *manager) ListByWebhook(ctx context.Context, webhook model.Webhook, opts
 
 const activityRange = 7 * 24 * time.Hour
 
-func (m *manager) ListActivity(ctx context.Context, userID uuid.UUID, opts ActivityOptions) ([]*model.Message, error) {
+func (m *usecase) ListActivity(ctx context.Context, userID uuid.UUID, opts ActivityOptions) ([]*model.Message, error) {
 	if !opts.All && userID == uuid.Nil {
 		return nil, ErrNotFound
 	}
@@ -162,7 +162,7 @@ func (m *manager) ListActivity(ctx context.Context, userID uuid.UUID, opts Activ
 	return messages, err
 }
 
-func (m *manager) CreateDM(ctx context.Context, from, to uuid.UUID, content string) (*model.Message, error) {
+func (m *usecase) CreateDM(ctx context.Context, from, to uuid.UUID, content string) (*model.Message, error) {
 	// DMチャンネルを取得
 	ch, err := m.CM.GetDMChannel(ctx, from, to)
 	if err != nil {
@@ -172,7 +172,7 @@ func (m *manager) CreateDM(ctx context.Context, from, to uuid.UUID, content stri
 	return m.create(ctx, ch.ID, from, content)
 }
 
-func (m *manager) Create(ctx context.Context, channelID, userID uuid.UUID, content string) (*model.Message, error) {
+func (m *usecase) Create(ctx context.Context, channelID, userID uuid.UUID, content string) (*model.Message, error) {
 	// チャンネルがアーカイブされているかどうか確認
 	if archived, err := m.CM.IsArchivedChannel(ctx, channelID); err != nil {
 		return nil, err
@@ -183,7 +183,7 @@ func (m *manager) Create(ctx context.Context, channelID, userID uuid.UUID, conte
 	return m.create(ctx, channelID, userID, content)
 }
 
-func (m *manager) create(ctx context.Context, channelID, userID uuid.UUID, content string) (*model.Message, error) {
+func (m *usecase) create(ctx context.Context, channelID, userID uuid.UUID, content string) (*model.Message, error) {
 	// 作成
 	msg, err := m.R.CreateMessage(ctx, userID, channelID, content)
 	if err != nil {
@@ -193,7 +193,7 @@ func (m *manager) create(ctx context.Context, channelID, userID uuid.UUID, conte
 	return msg.Clone(), nil
 }
 
-func (m *manager) Edit(ctx context.Context, id uuid.UUID, content string) error {
+func (m *usecase) Edit(ctx context.Context, id uuid.UUID, content string) error {
 	// メッセージ取得
 	msg, err := m.Get(ctx, id)
 	if err != nil {
@@ -221,7 +221,7 @@ func (m *manager) Edit(ctx context.Context, id uuid.UUID, content string) error 
 	return nil
 }
 
-func (m *manager) Delete(ctx context.Context, id uuid.UUID) error {
+func (m *usecase) Delete(ctx context.Context, id uuid.UUID) error {
 	// メッセージ取得
 	msg, err := m.Get(ctx, id)
 	if err != nil {
@@ -249,7 +249,7 @@ func (m *manager) Delete(ctx context.Context, id uuid.UUID) error {
 	return nil
 }
 
-func (m *manager) Pin(ctx context.Context, id uuid.UUID, userID uuid.UUID) (*model.Pin, error) {
+func (m *usecase) Pin(ctx context.Context, id uuid.UUID, userID uuid.UUID) (*model.Pin, error) {
 	// メッセージ取得
 	msg, err := m.Get(ctx, id)
 	if err != nil {
@@ -299,7 +299,7 @@ func (m *manager) Pin(ctx context.Context, id uuid.UUID, userID uuid.UUID) (*mod
 	return pin, nil
 }
 
-func (m *manager) Unpin(ctx context.Context, id uuid.UUID, userID uuid.UUID) error {
+func (m *usecase) Unpin(ctx context.Context, id uuid.UUID, userID uuid.UUID) error {
 	// メッセージ取得
 	msg, err := m.Get(ctx, id)
 	if err != nil {
@@ -338,7 +338,7 @@ func (m *manager) Unpin(ctx context.Context, id uuid.UUID, userID uuid.UUID) err
 	return nil
 }
 
-func (m *manager) AddStamps(ctx context.Context, id, stampID, userID uuid.UUID, n int) (*model.MessageStamp, error) {
+func (m *usecase) AddStamps(ctx context.Context, id, stampID, userID uuid.UUID, n int) (*model.MessageStamp, error) {
 	// メッセージ取得
 	msg, err := m.Get(ctx, id)
 	if err != nil {
@@ -364,7 +364,7 @@ func (m *manager) AddStamps(ctx context.Context, id, stampID, userID uuid.UUID, 
 	return ms, nil
 }
 
-func (m *manager) RemoveStamps(ctx context.Context, id, stampID, requesterID uuid.UUID, userIDs []uuid.UUID) error {
+func (m *usecase) RemoveStamps(ctx context.Context, id, stampID, requesterID uuid.UUID, userIDs []uuid.UUID) error {
 	// メッセージ取得
 	msg, err := m.Get(ctx, id)
 	if err != nil {
@@ -413,12 +413,12 @@ func (m *manager) RemoveStamps(ctx context.Context, id, stampID, requesterID uui
 	return nil
 }
 
-func (m *manager) Wait(_ context.Context) error {
+func (m *usecase) Wait(_ context.Context) error {
 	m.P.Wait()
 	return nil
 }
 
-func (m *manager) recordChannelEvent(channelID uuid.UUID, eventType model.ChannelEventType, detail model.ChannelEventDetail, datetime time.Time) {
+func (m *usecase) recordChannelEvent(channelID uuid.UUID, eventType model.ChannelEventType, detail model.ChannelEventDetail, datetime time.Time) {
 	m.P.Add(1)
 	go func() {
 		defer m.P.Done()

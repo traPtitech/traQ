@@ -18,7 +18,7 @@ import (
 	"github.com/traPtitech/traQ/utils/storage"
 )
 
-type managerImpl struct {
+type usecaseImpl struct {
 	repo repository.FileRepository
 	fs   storage.FileStorage
 	ip   imaging.Processor
@@ -38,8 +38,8 @@ func makeSureSeekable(r io.Reader) (io.ReadSeeker, error) {
 	return bytes.NewReader(b), nil
 }
 
-func InitFileManager(repo repository.FileRepository, fs storage.FileStorage, ip imaging.Processor, l *zap.Logger) (Manager, error) {
-	return &managerImpl{
+func NewUsecase(repo repository.FileRepository, fs storage.FileStorage, ip imaging.Processor, l *zap.Logger) (Usecase, error) {
+	return &usecaseImpl{
 		repo: repo,
 		fs:   fs,
 		ip:   ip,
@@ -47,7 +47,7 @@ func InitFileManager(repo repository.FileRepository, fs storage.FileStorage, ip 
 	}, nil
 }
 
-func (m *managerImpl) canGenerateThumbnail(mimeType string) bool {
+func (m *usecaseImpl) canGenerateThumbnail(mimeType string) bool {
 	switch mimeType {
 	case "image/jpeg", "image/png", "image/gif", "image/webp":
 		return true
@@ -56,7 +56,7 @@ func (m *managerImpl) canGenerateThumbnail(mimeType string) bool {
 	}
 }
 
-func (m *managerImpl) canGenerateWaveform(mimeType string) bool {
+func (m *usecaseImpl) canGenerateWaveform(mimeType string) bool {
 	switch mimeType {
 	case "audio/mpeg", "audio/mp3", "audio/wav", "audio/x-wav":
 		return true
@@ -65,7 +65,7 @@ func (m *managerImpl) canGenerateWaveform(mimeType string) bool {
 	}
 }
 
-func (m *managerImpl) Save(ctx context.Context, args SaveArgs) (model.File, error) {
+func (m *usecaseImpl) Save(ctx context.Context, args SaveArgs) (model.File, error) {
 	if err := args.Validate(); err != nil {
 		return nil, err
 	}
@@ -219,7 +219,7 @@ func (m *managerImpl) Save(ctx context.Context, args SaveArgs) (model.File, erro
 	return m.makeFileMeta(f), nil
 }
 
-func (m *managerImpl) Get(ctx context.Context, id uuid.UUID) (model.File, error) {
+func (m *usecaseImpl) Get(ctx context.Context, id uuid.UUID) (model.File, error) {
 	meta, err := m.repo.GetFileMeta(ctx, id)
 	if err != nil {
 		if err == repository.ErrNotFound {
@@ -230,7 +230,7 @@ func (m *managerImpl) Get(ctx context.Context, id uuid.UUID) (model.File, error)
 	return m.makeFileMeta(meta), nil
 }
 
-func (m *managerImpl) List(ctx context.Context, q repository.FilesQuery) ([]model.File, bool, error) {
+func (m *usecaseImpl) List(ctx context.Context, q repository.FilesQuery) ([]model.File, bool, error) {
 	r, more, err := m.repo.GetFileMetas(ctx, q)
 	if err != nil {
 		return nil, false, fmt.Errorf("failed to GetFileMetas: %w", err)
@@ -238,7 +238,7 @@ func (m *managerImpl) List(ctx context.Context, q repository.FilesQuery) ([]mode
 	return m.makeFileMetas(r), more, nil
 }
 
-func (m *managerImpl) Delete(ctx context.Context, id uuid.UUID) error {
+func (m *usecaseImpl) Delete(ctx context.Context, id uuid.UUID) error {
 	meta, err := m.repo.GetFileMeta(ctx, id)
 	if err != nil {
 		if err == repository.ErrNotFound {
@@ -261,7 +261,7 @@ func (m *managerImpl) Delete(ctx context.Context, id uuid.UUID) error {
 	return nil
 }
 
-func (m *managerImpl) Accessible(ctx context.Context, fileID, userID uuid.UUID) (bool, error) {
+func (m *usecaseImpl) Accessible(ctx context.Context, fileID, userID uuid.UUID) (bool, error) {
 	ok, err := m.repo.IsFileAccessible(ctx, fileID, userID)
 	if err != nil {
 		return false, fmt.Errorf("failed to IsFileAccessible: %w", err)
@@ -269,11 +269,11 @@ func (m *managerImpl) Accessible(ctx context.Context, fileID, userID uuid.UUID) 
 	return ok, nil
 }
 
-func (m *managerImpl) makeFileMeta(f *model.FileMeta) model.File {
+func (m *usecaseImpl) makeFileMeta(f *model.FileMeta) model.File {
 	return &fileMetaImpl{meta: f, fs: m.fs}
 }
 
-func (m *managerImpl) makeFileMetas(fs []*model.FileMeta) []model.File {
+func (m *usecaseImpl) makeFileMetas(fs []*model.FileMeta) []model.File {
 	result := make([]model.File, len(fs))
 	for i, f := range fs {
 		result[i] = m.makeFileMeta(f)
